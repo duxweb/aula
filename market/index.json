@@ -1,0 +1,6 @@
+[
+  {"name":"system","description":"Administrators, permissions, settings, dictionaries, uploads, and logs.","path":"github.com/duxweb/aula-modules/system","version":"v0.1.0"},
+  {"name":"install","description":"Database setup and first-administrator installation.","path":"github.com/duxweb/aula-modules/install","version":"v0.1.0"},
+  {"name":"ai","description":"Model providers, assistants, conversations, approvals, and MCP tokens.","path":"github.com/duxweb/aula-modules/ai","version":"v0.1.0"},
+  {"name":"knowledge","description":"Document ingestion, vector indexing, and retrieval.","path":"github.com/duxweb/aula-modules/knowledge","version":"v0.1.0"}
+]

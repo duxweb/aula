@@ -1,0 +1,10 @@
+{
+  "root": "page",
+  "elements": {
+    "page": {
+      "type": "Page",
+      "props": {},
+      "children": []
+    }
+  }
+}

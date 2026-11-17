@@ -1,0 +1,304 @@
+package aulatest
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/duxweb/aula/menu"
+)
+
+// CheckPages checks JSON page contracts and runs lumi-check when Node is present.
+// Node's absence skips only Catalog checking; static contract checks still run.
+func CheckPages(t testing.TB, filesystem fs.FS, locales []string, options ...Options) {
+	t.Helper()
+	settings := Options{}
+	if len(options) > 0 {
+		settings = options[0]
+	}
+	for _, issue := range InspectPages(filesystem, locales, settings) {
+		t.Error(issue.String())
+	}
+	for _, issue := range catalogIssues(t, filesystem) {
+		t.Error(issue.String())
+	}
+}
+
+// InspectPages runs filesystem, translation and API association checks without Node.
+func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
+	var issues []Issue
+	add := func(code, file, location, message string) {
+		issues = append(issues, Issue{Code: code, File: file, Path: location, Message: message})
+	}
+	if len(locales) == 0 {
+		entries, _ := fs.ReadDir(filesystem, "locales")
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+				locales = append(locales, strings.TrimSuffix(entry.Name(), ".json"))
+			}
+		}
+	}
+	messages := map[string]map[string]string{}
+	for _, locale := range locales {
+		name := "locales/" + locale + ".json"
+		data, err := fs.ReadFile(filesystem, name)
+		var table map[string]string
+		if err == nil {
+			err = json.Unmarshal(data, &table)
+		}
+		if err != nil {
+			add("locale_file", name, "", err.Error())
+			continue
+		}
+		messages[locale] = table
+	}
+	if len(messages) == 0 {
+		add("locale_file", "locales", "", "A module needs at least one locale")
+	}
+	documents := map[string]map[string]any{}
+	err := fs.WalkDir(filesystem, "pages", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			return nil
+		}
+		data, err := fs.ReadFile(filesystem, name)
+		var document map[string]any
+		if err == nil {
+			err = json.Unmarshal(data, &document)
+		}
+		if err != nil {
+			add("page_json", name, "", err.Error())
+		} else {
+			documents[name] = document
+		}
+		return nil
+	})
+	if err != nil {
+		add("page_read", "pages", "", err.Error())
+	}
+	pageResources := map[string]string{}
+	independent := []string{}
+	if options.Kit != nil {
+		for _, resource := range options.Kit.Resources() {
+			if resource.Module != options.Module {
+				continue
+			}
+			if resource.Page != "" {
+				pageResources[resource.Page] = strings.TrimPrefix(resource.Path, "/")
+				if _, ok := documents[resource.Page]; !ok {
+					add("resource_page", resource.Page, "", "The registered resource page does not exist")
+				}
+			}
+			for _, route := range resource.Routes {
+				independent = append(independent, route.Path)
+				pageResources[route.Source] = strings.TrimPrefix(resource.Path, "/")
+				if _, ok := documents[route.Source]; !ok {
+					add("resource_page", route.Source, "", "The registered independent page does not exist")
+				}
+			}
+		}
+		// Related-list navigation uses an existing list page. Standalone forms
+		// still need an explicit Resource.Route; create/edit/upload menus do not
+		// turn a small form into an independent-page exception.
+		var lists func([]*menu.Item)
+		lists = func(items []*menu.Item) {
+			for _, item := range items {
+				if item.Kind != menu.Directory && strings.HasSuffix(item.Alias, ".list") {
+					independent = append(independent, item.RoutePath)
+				}
+				lists(item.ChildItems)
+			}
+		}
+		lists(options.Kit.MenuRegistry().Items())
+	}
+	for name, document := range documents {
+		if expected, ok := pageResources[name]; ok && pageResource(document) != expected {
+			add("resource_binding", name, "/elements", "The page resource differs from its Go registration: expected "+expected)
+		}
+		walkJSON(document["elements"], "/elements", func(value map[string]any, location string) {
+			if key, ok := value["$t"].(string); ok {
+				for locale, table := range messages {
+					if _, exists := table[key]; !exists {
+						add("locale_key", name, location, "Missing "+key+" in "+locale)
+					}
+				}
+			}
+			for _, field := range []string{"label", "title", "description", "help", "placeholder"} {
+				if text, exists := value[field]; location != "/elements" && exists && !translated(text) {
+					add("translated_text", name, location+"/"+field, "UI text must use a $t expression")
+				}
+			}
+			kind, _ := value["type"].(string)
+			props := object(value["props"])
+			if kind == "FormPage" || kind == "SettingsForm" {
+				key, _ := object(props["title"])["$t"].(string)
+				if key == "" || strings.HasSuffix(key, ".create") || strings.HasSuffix(key, ".edit") {
+					add("specific_title", name, location+"/props/title", "Give the form a specific translated title")
+				}
+			}
+			if resource, ok := value["resource"].(string); ok && options.Kit != nil {
+				target := "/api/admin/" + strings.Trim(resource, "/")
+				if id, exists := value["id"]; exists {
+					if object(id) != nil {
+						target += "/__record__"
+					} else {
+						target += "/" + fmt.Sprint(id)
+					}
+				}
+				if operation, _ := value["operation"].(string); operation == "custom" {
+					if custom, ok := value["url"].(string); ok {
+						target = "/api/admin/" + strings.Trim(custom, "/")
+					}
+				}
+				found := false
+				for _, route := range options.Kit.RouteRegistry().Routes() {
+					if matchesPageRoute(route.FullPath, target) || strings.HasPrefix(route.FullPath, target+"/{") {
+						found = true
+						break
+					}
+				}
+				if !found {
+					add("resource_endpoint", name, location+"/resource", "No registered API handles resource "+resource)
+				}
+			}
+			action, _ := value["action"].(string)
+			params := object(value["params"])
+			if action == "navigate" {
+				target, _ := params["to"].(string)
+				found := false
+				for _, route := range independent {
+					if matchesPageRoute(route, target) {
+						found = true
+					}
+				}
+				if !found {
+					add("navigate_route", name, location+"/params/to", "Navigation must target an explicit Resource.Route page; use openDrawer for small forms")
+				}
+			}
+			if action == "openDrawer" {
+				source, ok := params["src"].(string)
+				if !ok {
+					add("drawer_source", name, location+"/params/src", "Use a static, existing page source")
+					return
+				}
+				targetFS, sourcePath := filesystem, source
+				if strings.HasPrefix(source, "/admin/assets/") {
+					parts := strings.SplitN(strings.TrimPrefix(source, "/admin/assets/"), "/", 2)
+					if len(parts) != 2 || options.Module != "" && parts[0] != options.Module {
+						if len(parts) == 2 && options.Kit != nil {
+							targetFS, _ = options.Kit.AssetRegistry().FS(parts[0])
+						} else {
+							targetFS = nil
+						}
+					}
+					if len(parts) == 2 {
+						sourcePath = parts[1]
+					}
+				}
+				data, err := readPage(targetFS, sourcePath)
+				if err != nil {
+					add("drawer_source", name, location+"/params/src", "The drawer page does not exist: "+source)
+					return
+				}
+				var target map[string]any
+				if json.Unmarshal(data, &target) == nil {
+					expected := pageResource(document)
+					actual := pageResource(target)
+					if expected != "" && actual != "" && expected != actual {
+						add("drawer_resource", name, location+"/params/src", "The form and its list must use the same API resource")
+					}
+				}
+			}
+		})
+	}
+	sort.Slice(issues, func(i, j int) bool { return issues[i].String() < issues[j].String() })
+	return issues
+}
+
+func readPage(filesystem fs.FS, name string) ([]byte, error) {
+	if filesystem == nil || !fs.ValidPath(name) {
+		return nil, fs.ErrNotExist
+	}
+	return fs.ReadFile(filesystem, name)
+}
+
+func object(value any) map[string]any {
+	result, _ := value.(map[string]any)
+	return result
+}
+
+func pageRoot(document map[string]any) map[string]any {
+	name, _ := document["root"].(string)
+	return object(object(document["elements"])[name])
+}
+
+// A Page may wrap its FormPage to keep a one-time result in the same layer.
+func pageResource(document map[string]any) string {
+	if resource, ok := object(pageRoot(document)["props"])["resource"].(string); ok {
+		return resource
+	}
+	resources := map[string]bool{}
+	for _, element := range object(document["elements"]) {
+		node := object(element)
+		if node["type"] == "FormPage" || node["type"] == "SettingsForm" {
+			if resource, ok := object(node["props"])["resource"].(string); ok {
+				resources[resource] = true
+			}
+		}
+	}
+	if len(resources) == 1 {
+		for resource := range resources {
+			return resource
+		}
+	}
+	return ""
+}
+
+func translated(value any) bool {
+	text := object(value)
+	if key, ok := text["$t"].(string); ok && key != "" {
+		return true
+	}
+	return false
+}
+
+func walkJSON(value any, location string, visit func(map[string]any, string)) {
+	switch current := value.(type) {
+	case map[string]any:
+		visit(current, location)
+		for key, child := range current {
+			if key != "initialValues" {
+				walkJSON(child, location+"/"+strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1"), visit)
+			}
+		}
+	case []any:
+		for index, child := range current {
+			walkJSON(child, fmt.Sprintf("%s/%d", location, index), visit)
+		}
+	}
+}
+
+func matchesPageRoute(pattern, target string) bool {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || path.Clean(parsed.Path) != parsed.Path {
+		return false
+	}
+	parts := strings.Split(pattern, "/")
+	for index, part := range parts {
+		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+			parts[index] = "[^/]+"
+		} else {
+			parts[index] = regexp.QuoteMeta(part)
+		}
+	}
+	matched, _ := regexp.MatchString("^"+strings.Join(parts, "/")+"$", parsed.Path)
+	return matched
+}

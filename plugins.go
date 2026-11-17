@@ -1,0 +1,685 @@
+package aula
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/duxweb/aula/assets"
+	wire "github.com/duxweb/aula/plugin"
+	"github.com/duxweb/aula/setup"
+	"github.com/duxweb/oro"
+	"github.com/duxweb/runa/ai/tool"
+	"github.com/duxweb/runa/auth"
+	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/lock"
+	"github.com/duxweb/runa/route"
+	"github.com/hashicorp/go-hclog"
+	goplugin "github.com/hashicorp/go-plugin"
+	"google.golang.org/grpc"
+)
+
+// PluginConfig controls installed process modules and their trust roots.
+type PluginConfig struct {
+	Dir           string
+	TrustedKeys   map[string]ed25519.PublicKey
+	AllowUnsigned bool
+	Database      setup.DatabaseConfig
+	CallTimeout   time.Duration
+	MaxOpenConns  int
+	Market        string
+	Values        map[string]any
+	ExternalQueue bool
+}
+
+type pluginRecord struct {
+	Name      string `json:"id"`
+	Version   string `json:"version"`
+	Enabled   bool   `json:"enabled"`
+	LastError string `json:"last_error"`
+}
+
+func (pluginRecord) Define(schema *oro.SchemaBuilder) {
+	schema.Table("aula_plugins")
+	schema.NoTenant()
+	schema.Field("Name").String().Size(128).Primary()
+	schema.Field("Version").String().Size(64)
+	schema.Field("Enabled").Bool().Default(true)
+	schema.Field("LastError").Text()
+}
+
+// Plugins enables signed process modules and administrator lifecycle endpoints.
+func (app *App) Plugins(config PluginConfig) *App {
+	if app.plugins != nil {
+		return app
+	}
+	if config.Dir == "" {
+		config.Dir = "plugins"
+	}
+	if config.CallTimeout <= 0 {
+		config.CallTimeout = 30 * time.Second
+	}
+	if config.MaxOpenConns < 1 {
+		config.MaxOpenConns = 5
+	}
+	app.plugins = &pluginManager{app: app, config: config, running: make(map[string]*pluginProcess)}
+	app.plugins.routes()
+	app.plugins.err = app.plugins.registerUI()
+	return app
+}
+
+type pluginProcess struct {
+	client           *goplugin.Client
+	rpc              *wire.Client
+	callback         atomic.Pointer[grpc.Server]
+	routes           []*route.Route
+	listeners        []event.Info
+	tools            []string
+	dir              string
+	menusRegistered  bool
+	assetsRegistered bool
+	transport        *http.Transport
+	done             chan struct{}
+	stopOnce         sync.Once
+	depends          []string
+}
+
+func (process *pluginProcess) stop(ctx context.Context) {
+	process.stopOnce.Do(func() {
+		if process.done != nil {
+			close(process.done)
+		}
+	})
+	if process.transport != nil {
+		process.transport.CloseIdleConnections()
+	}
+	if process.rpc != nil {
+		stopCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_ = process.rpc.Invoke(stopCtx, "stop", nil, nil)
+		cancel()
+	}
+	if process.client != nil {
+		process.client.Kill()
+	}
+	if server := process.callback.Load(); server != nil {
+		server.Stop()
+	}
+	if process.dir != "" {
+		_ = os.RemoveAll(process.dir)
+	}
+}
+
+type pluginManager struct {
+	mu      sync.Mutex
+	app     *App
+	config  PluginConfig
+	running map[string]*pluginProcess
+	err     error
+}
+
+func (manager *pluginManager) directory() string {
+	dir := manager.config.Dir
+	if !filepath.IsAbs(dir) && manager.app.kit.setup != nil {
+		dir = filepath.Join(manager.app.kit.setup.Root(), dir)
+	}
+	return dir
+}
+
+func (manager *pluginManager) load(ctx context.Context) error {
+	if manager.err != nil {
+		return manager.err
+	}
+	if manager.app.kit.setup != nil {
+		state, err := manager.app.kit.setup.State()
+		if err != nil || state != setup.Ready {
+			return err
+		}
+	}
+	if err := os.MkdirAll(manager.directory(), 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(manager.directory())
+	if err != nil {
+		return err
+	}
+	pending := []wire.Manifest{}
+	for _, entry := range entries {
+		if !entry.IsDir() || !wire.NamePattern.MatchString(entry.Name()) {
+			continue
+		}
+		manifest, err := wire.ReadManifest(filepath.Join(manager.directory(), entry.Name()))
+		if err != nil {
+			continue
+		}
+		current, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", manifest.Name).First(ctx)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			if _, err := manager.app.kit.DB().Use[pluginRecord]().Create(ctx, &pluginRecord{Name: manifest.Name, Version: manifest.Version, Enabled: true}); err != nil {
+				return err
+			}
+		} else if !current.Enabled {
+			continue
+		}
+		pending = append(pending, manifest)
+	}
+	for len(pending) > 0 {
+		next := []wire.Manifest{}
+		for _, manifest := range pending {
+			manager.mu.Lock()
+			missing := manager.checkDependencies(manifest)
+			manager.mu.Unlock()
+			if missing != nil {
+				next = append(next, manifest)
+				continue
+			}
+			if err := manager.Enable(ctx, manifest.Name); err != nil {
+				manager.app.kit.Logger().ErrorContext(ctx, "Plugin startup failed", "plugin", manifest.Name, "err", err)
+			}
+		}
+		if len(next) == len(pending) {
+			for _, manifest := range next {
+				err := fmt.Errorf("aula: plugin %s has disabled, missing, or cyclic dependencies", manifest.Name)
+				_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", manifest.Name).Update(ctx, oro.Map{"LastError": err.Error()})
+				manager.app.kit.Logger().ErrorContext(ctx, "Plugin dependency resolution failed", "plugin", manifest.Name, "err", err)
+			}
+			break
+		}
+		pending = next
+	}
+
+	return nil
+}
+
+func (manager *pluginManager) database() (setup.DatabaseConfig, error) {
+	config := manager.config.Database
+	if manager.app.kit.setup != nil {
+		var err error
+		config, err = manager.app.kit.setup.Database()
+		if err != nil {
+			return config, err
+		}
+	}
+	if config.Driver != "mysql" && config.Driver != "postgres" && config.Driver != "pgsql" {
+		return config, errors.New("aula: process plugins require MySQL or PostgreSQL")
+	}
+	return config, nil
+}
+
+func (manager *pluginManager) Enable(ctx context.Context, name string) error {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	err := manager.enable(ctx, name)
+	if err != nil && manager.app.kit.DB() != nil && wire.NamePattern.MatchString(name) {
+		_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": err.Error()})
+	}
+	return err
+}
+
+func (manager *pluginManager) enable(ctx context.Context, name string) error {
+	if !wire.NamePattern.MatchString(name) {
+		return errors.New("aula: invalid plugin name")
+	}
+	if _, err := manager.database(); err != nil {
+		return err
+	}
+	if process := manager.running[name]; process != nil {
+		if !process.client.Exited() {
+			return nil
+		}
+		manager.unregister(name, process)
+		process.stop(ctx)
+		delete(manager.running, name)
+	}
+	dir := filepath.Join(manager.directory(), name)
+	manifest, err := wire.ReadManifest(dir)
+	if err != nil {
+		return err
+	}
+	if manifest.Name != name || manager.app.kit.schema.modules[name] != nil {
+		return errors.New("aula: plugin name conflicts with its directory or a source module")
+	}
+	if err := manifest.Verify(dir, manager.config.TrustedKeys, manager.config.AllowUnsigned); err != nil {
+		return err
+	}
+	if err := manager.checkDependencies(manifest); err != nil {
+		return err
+	}
+	process, registration, err := manager.start(ctx, dir, manifest, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if manager.running[name] != process {
+			process.stop(context.Background())
+		}
+	}()
+	if err := manager.register(ctx, name, process, registration); err != nil {
+		manager.unregister(name, process)
+		return err
+	}
+	_, err = manager.app.kit.DB().Use[pluginRecord]().Upsert(ctx, &pluginRecord{Name: name, Version: manifest.Version, Enabled: true}, oro.ConflictBy("Name").UpdateAll())
+	if err != nil {
+		manager.unregister(name, process)
+		return err
+	}
+	manager.running[name] = process
+	go manager.watch(name, process)
+	return nil
+}
+
+func (manager *pluginManager) register(ctx context.Context, name string, process *pluginProcess, registration wire.Registration) error {
+	if registration.Network != "unix" && registration.Network != "tcp" {
+		return errors.New("aula: invalid plugin HTTP transport")
+	}
+	if registration.Network == "unix" {
+		if filepath.Clean(registration.Address) != filepath.Join(process.dir, "http.sock") {
+			return errors.New("aula: plugin socket must be inside its runtime directory")
+		}
+	} else {
+		host, _, err := net.SplitHostPort(registration.Address)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			return errors.New("aula: plugin TCP transport must use a loopback address")
+		}
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, registration.Network, registration.Address)
+	}}
+	process.transport = transport
+	proxy := &httputil.ReverseProxy{
+		Transport:     transport,
+		FlushInterval: -1,
+		Rewrite: func(request *httputil.ProxyRequest) {
+			request.Out.URL.Scheme, request.Out.URL.Host = "http", "plugin"
+			request.Out.Host = "plugin"
+			request.Out.Header.Del("Authorization")
+			request.Out.Header.Del("Cookie")
+			request.Out.Header.Del("X-Aula-Auth")
+			data, _ := json.Marshal(wire.CaptureContext(request.In.Context(), manager.app.kit.PropagatedKeys()))
+			request.Out.Header.Set("X-Aula-Context", base64.RawStdEncoding.EncodeToString(data))
+			request.Out.Header.Set("X-Aula-Plugin-Token", registration.HTTPToken)
+			request.SetXForwarded()
+		},
+		ErrorHandler: func(w http.ResponseWriter, request *http.Request, err error) {
+			http.Error(w, "Plugin is unavailable", http.StatusServiceUnavailable)
+		},
+	}
+	for _, item := range registration.Routes {
+		if !strings.HasPrefix(item.Name, name+".") {
+			return fmt.Errorf("aula: plugin route %q requires its module permission name", item.Name)
+		}
+		group := manager.app.kit.admin
+		path := strings.TrimPrefix(item.Path, "/api/admin")
+		if !strings.HasPrefix(item.Path, "/api/admin/") {
+			if !strings.HasPrefix(item.Path, "/api/"+name+"/") && !strings.HasPrefix(item.Path, "/"+name+"/") {
+				return fmt.Errorf("aula: plugin public route %q must be inside its module path", item.Path)
+			}
+			group = manager.app.kit.routes.RouteGroup()
+			path = item.Path
+		} else if item.SkipAuth {
+			return errors.New("aula: plugin admin routes must require authentication")
+		}
+		registered := group.NewRoute(item.Method, path, func(ctx *route.Context) error {
+			proxy.ServeHTTP(ctx.Response(), ctx.Request().WithContext(ctx.Context()))
+			return nil
+		}).Name(item.Name).Summary(item.Summary).Meta("module", name)
+		registered.FallbackRoute = item.Fallback
+		registered.SchemaDef = item.Schema
+		if item.SkipPermission {
+			registered.SkipPermission()
+		}
+		process.routes = append(process.routes, registered)
+	}
+	assetRoute := manager.app.kit.routes.RouteGroup().NewRoute(http.MethodGet, "/admin/assets/"+name+"/{file...}", func(ctx *route.Context) error {
+		if manager.app.frontend != nil && manager.app.frontend.Public != nil && serveAsset(ctx, manager.app.frontend.Public, "admin/assets/"+name+"/"+ctx.Param[string]("file")) {
+			return nil
+		}
+		proxy.ServeHTTP(ctx.Response(), ctx.Request().WithContext(ctx.Context()))
+		return nil
+	}).SkipDoc()
+	process.routes = append(process.routes, assetRoute)
+	menus := &ModuleMenus{registry: manager.app.kit.menus, module: name}
+	if err := menus.Add(registration.Menus...); err != nil {
+		return err
+	}
+	process.menusRegistered = true
+	if err := manager.app.kit.assets.Register(name, assets.Snapshot(registration.Assets)); err != nil {
+		return err
+	}
+	process.assetsRegistered = true
+	for _, info := range registration.Tools {
+		if !strings.HasPrefix(info.Name, name+".") {
+			return errors.New("aula: plugin tool names must belong to their module")
+		}
+		if err := manager.app.kit.tools.Register(tool.Remote{Info: info, Handler: func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+			identity := auth.InfoFromContext(ctx)
+			if err := manager.app.kit.auth.Checker().Check(ctx, identity, info.Permission); err != nil {
+				return nil, err
+			}
+			data, err := json.Marshal(wire.ToolCall{Name: info.Name, Input: input, Auth: identity})
+			if err != nil {
+				return nil, err
+			}
+			callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)
+			defer cancel()
+			return process.rpc.Call(callCtx, wire.Request{Method: "tool", Data: data})
+		}}); err != nil {
+			return err
+		}
+		process.tools = append(process.tools, info.Name)
+	}
+	for _, info := range registration.Listeners {
+		for _, existing := range manager.app.kit.events.Info() {
+			if existing.Name == info.Name && existing.Meta["aula.source_only"] == true {
+				return errors.New("aula: driver collection events are available only to source modules")
+			}
+		}
+		if info.Async && (!manager.config.ExternalQueue || !manager.app.kit.events.HasDispatcher()) {
+			return errors.New("aula: plugin queued listeners require an external event dispatcher")
+		}
+		options := []event.ListenerOption{event.ListenerName(name + "." + info.Listener), event.Priority(info.Priority), event.Meta("plugin", name)}
+		for key, value := range info.Meta {
+			options = append(options, event.Meta(key, value))
+		}
+		if info.Isolated {
+			options = append(options, event.Isolate())
+		}
+		if info.Queue != "" {
+			options = append(options, event.Queue(info.Queue))
+		}
+		manager.app.kit.events.OnRaw(info.Name, func(ctx context.Context, item *event.RawEvent) error {
+			data, err := json.Marshal(wire.EventCall{Name: info.Name, Listener: info.Listener, Payload: item.Payload, Meta: item.Meta, Auth: auth.InfoFromContext(ctx)})
+			if err != nil {
+				return err
+			}
+			callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)
+			defer cancel()
+			result, err := process.rpc.Call(callCtx, wire.Request{Method: "event", Data: data})
+			if err == nil {
+				item.Payload = result
+			}
+			return err
+		}, options...)
+		process.listeners = append(process.listeners, info)
+	}
+	if err := manager.app.kit.events.Freeze(); err != nil {
+		return err
+	}
+	return manager.app.kit.routes.AddRoutes(process.routes...)
+}
+
+func (manager *pluginManager) unregister(name string, process *pluginProcess) {
+	manager.app.kit.routes.RemoveRoutes(process.routes...)
+	if process.menusRegistered {
+		manager.app.kit.menus.RemoveModule(name)
+	}
+	if process.assetsRegistered {
+		manager.app.kit.assets.Unregister(name)
+	}
+	for _, info := range process.listeners {
+		manager.app.kit.events.Off(info.Name, name+"."+info.Listener)
+	}
+	for _, name := range process.tools {
+		manager.app.kit.tools.Remove(name)
+	}
+}
+
+func (manager *pluginManager) Disable(ctx context.Context, name string) error {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if err := manager.canDisable(name); err != nil {
+		return err
+	}
+	return manager.disable(ctx, name)
+}
+
+func (manager *pluginManager) disable(ctx context.Context, name string) error {
+	if process := manager.running[name]; process != nil {
+		manager.unregister(name, process)
+		process.stop(ctx)
+		delete(manager.running, name)
+	}
+	_, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"Enabled": false})
+	return err
+}
+
+func (manager *pluginManager) close(ctx context.Context) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	for name, process := range manager.running {
+		manager.unregister(name, process)
+		process.stop(ctx)
+		delete(manager.running, name)
+	}
+}
+
+func (manager *pluginManager) callback(ctx context.Context, request wire.Request) (json.RawMessage, error) {
+	if request.Context != nil {
+		ctx = wire.RestoreContext(ctx, *request.Context)
+	}
+	switch request.Method {
+	case "permission":
+		var input struct {
+			Auth       *auth.Info `json:"auth"`
+			Permission string     `json:"permission"`
+		}
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		return json.Marshal(manager.app.kit.auth.Checker().Check(ctx, input.Auth, input.Permission) == nil)
+	case "event":
+		var input wire.EventCall
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		for _, existing := range manager.app.kit.events.Info() {
+			if existing.Name == input.Name && existing.Meta["aula.source_only"] == true {
+				return nil, errors.New("aula: driver collection events cannot cross plugin boundaries")
+			}
+		}
+		options := []event.EmitOption{event.Meta("plugin", true)}
+		for key, value := range input.Meta {
+			options = append(options, event.Meta(key, value))
+		}
+		err := manager.app.kit.events.EmitRaw(auth.WithInfo(ctx, input.Auth), input.Name, &input.Payload, options...)
+		return input.Payload, err
+	case "config":
+		values := manager.app.kit.Config().Values()
+		for key, value := range manager.config.Values {
+			values[key] = value
+		}
+		return json.Marshal(values)
+	case "storage":
+		var input wire.StorageCall
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		value, err := manager.storageCall(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(value)
+	case "cache":
+		var input wire.CacheCall
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		value, err := manager.cacheCall(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(value)
+	case "log":
+		var input wire.LogCall
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		values := make([]any, 0, len(input.Attrs)*2)
+		for key, value := range input.Attrs {
+			values = append(values, key, value)
+		}
+		manager.app.kit.Logger().Log(ctx, input.Level, input.Message, values...)
+		return json.RawMessage("null"), nil
+	case "tool":
+		var input wire.ToolCall
+		if err := json.Unmarshal(request.Data, &input); err != nil {
+			return nil, err
+		}
+		registered, err := manager.app.kit.Tools().Get(input.Name)
+		if err != nil {
+			return nil, err
+		}
+		if err := manager.app.kit.Auth().Checker().Check(ctx, auth.InfoFromContext(ctx), registered.Permission); err != nil {
+			return nil, err
+		}
+		return registered.Invoke(ctx, input.Input)
+	default:
+		return nil, fmt.Errorf("aula: unsupported host callback %s", request.Method)
+	}
+}
+
+func (manager *pluginManager) watch(name string, process *pluginProcess) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-process.done:
+			return
+		case <-ticker.C:
+			if !process.client.Exited() {
+				continue
+			}
+			manager.mu.Lock()
+			if manager.running[name] == process {
+				manager.unregister(name, process)
+				process.stop(context.Background())
+				delete(manager.running, name)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": "Plugin process exited; enable it to restart"})
+				cancel()
+			}
+			manager.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (manager *pluginManager) routes() {
+	admin := manager.app.kit.admin
+	admin.Get("/plugins", func(ctx *route.Context) error {
+		items, err := manager.app.kit.DB().Use[pluginRecord]().OrderBy("Name").Get(ctx.Context())
+		if err != nil {
+			return err
+		}
+		manager.mu.Lock()
+		rows := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			process := manager.running[item.Name]
+			rows = append(rows, map[string]any{"id": item.Name, "version": item.Version, "enabled": item.Enabled, "last_error": item.LastError, "running": process != nil && !process.client.Exited()})
+		}
+		manager.mu.Unlock()
+		_, databaseErr := manager.database()
+		return ctx.JSON(map[string]any{"data": rows, "meta": map[string]any{"total": len(rows), "supported": databaseErr == nil}})
+	}).Name("aula.plugin.list").Summary("List installed plugins")
+	admin.Post("/plugins/{name}/enable", func(ctx *route.Context) error {
+		name := ctx.Param[string]("name")
+		reload := manager.hasExtension(name)
+		if err := manager.Enable(ctx.Context(), name); err != nil {
+			return ctx.Error(http.StatusBadRequest, err)
+		}
+		return ctx.JSON(map[string]any{"data": map[string]bool{"ok": true, "reload": reload || manager.hasExtension(name)}})
+	}).Name("aula.plugin.enable").Summary("Enable a plugin")
+	admin.Post("/plugins/{name}/disable", func(ctx *route.Context) error {
+		name := ctx.Param[string]("name")
+		reload := manager.hasExtension(name)
+		if err := manager.Disable(ctx.Context(), name); err != nil {
+			return err
+		}
+		return ctx.JSON(map[string]any{"data": map[string]bool{"ok": true, "reload": reload}})
+	}).Name("aula.plugin.disable").Summary("Disable a plugin")
+	manager.installRoutes()
+}
+
+func (manager *pluginManager) hasExtension(name string) bool {
+	files, err := manager.app.kit.assets.FS(name)
+	if err != nil {
+		return false
+	}
+	_, err = fs.Stat(files, "ext/index.js")
+	return err == nil
+}
+
+func (manager *pluginManager) start(ctx context.Context, dir string, manifest wire.Manifest, planOnly bool) (process *pluginProcess, registration wire.Registration, resultErr error) {
+	name := manifest.Name
+	database, err := manager.database()
+	if err != nil {
+		return nil, registration, err
+	}
+	database.Extensions = manager.app.kit.dbExtensions
+	process = &pluginProcess{done: make(chan struct{}), depends: manifest.Depends}
+	process.dir, err = os.MkdirTemp("", "aula-p-")
+	if err != nil {
+		return nil, registration, err
+	}
+	launched := process
+	defer func() {
+		if resultErr != nil {
+			launched.stop(context.Background())
+		}
+	}()
+	process.client = goplugin.NewClient(&goplugin.ClientConfig{
+		HandshakeConfig:  wire.Handshake,
+		Plugins:          map[string]goplugin.Plugin{"module": &wire.RPCPlugin{}},
+		Cmd:              exec.Command(filepath.Join(dir, manifest.Binary)),
+		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
+		Logger:           hclog.NewNullLogger(),
+		StartTimeout:     manager.config.CallTimeout,
+	})
+	connection, err := process.client.Client()
+	if err != nil {
+		return nil, registration, err
+	}
+	value, err := connection.Dispense("module")
+	if err != nil {
+		return nil, registration, err
+	}
+	process.rpc = value.(*wire.Client)
+	process.rpc.ContextKeys = manager.app.kit.PropagatedKeys()
+	brokerID := process.rpc.Broker.NextId()
+	go process.rpc.Broker.AcceptAndServe(brokerID, func(options []grpc.ServerOption) *grpc.Server {
+		server := grpc.NewServer(append(options, grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))...)
+		wire.RegisterServer(server, wire.ServiceFunc(manager.callback))
+		process.callback.Store(server)
+		return server
+	})
+	callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)
+	defer cancel()
+	values := manager.app.kit.Config().Values()
+	for key, value := range manager.config.Values {
+		values[key] = value
+	}
+	if err := manager.app.kit.Locker().With(callCtx, "aula:schema", func(ctx context.Context) error {
+		return process.rpc.Invoke(ctx, "boot", wire.BootConfig{Name: name, BrokerID: brokerID, Database: database, SocketDir: process.dir, PlanOnly: planOnly, MaxOpenConns: manager.config.MaxOpenConns, ContextKeys: manager.app.kit.PropagatedKeys(), Config: values, Disks: manager.app.kit.Storage().Info(), Caches: manager.app.kit.Cache().Info()}, &registration)
+	}, lock.AutoRenew(true)); err != nil {
+		return nil, registration, err
+	}
+	if registration.Name != name || !planOnly && registration.HTTPToken == "" {
+		return nil, registration, errors.New("aula: plugin returned invalid registration metadata")
+	}
+	return process, registration, nil
+}

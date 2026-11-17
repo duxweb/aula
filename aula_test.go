@@ -1,0 +1,371 @@
+package aula_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/runa/event"
+	runaopenapi "github.com/duxweb/runa/openapi"
+	"github.com/duxweb/runa/route"
+)
+
+type testModule struct {
+	name     string
+	depends  []string
+	register func(context.Context, *aula.Kit) error
+}
+
+func (module *testModule) Name() string { return module.name }
+
+func (module *testModule) Depends() []string { return module.depends }
+
+func (module *testModule) Register(ctx context.Context, kit *aula.Kit) error {
+	if module.register != nil {
+		return module.register(ctx, kit)
+	}
+	return nil
+}
+
+func TestModuleDependencyOrderAndModuleKit(t *testing.T) {
+	var order []string
+	app := aula.New()
+	app.Module(
+		&testModule{name: "shop", depends: []string{"system"}, register: func(_ context.Context, kit *aula.Kit) error {
+			order = append(order, "shop:"+kit.ModuleName())
+			return nil
+		}},
+		&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
+			order = append(order, "system:"+kit.ModuleName())
+			return nil
+		}},
+	)
+
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"system:system", "shop:shop"}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("registration order = %v, want %v", order, want)
+	}
+}
+
+func TestFreezeRejectsMissingModuleDependency(t *testing.T) {
+	app := aula.New()
+	app.Module(&testModule{name: "shop", depends: []string{"system"}})
+
+	err := app.Freeze(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "depends on missing module system") {
+		t.Fatalf("Freeze error = %v, want missing dependency", err)
+	}
+}
+
+func TestFreezeRejectsCorruptInstallationState(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "storage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "storage", "install.lock"), []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := aula.New().Setup(aula.SetupConfig{Root: root}).Module(&testModule{name: "system"})
+	err := app.Freeze(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "installation lock exists without database configuration") {
+		t.Fatalf("Freeze error = %v, want invalid installation state", err)
+	}
+}
+
+func TestRouteNamesArePermissionIdentifiers(t *testing.T) {
+	app := aula.New()
+	app.Module(&testModule{name: "shop", register: func(_ context.Context, kit *aula.Kit) error {
+		orders := kit.Admin().Resource("/shop/orders").Name("shop.order")
+		orders.Get("list", "", func(*route.Context) error { return nil })
+		orders.Post("refund", "/{id}/refund", func(*route.Context) error { return nil })
+		return nil
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	routes := app.Kit().RouteRegistry().Routes()
+	if len(routes) != 2 {
+		t.Fatalf("registered %d routes, want 2", len(routes))
+	}
+	if routes[0].FullPath != "/api/admin/shop/orders" || routes[0].RouteName != "shop.order.list" {
+		t.Fatalf("list route = %#v", routes[0])
+	}
+	if routes[1].FullPath != "/api/admin/shop/orders/{id}/refund" || routes[1].RouteName != "shop.order.refund" {
+		t.Fatalf("refund route = %#v", routes[1])
+	}
+	if routes[0].MetaAs[string]("module") != "shop" {
+		t.Fatalf("route module metadata = %q, want shop", routes[0].MetaAs[string]("module"))
+	}
+}
+
+func TestKitScopesMenusAndAssetsToModule(t *testing.T) {
+	app := aula.New()
+	app.Module(&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
+		users := kit.Admin().Resource("/users").Name("system.user")
+		users.Get("list", "", func(*route.Context) error { return nil })
+		if err := kit.Menus().Add(menu.Dir("system", "System").Children(
+			menu.Page("system.user.list", "Users"),
+		)); err != nil {
+			return err
+		}
+		return kit.Assets(fstest.MapFS{"pages/users.json": {Data: []byte(`{"type":"page"}`)}})
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	items := app.Kit().MenuRegistry().Items()
+	if len(items) != 1 || items[0].ModuleName != "system" || items[0].ChildItems[0].ModuleName != "system" {
+		t.Fatalf("module menu ownership = %#v", items)
+	}
+	file, err := app.Kit().AssetRegistry().Open("system", "pages/users.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMenuAliasMatchingRouteNameSuppliesPermission(t *testing.T) {
+	app := aula.New()
+	app.Module(&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
+		users := kit.Admin().Resource("/users").Name("system.user")
+		users.Get("list", "", func(*route.Context) error { return nil })
+		return kit.Menus().Add(menu.Page("system.user.list", "Users").Path("/users").Page("pages/users.json"))
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var checked []string
+	items := app.Kit().VisibleMenus(func(permission string) bool {
+		checked = append(checked, permission)
+		return permission == "system.user.list"
+	})
+	if len(items) != 1 || items[0].Alias != "system.user.list" {
+		t.Fatalf("visible route menu = %#v", items)
+	}
+	if items[0].RoutePath != "/users" || items[0].PageSource != "pages/users.json" {
+		t.Fatalf("menu page target = %#v", items[0])
+	}
+	if !reflect.DeepEqual(checked, []string{"system.user.list"}) {
+		t.Fatalf("permission checks = %v", checked)
+	}
+}
+
+type openAPITestInput struct {
+	Page int `json:"page"`
+}
+
+type openAPITestOutput struct {
+	Count int `json:"count"`
+}
+
+type testCommitRegistrar struct {
+	callbacks []func()
+}
+
+func (registrar *testCommitRegistrar) OnCommit(callback func()) error {
+	registrar.callbacks = append(registrar.callbacks, callback)
+	return nil
+}
+
+func (registrar *testCommitRegistrar) Commit() {
+	for _, callback := range registrar.callbacks {
+		callback()
+	}
+}
+
+func TestOpenAPIEndpointIncludesTypedAdminRoutes(t *testing.T) {
+	app := aula.New().OpenAPI(runaopenapi.JSON("/api/admin/openapi.json"), runaopenapi.UI(""))
+	app.Module(&testModule{name: "orders", register: func(_ context.Context, kit *aula.Kit) error {
+		orders := kit.Admin().Resource("/orders").Name("shop.order")
+		aula.TypedList[openAPITestInput, openAPITestOutput](orders, func(_ *route.Context, input *openAPITestInput) (*openAPITestOutput, error) {
+			return &openAPITestOutput{Count: input.Page}, nil
+		})
+		return nil
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/admin/openapi.json", nil)
+	app.Kit().RouteRegistry().Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("OpenAPI status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	var document map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	if document["openapi"] != "3.1.0" {
+		t.Fatalf("OpenAPI version = %v", document["openapi"])
+	}
+	paths, ok := document["paths"].(map[string]any)
+	if !ok {
+		t.Fatalf("paths missing from document: %#v", document)
+	}
+	path, ok := paths["/api/admin/orders"].(map[string]any)
+	if !ok {
+		t.Fatalf("admin route missing from document: %#v", paths)
+	}
+	operation, ok := path["get"].(map[string]any)
+	if !ok || operation["operationId"] != "shop.order.list" {
+		t.Fatalf("admin operation = %#v", path)
+	}
+	if !strings.Contains(response.Body.String(), `"count"`) {
+		t.Fatalf("typed response schema missing: %s", response.Body.String())
+	}
+}
+
+func TestOpenAPIDefaultEndpointsExcludeDocumentationRoutes(t *testing.T) {
+	app := aula.New().OpenAPI()
+	app.Module(&testModule{name: "orders", register: func(_ context.Context, kit *aula.Kit) error {
+		orders := kit.Admin().Resource("/orders").Name("shop.order")
+		aula.TypedList[openAPITestInput, openAPITestOutput](orders, func(_ *route.Context, input *openAPITestInput) (*openAPITestOutput, error) {
+			return &openAPITestOutput{Count: input.Page}, nil
+		})
+		return nil
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := app.Kit().RouteRegistry()
+	response := httptest.NewRecorder()
+	registry.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/admin/openapi.json", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("OpenAPI status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var document map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	paths, ok := document["paths"].(map[string]any)
+	if !ok {
+		t.Fatalf("paths missing from document: %#v", document)
+	}
+	if _, ok := paths["/api/admin/openapi.json"]; ok {
+		t.Fatal("OpenAPI JSON endpoint is listed in its own document")
+	}
+	if _, ok := paths["/api/admin/docs"]; ok {
+		t.Fatal("Scalar UI endpoint is listed in the OpenAPI document")
+	}
+	if _, ok := paths["/api/admin/orders"]; !ok {
+		t.Fatalf("typed admin route missing from document: %#v", paths)
+	}
+
+	response = httptest.NewRecorder()
+	registry.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/admin/docs", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "/api/admin/openapi.json") {
+		t.Fatalf("Scalar UI response = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRequestUsesFirstSuccessfulHandlerByPriority(t *testing.T) {
+	request := aula.RequestOf[int, string]("test.value")
+	var called []string
+	app := aula.New()
+	app.Module(&testModule{name: "handlers", register: func(_ context.Context, kit *aula.Kit) error {
+		if err := aula.Handle(kit, request, func(_ context.Context, input int) (string, error) {
+			called = append(called, "low")
+			return "low", nil
+		}); err != nil {
+			return err
+		}
+		return aula.Handle(kit, request, func(_ context.Context, input int) (string, error) {
+			called = append(called, "high")
+			return "high", nil
+		}, event.Priority(20))
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := aula.Request(context.Background(), app.Kit(), request, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "high" {
+		t.Fatalf("Request() = %q, want high", got)
+	}
+	if want := []string{"high"}; !reflect.DeepEqual(called, want) {
+		t.Fatalf("handlers called = %v, want %v", called, want)
+	}
+}
+
+func TestRequestReportsMissingHandler(t *testing.T) {
+	app := aula.New()
+	request := aula.RequestOf[string, int]("test.missing")
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := aula.Request(context.Background(), app.Kit(), request, "value")
+	if !errors.Is(err, aula.ErrNoHandler) {
+		t.Fatalf("Request() error = %v, want ErrNoHandler", err)
+	}
+}
+
+func TestRequestHandlerErrorIsReturned(t *testing.T) {
+	wantErr := errors.New("handler failed")
+	request := aula.RequestOf[int, string]("test.error")
+	app := aula.New()
+	app.Module(&testModule{name: "handler", register: func(_ context.Context, kit *aula.Kit) error {
+		return aula.Handle(kit, request, func(context.Context, int) (string, error) {
+			return "", wantErr
+		})
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := aula.Request(context.Background(), app.Kit(), request, 1)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Request() error = %v, want handler error", err)
+	}
+}
+
+func TestEmitOnCommitPublishesOnlyAfterCommit(t *testing.T) {
+	var received []int
+	app := aula.New()
+	app.Module(&testModule{name: "events", register: func(_ context.Context, kit *aula.Kit) error {
+		kit.Events().On("order.created", func(_ context.Context, item *event.EventOf[int]) error {
+			received = append(received, item.Payload)
+			return nil
+		}, event.ListenerName("orders.listener"))
+		return nil
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	transaction := &testCommitRegistrar{}
+	if err := app.Kit().Events().EmitOnCommit(transaction, "order.created", 42); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 0 {
+		t.Fatalf("event emitted before commit: %v", received)
+	}
+	transaction.Commit()
+	if !reflect.DeepEqual(received, []int{42}) {
+		t.Fatalf("received events = %v", received)
+	}
+}
