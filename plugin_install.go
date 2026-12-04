@@ -5,16 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/duxweb/aula/market"
 	wire "github.com/duxweb/aula/plugin"
-	"github.com/duxweb/runa/route"
 )
+
+const pluginRecoveryTimeout = 30 * time.Second
 
 // install validates a package before stopping an existing version.
 func (manager *pluginManager) install(ctx context.Context, reader io.Reader) (wire.Manifest, error) {
@@ -46,19 +44,32 @@ func (manager *pluginManager) installExpected(ctx context.Context, reader io.Rea
 	if name != "" && (manifest.Name != name || manifest.Version != version) {
 		return manifest, errors.New("aula: downloaded plugin does not match the selected market entry")
 	}
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
-	if err := manager.checkDependencies(manifest); err != nil {
+	manager.opMu.Lock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			manager.opMu.Unlock()
+		}
+	}
+	defer unlock()
+	if manager.app.kit.schema.modules[manifest.Name] != nil {
+		return manifest, errors.New("aula: a source module already uses this name")
+	}
+	if err := manager.checkInstallCycle(manifest); err != nil {
 		return manifest, err
+	}
+	manager.mu.Lock()
+	depErr := manager.checkDependencies(manifest)
+	manager.mu.Unlock()
+	if depErr != nil {
+		return manifest, depErr
 	}
 	preview, _, err := manager.start(ctx, stage, manifest, true)
 	if err != nil {
 		return manifest, err
 	}
 	preview.stop(context.WithoutCancel(ctx))
-	if manager.app.kit.schema.modules[manifest.Name] != nil {
-		return manifest, errors.New("aula: a source module already uses this name")
-	}
 	target := filepath.Join(manager.directory(), manifest.Name)
 	backup := stage + "-previous"
 	current, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", manifest.Name).First(ctx)
@@ -66,143 +77,74 @@ func (manager *pluginManager) installExpected(ctx context.Context, reader io.Rea
 		return manifest, err
 	}
 	wasEnabled := current != nil && current.Enabled
-	if _, err := os.Lstat(target); err == nil {
-		if err := manager.disable(ctx, manifest.Name); err != nil {
-			return manifest, err
-		}
-		if err := os.Rename(target, backup); err != nil {
-			if wasEnabled {
-				_ = manager.enable(ctx, manifest.Name)
-			}
-			return manifest, err
-		}
-	} else if !os.IsNotExist(err) {
-		return manifest, err
-	}
-	if err := os.Rename(stage, target); err != nil {
-		if _, restoreErr := os.Stat(backup); restoreErr == nil {
-			_ = os.Rename(backup, target)
-		}
-		if wasEnabled {
-			_ = manager.enable(ctx, manifest.Name)
-		}
-		return manifest, err
-	}
-	if err := manager.enable(ctx, manifest.Name); err != nil {
-		_ = os.RemoveAll(target)
-		if _, restoreErr := os.Stat(backup); restoreErr == nil {
-			_ = os.Rename(backup, target)
-		}
-		if wasEnabled {
-			_ = manager.enable(ctx, manifest.Name)
-		}
+	if err := replacePlugin(ctx, stage, target, backup, wasEnabled,
+		func(ctx context.Context) error { return manager.disable(ctx, manifest.Name) },
+		func(ctx context.Context) error { return manager.enable(ctx, manifest.Name) },
+	); err != nil {
 		return manifest, err
 	}
 	if err := os.RemoveAll(backup); err != nil {
-		return manifest, err
+		manager.app.kit.Logger().WarnContext(ctx, "Failed to clean up previous plugin backup", "plugin", manifest.Name, "err", err)
+	}
+	unlock()
+	// The new process and its installed record are committed at this point.
+	if err := manager.app.kit.Events().Emit(ctx, ModuleLoadedEvent, manifest.Name); err != nil {
+		manager.app.kit.Logger().WarnContext(ctx, "Failed to emit plugin loaded event after install", "plugin", manifest.Name, "err", err)
 	}
 	return manifest, nil
 }
 
-func (manager *pluginManager) installRoutes() {
-	admin := manager.app.kit.admin
-	admin.Post("/plugins/install", func(ctx *route.Context) error {
-		before := manager.app.kit.assets.ExtensionURLs("/admin/assets")
-		ctx.Request().Body = http.MaxBytesReader(ctx.Response(), ctx.Request().Body, 128<<20)
-		if err := ctx.Request().ParseMultipartForm(8 << 20); err != nil {
-			return ctx.Error(http.StatusBadRequest, "A plugin tar.gz package is required")
-		}
-		if ctx.Request().MultipartForm != nil {
-			defer ctx.Request().MultipartForm.RemoveAll()
-		}
-		file, _, err := ctx.Request().FormFile("file")
-		if err != nil {
-			return ctx.Error(http.StatusBadRequest, "A plugin package is required")
-		}
-		defer file.Close()
-		manifest, err := manager.install(ctx.Context(), file)
-		if err != nil {
-			return ctx.Error(http.StatusBadRequest, err)
-		}
-		return ctx.JSON(map[string]any{"data": map[string]any{"id": manifest.Name, "version": manifest.Version, "reload": manager.hasExtension(manifest.Name) || containsExtension(before, manifest.Name)}})
-	}).Name("aula.plugin.install").Summary("Install or upgrade a signed plugin package")
-	admin.Delete("/plugins/{name}", func(ctx *route.Context) error {
-		name := ctx.Param[string]("name")
-		reload := manager.hasExtension(name)
-		if !wire.NamePattern.MatchString(name) {
-			return ctx.Error(http.StatusBadRequest, "Invalid plugin name")
-		}
-		manager.mu.Lock()
-		defer manager.mu.Unlock()
-		if err := manager.canDisable(name); err != nil {
-			return ctx.Error(http.StatusConflict, err)
-		}
-		if err := manager.disable(ctx.Context(), name); err != nil {
-			return err
-		}
-		if err := os.RemoveAll(filepath.Join(manager.directory(), name)); err != nil {
-			return err
-		}
-		if _, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Delete(ctx.Context()); err != nil {
-			return err
-		}
-		return ctx.JSON(map[string]any{"data": map[string]bool{"ok": true, "reload": reload}})
-	}).Name("aula.plugin.delete").Summary("Uninstall a plugin while retaining its business tables")
-	admin.Get("/plugins/market", func(ctx *route.Context) error {
-		items, err := market.Load(ctx.Context(), manager.config.Market)
-		if err != nil {
-			return err
-		}
-		rows := make([]map[string]any, 0, len(items))
-		for _, item := range items {
-			rows = append(rows, map[string]any{"name": item.Name, "description": item.Description, "path": item.Path, "version": item.Version, "plugin_available": item.DownloadURL() != ""})
-		}
-		return ctx.JSON(map[string]any{"data": rows})
-	}).Name("aula.plugin.market").Summary("Read the module and plugin index")
-	admin.Post("/plugins/market/install", func(ctx *route.Context) error {
-		before := manager.app.kit.assets.ExtensionURLs("/admin/assets")
-		input, err := ctx.Input[struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		}]()
-		if err != nil {
-			return err
-		}
-		entries, err := market.Load(ctx.Context(), manager.config.Market)
-		if err != nil {
-			return err
-		}
-		location := ""
-		for _, entry := range entries {
-			if entry.Name == input.Name && entry.Version == input.Version {
-				location = entry.DownloadURL()
-				break
+// replacePlugin swaps the staged package into place. Its caller holds the
+// lifecycle lock and owns cleanup of the stage and of the backup on success.
+func replacePlugin(ctx context.Context, stage, target, backup string, wasEnabled bool, disable, enable func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := os.Lstat(target)
+	hadPrevious := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	backedUp := false
+	rollback := func(cause error, promoted bool) error {
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pluginRecoveryTimeout)
+		defer cancel()
+		if promoted {
+			if err := os.Rename(target, stage); err != nil {
+				return errors.Join(cause, fmt.Errorf("aula: move failed plugin from %s back to staging: %w (previous backup path: %s)", target, err, backup))
 			}
 		}
-		if location == "" {
-			return ctx.Error(http.StatusBadRequest, "No plugin package is available for this version and platform")
+		if backedUp {
+			if err := os.Rename(backup, target); err != nil {
+				return errors.Join(cause, fmt.Errorf("aula: restore previous plugin from backup %s: %w", backup, err))
+			}
 		}
-		if !strings.HasPrefix(location, "http://") && !strings.HasPrefix(location, "https://") {
-			return ctx.Error(http.StatusBadRequest, "Plugin downloads require an HTTP or HTTPS URL")
+		if hadPrevious && wasEnabled {
+			if err := enable(recoveryCtx); err != nil {
+				return errors.Join(cause, fmt.Errorf("aula: restart previous plugin at %s: %w", target, err))
+			}
 		}
-		request, err := http.NewRequestWithContext(ctx.Context(), http.MethodGet, location, nil)
-		if err != nil {
-			return err
+		return cause
+	}
+	if hadPrevious {
+		if err := disable(ctx); err != nil {
+			return rollback(err, false)
 		}
-		response, err := (&http.Client{Timeout: 2 * time.Minute}).Do(request)
-		if err != nil {
-			return err
+		if err := ctx.Err(); err != nil {
+			return rollback(err, false)
 		}
-		defer response.Body.Close()
-		if response.StatusCode != 200 {
-			return fmt.Errorf("aula: plugin download returned HTTP %d", response.StatusCode)
+		if err := os.Rename(target, backup); err != nil {
+			return rollback(err, false)
 		}
-		manifest, err := manager.installExpected(ctx.Context(), response.Body, input.Name, input.Version)
-		if err != nil {
-			return ctx.Error(http.StatusBadRequest, err)
-		}
-		return ctx.JSON(map[string]any{"data": map[string]any{"id": manifest.Name, "version": manifest.Version, "reload": manager.hasExtension(manifest.Name) || containsExtension(before, manifest.Name)}})
-	}).Name("aula.plugin.market.install").Summary("Install a signed plugin from the configured index")
+		backedUp = true
+	}
+	if err := os.Rename(stage, target); err != nil {
+		return rollback(err, false)
+	}
+	if err := enable(ctx); err != nil {
+		return rollback(err, true)
+	}
+	return nil
 }
 
 func containsExtension(urls []string, name string) bool {

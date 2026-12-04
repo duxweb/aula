@@ -106,7 +106,19 @@ func (server *server) Call(ctx context.Context, request wire.Request) (json.RawM
 		if err := server.app.Kit().Auth().Checker().Check(ctx, call.Auth, tool.Permission); err != nil {
 			return nil, err
 		}
-		return tool.Invoke(auth.WithInfo(ctx, call.Auth), call.Input)
+		callCtx := auth.WithInfo(ctx, call.Auth)
+		if call.Caller != nil {
+			callCtx = aula.WithCaller(callCtx, aula.Caller{
+				Kind:        call.Caller.Kind,
+				UID:         call.Caller.UID,
+				TenantID:    call.Caller.TenantID,
+				AssistantID: call.Caller.AssistantID,
+				SessionID:   call.Caller.SessionID,
+				Permissions: call.Caller.Permissions,
+				Extra:       call.Caller.Extra,
+			})
+		}
+		return tool.Invoke(callCtx, call.Input)
 	case "stop":
 		server.mu.Lock()
 		defer server.mu.Unlock()
@@ -201,6 +213,13 @@ func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Re
 		}
 		return nil
 	}))
+	if err := app.Kit().SetDataScopeResolver(func(ctx context.Context, resource string) (aula.DataScopeGrant, error) {
+		var grant aula.DataScopeGrant
+		err := server.host.Invoke(ctx, "data_scope", resource, &grant)
+		return grant, err
+	}); err != nil {
+		return registration, err
+	}
 	app.Kit().SetEventTransport(func(ctx context.Context, name string, payload *json.RawMessage, options ...event.EmitOption) error {
 		settings := event.EmitOptions{Meta: core.Map{}}
 		for _, option := range options {
@@ -234,17 +253,7 @@ func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Re
 		}
 		return registration, nil
 	}
-	for _, route := range app.Kit().RouteRegistry().Routes() {
-		authValue, authSet := route.MetaData["auth"].(bool)
-		canValue, canSet := route.MetaData["can"].(bool)
-		registration.Routes = append(registration.Routes, wire.Route{
-			Method: route.Method, Path: route.Path, Name: route.RouteName, Summary: route.SummaryText,
-			SkipAuth: authSet && !authValue, SkipPermission: canSet && !canValue, Schema: route.SchemaDef, Fallback: route.FallbackRoute,
-		})
-	}
-	registration.Menus = app.Kit().MenuRegistry().Items()
-	registration.Tools = app.Kit().Tools().List()
-	registration.Listeners = app.Kit().Events().Info()
+	collectModuleRegistration(app, &registration, config.Name)
 	filesystem, err := app.Kit().AssetRegistry().FS(config.Name)
 	if err == nil {
 		if err := fs.WalkDir(filesystem, ".", func(name string, item fs.DirEntry, walkErr error) error {
@@ -347,6 +356,62 @@ func (module loadedModule) Boot(ctx context.Context, kit *aula.Kit) error {
 	}
 	return nil
 }
+func collectModuleRegistration(app *aula.App, registration *wire.Registration, name string) {
+	for _, item := range app.Kit().RouteRegistry().Routes() {
+		// Skip host-owned routes created by aula.New(); plugins export only their own routes.
+		if core.Cast[string](item.MetaData["module"]) == "aula" || item.RouteName == "aula.dictionary.options" || item.RouteName == "aula.realtime" {
+			continue
+		}
+		authValue, authSet := item.MetaData["auth"].(bool)
+		canValue, canSet := item.MetaData["can"].(bool)
+		registration.Routes = append(registration.Routes, wire.Route{
+			RequireApproval: item.MetaAs[bool](aula.AdminAPIRequireApproval),
+			Method:          item.Method, Path: item.Path, Name: item.RouteName, Summary: item.SummaryText, LabelKey: core.Cast[string](item.MetaData["labelKey"]),
+			SkipAuth: authSet && !authValue, SkipPermission: canSet && !canValue, Schema: item.SchemaDef, Fallback: item.FallbackRoute,
+		})
+	}
+	registration.Menus = app.Kit().MenuRegistry().Items()
+	for _, page := range app.Kit().PageRegistry().List() {
+		// Aula's own pages belong to the host.
+		if page.Owner == name {
+			registration.Pages = append(registration.Pages, page)
+		}
+	}
+	for _, resource := range app.Kit().Permissions().Resources() {
+		if resource.Module == name {
+			registration.Resources = append(registration.Resources, wire.Resource{Name: resource.Name, Label: resource.Label, LabelKey: resource.LabelKey})
+		}
+	}
+	for _, resource := range app.Kit().DataScopeResources() {
+		fields, ok := app.Kit().DataScopeFields(resource)
+		if ok && strings.HasPrefix(resource, name+".") {
+			registration.DataScopes = append(registration.DataScopes, wire.DataScope{Resource: resource, Owner: fields.Owner, Department: fields.Department})
+		}
+	}
+	for _, info := range app.Kit().Tools().List() {
+		meta := app.Kit().ToolMeta(info.Name)
+		if meta.System {
+			continue
+		}
+		registration.Tools = append(registration.Tools, info)
+		registration.ToolMeta = append(registration.ToolMeta, wire.ToolMeta{
+			Name:            meta.Name,
+			Audience:        string(meta.Audience),
+			Group:           meta.Group,
+			Label:           meta.Label,
+			LabelKey:        meta.LabelKey,
+			RequireApproval: meta.RequireApproval,
+		})
+	}
+	publishName := aula.RealtimePublish.Name()
+	for _, info := range app.Kit().Events().Info() {
+		if info.Name == publishName {
+			continue
+		}
+		registration.Listeners = append(registration.Listeners, info)
+	}
+}
+
 func (module loadedModule) Shutdown(ctx context.Context, kit *aula.Kit) error {
 	if !module.planOnly {
 		if value, ok := module.Module.(aula.ModuleShutdown); ok {

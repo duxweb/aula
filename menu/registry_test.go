@@ -2,80 +2,150 @@ package menu
 
 import "testing"
 
-func TestVisibleFiltersRoutePermissionsAndEmptyDirectories(t *testing.T) {
+func TestItemsAreSortedAndNested(t *testing.T) {
 	registry := NewRegistry()
 	err := registry.Add(
 		Dir("shop", "Shop").Sort(20).Children(
-			Page("shop.order.list", "Orders"),
+			Dir("shop.sales", "Sales").Children(Preset("shop.order.list")),
 		),
-		Page("dashboard", "Dashboard").Sort(1),
+		Preset("dashboard").Sort(1),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	visible := registry.VisibleForRoutes(
-		map[string]struct{}{"shop.order.list": {}},
-		func(permission string) bool { return permission == "shop.order.list" },
-	)
-	if len(visible) != 2 || visible[0].Alias != "dashboard" || visible[1].Alias != "shop" {
-		t.Fatalf("visible menu order = %#v", visible)
+	items := registry.Items()
+	if len(items) != 2 || items[0].Alias != "dashboard" || items[1].Alias != "shop" {
+		t.Fatalf("menu order = %#v", items)
 	}
-	withoutShop := registry.VisibleForRoutes(map[string]struct{}{"shop.order.list": {}}, func(string) bool { return false })
-	if len(withoutShop) != 1 || withoutShop[0].Alias != "dashboard" {
-		t.Fatalf("menu with empty directory = %#v", withoutShop)
+	if items[1].ChildItems[0].ChildItems[0].Alias != "shop.order.list" {
+		t.Fatalf("nested presets = %#v", items[1])
 	}
 }
 
-func TestVisibleForRoutesSupportsArbitraryNesting(t *testing.T) {
+func TestParentPlacesAnItemInADirectoryAtAnyDepth(t *testing.T) {
 	registry := NewRegistry()
-	if err := registry.Add(Dir("level-1", "Level One").Children(
-		Dir("level-2", "Level Two").Children(
-			Dir("level-3", "Level Three").Children(
-				Page("system.user.list", "Users"),
-			),
-		),
-	)); err != nil {
+	if err := registry.Add(Dir("shop", "Shop").Children(Dir("shop.sales", "Sales"))); err != nil {
 		t.Fatal(err)
 	}
-
-	var checked []string
-	visible := registry.VisibleForRoutes(map[string]struct{}{"system.user.list": {}}, func(permission string) bool {
-		checked = append(checked, permission)
-		return permission == "system.user.list"
-	})
-	if len(visible) != 1 || visible[0].ChildItems[0].ChildItems[0].ChildItems[0].Alias != "system.user.list" {
-		t.Fatalf("nested visible menus = %#v", visible)
+	if err := registry.Add(Preset("shop.order.list").Parent("shop.sales"), Preset("shop.home")); err != nil {
+		t.Fatal(err)
 	}
-	if len(checked) != 1 || checked[0] != "system.user.list" {
-		t.Fatalf("permission checks = %v, want exact route alias", checked)
+	trail := registry.Trail("shop.order.list")
+	if len(trail) != 3 || trail[0].Alias != "shop" || trail[1].Alias != "shop.sales" || trail[2].Alias != "shop.order.list" {
+		t.Fatalf("trail = %#v", trail)
+	}
+	if registry.Trail("missing") != nil {
+		t.Fatal("an unregistered alias has a trail")
+	}
+	if got := len(registry.Items()); got != 2 {
+		t.Fatalf("registry contains %d roots, want the directory and the unparented preset", got)
 	}
 }
 
-func TestAddRejectsDuplicatesWithoutPartialMutation(t *testing.T) {
+func TestAddRejectsInvalidEntriesWithoutPartialMutation(t *testing.T) {
 	registry := NewRegistry()
-	if err := registry.Add(Dir("shop", "Shop").Children(Page("shop.order", "Orders"))); err != nil {
+	if err := registry.Add(Dir("shop", "Shop").Children(Preset("shop.order.list"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.Add(Page("reports", "Reports"), Page("shop.order", "Duplicate")); err == nil {
-		t.Fatal("Add accepted a duplicate menu name")
+	for name, items := range map[string][]*Item{
+		"duplicate":        {Preset("reports"), Preset("shop.order.list")},
+		"missing parent":   {Preset("reports"), Preset("stock").Parent("warehouse")},
+		"preset as parent": {Preset("stock").Parent("shop.order.list")},
+		"preset children":  {Preset("stock").Children(Preset("stock.item"))},
+		"nil":              {nil},
+	} {
+		if err := registry.Add(items...); err == nil {
+			t.Errorf("Add accepted %s", name)
+		}
 	}
-	if got := len(registry.Items()); got != 1 {
-		t.Fatalf("registry contains %d roots after rejected add, want 1", got)
+	if items := registry.Items(); len(items) != 1 || len(items[0].ChildItems) != 1 {
+		t.Fatalf("a rejected add changed the registry: %#v", items)
 	}
 }
 
 func TestItemsReturnsDeepCopy(t *testing.T) {
 	registry := NewRegistry()
-	if err := registry.Add(Dir("shop", "Shop").Children(Page("shop.order", "Orders"))); err != nil {
+	if err := registry.Add(Dir("shop", "Shop").Children(Preset("shop.order.list"))); err != nil {
 		t.Fatal(err)
 	}
 	items := registry.Items()
 	items[0].Title = "changed"
-	items[0].ChildItems[0].Title = "changed"
+	items[0].ChildItems[0].Alias = "changed"
 
 	stored := registry.Items()
-	if stored[0].Title != "Shop" || stored[0].ChildItems[0].Title != "Orders" {
+	if stored[0].Title != "Shop" || stored[0].ChildItems[0].Alias != "shop.order.list" {
 		t.Fatalf("registry changed through returned copy: %#v", stored)
+	}
+}
+
+func TestRemoveModuleDropsItsEntriesAtAnyDepth(t *testing.T) {
+	registry := NewRegistry()
+	plugin := Preset("plugin.report.list")
+	plugin.ModuleName = "plugin"
+	if err := registry.Add(Dir("shop", "Shop").Children(plugin, Preset("shop.order.list"))); err != nil {
+		t.Fatal(err)
+	}
+	registry.RemoveModule("plugin")
+	items := registry.Items()
+	if len(items[0].ChildItems) != 1 || items[0].ChildItems[0].Alias != "shop.order.list" {
+		t.Fatalf("items after removal = %#v", items[0].ChildItems)
+	}
+}
+
+func TestNodesInheritTitlesUntilAnAdministratorSetsOne(t *testing.T) {
+	nodes := FromItems([]*Item{Dir("shop", "Shop").Children(Preset("shop.order.list").Sort(3))})
+	if len(nodes) != 1 || nodes[0].Kind != Group || nodes[0].PresetKey != "shop" || nodes[0].Name() != "shop" {
+		t.Fatalf("group node = %#v", nodes[0])
+	}
+	route := nodes[0].Children[0]
+	if route.Kind != Route || route.Name() != "shop.order.list" || route.Sort != 3 {
+		t.Fatalf("route node = %#v", route)
+	}
+	if _, custom := route.Title("zh-CN"); custom || route.AnyTitle() != "" {
+		t.Fatal("a seeded node has a title of its own")
+	}
+	custom := &Node{ID: 7, Kind: Link, Titles: map[string]string{"zh-CN": "文档", "fr-FR": "Docs", "de-DE": " "}}
+	if title, ok := custom.Title("zh-CN"); !ok || title != "文档" {
+		t.Fatalf("title for the entered locale = %q", title)
+	}
+	if _, ok := custom.Title("en-US"); ok {
+		t.Fatal("a locale without a title reports one")
+	}
+	if custom.AnyTitle() != "Docs" || custom.Name() != "menu.7" {
+		t.Fatalf("fallback title = %q, name = %q", custom.AnyTitle(), custom.Name())
+	}
+	custom.Titles["en-US"] = "Documentation"
+	if custom.AnyTitle() != "Documentation" {
+		t.Fatal("English is not preferred among other locales")
+	}
+}
+
+func TestPageRegistryValidatesRoutes(t *testing.T) {
+	registry := NewPageRegistry()
+	if err := registry.Add(PageRoute{Name: "shop.order.list", Path: "/shop/orders", Page: "pages/orders.json", Owner: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, page := range map[string]PageRoute{
+		"duplicate name": {Name: "shop.order.list", Path: "/other", Page: "pages/other.json"},
+		"duplicate path": {Name: "shop.order.copy", Path: "/shop/orders", Page: "pages/other.json"},
+		"relative path":  {Name: "shop.stock.list", Path: "stock", Page: "pages/stock.json"},
+		"no source":      {Name: "shop.stock.list", Path: "/stock"},
+		"two sources":    {Name: "shop.stock.list", Path: "/stock", Page: "pages/stock.json", Module: "pages/stock.js"},
+		"outside assets": {Name: "shop.stock.list", Path: "/stock", Page: "../stock.json"},
+	} {
+		if err := registry.Add(page); err == nil {
+			t.Errorf("Add accepted a page route with %s", name)
+		}
+	}
+	if err := registry.Add(PageRoute{Name: "shop.order.edit", Path: "/shop/orders/{id}/edit", Module: "pages/edit.js", Owner: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	edit, ok := registry.Get("shop.order.edit")
+	if !ok || !edit.HasParams() || len(registry.List()) != 2 {
+		t.Fatalf("registered pages = %#v", registry.List())
+	}
+	registry.RemoveModule("shop")
+	if len(registry.List()) != 0 {
+		t.Fatal("a removed module left page routes behind")
 	}
 }

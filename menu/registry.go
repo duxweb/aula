@@ -40,13 +40,32 @@ func (registry *Registry) RemoveModule(module string) {
 	registry.items = remove(registry.items)
 }
 
+// Remove deletes one entry, with anything below it.
+func (registry *Registry) Remove(alias string) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	var remove func([]*Item) []*Item
+	remove = func(items []*Item) []*Item {
+		result := make([]*Item, 0, len(items))
+		for _, item := range items {
+			if item.Alias == alias {
+				continue
+			}
+			item.ChildItems = remove(item.ChildItems)
+			result = append(result, item)
+		}
+		return result
+	}
+	registry.items = remove(registry.items)
+}
+
 // Add atomically adds menu definitions, rejecting duplicate or invalid names.
 func (registry *Registry) Add(items ...*Item) error {
 	return registry.AddTo("", items...)
 }
 
 // AddTo atomically adds entries to a directory at any depth. An empty parent
-// selects the root, preserving the same validation as Add.
+// selects the root, unless an entry names its own parent.
 func (registry *Registry) AddTo(parent string, items ...*Item) error {
 	clones := make([]*Item, 0, len(items))
 	for _, item := range items {
@@ -69,28 +88,71 @@ func (registry *Registry) AddTo(parent string, items ...*Item) error {
 			return err
 		}
 	}
-	if parent == "" {
-		registry.items = append(registry.items, clones...)
-		return nil
+	// Resolve every target before attaching anything, so a rejected call
+	// leaves the registry unchanged.
+	targets := make([]*Item, len(clones))
+	for index, item := range clones {
+		alias := item.ParentAlias
+		if alias == "" {
+			alias = parent
+		}
+		item.ParentAlias = ""
+		if alias == "" {
+			continue
+		}
+		directory := find(registry.items, alias)
+		if directory == nil || directory.Kind != Directory {
+			return fmt.Errorf("menu: parent %q is not a registered directory", alias)
+		}
+		targets[index] = directory
 	}
-	var find func([]*Item) *Item
-	find = func(items []*Item) *Item {
+	for index, item := range clones {
+		if targets[index] == nil {
+			registry.items = append(registry.items, item)
+		} else {
+			targets[index].ChildItems = append(targets[index].ChildItems, item)
+		}
+	}
+	return nil
+}
+
+func find(items []*Item, alias string) *Item {
+	for _, item := range items {
+		if item.Alias == alias {
+			return item
+		}
+		if found := find(item.ChildItems, alias); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// Trail returns the item named alias preceded by the directories above it,
+// outermost first, or nil when it is not registered.
+func (registry *Registry) Trail(alias string) []*Item {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	var walk func([]*Item, []*Item) []*Item
+	walk = func(items, above []*Item) []*Item {
 		for _, item := range items {
-			if item.Alias == parent {
-				return item
+			trail := append(append([]*Item(nil), above...), item)
+			if item.Alias == alias {
+				return trail
 			}
-			if found := find(item.ChildItems); found != nil {
+			if found := walk(item.ChildItems, trail); found != nil {
 				return found
 			}
 		}
 		return nil
 	}
-	directory := find(registry.items)
-	if directory == nil || directory.Kind != Directory {
-		return fmt.Errorf("menu: parent %q is not a registered directory", parent)
+	trail := walk(registry.items, nil)
+	for index, item := range trail {
+		clone := *item
+		clone.ChildItems = nil
+		trail[index] = &clone
 	}
-	directory.ChildItems = append(directory.ChildItems, clones...)
-	return nil
+	return trail
 }
 
 // Items returns a deep copy of all registered menu items.
@@ -100,42 +162,6 @@ func (registry *Registry) Items() []*Item {
 	items := cloneItems(registry.items)
 	sortItems(items)
 	return items
-}
-
-// VisibleForRoutes filters items whose aliases exactly match route names using
-// the caller's permission check. Other menu items do not require a route permission.
-func (registry *Registry) VisibleForRoutes(routeNames map[string]struct{}, can func(string) bool) []*Item {
-	return VisibleItems(registry.Items(), routeNames, can)
-}
-
-// VisibleItems filters a menu snapshot by exact registered route names.
-func VisibleItems(items []*Item, routeNames map[string]struct{}, can func(string) bool) []*Item {
-	items = cloneItems(items)
-	visible := make([]*Item, 0, len(items))
-	for _, item := range items {
-		if item := filter(item, routeNames, can); item != nil {
-			visible = append(visible, item)
-		}
-	}
-	sortItems(visible)
-	return visible
-}
-
-func filter(item *Item, routeNames map[string]struct{}, can func(string) bool) *Item {
-	if _, isRoute := routeNames[item.Alias]; isRoute && can != nil && !can(item.Alias) {
-		return nil
-	}
-	children := make([]*Item, 0, len(item.ChildItems))
-	for _, child := range item.ChildItems {
-		if child := filter(child, routeNames, can); child != nil {
-			children = append(children, child)
-		}
-	}
-	item.ChildItems = children
-	if item.Kind == Directory && len(children) == 0 {
-		return nil
-	}
-	return item
 }
 
 func collectNames(item *Item, seen map[string]struct{}) error {
@@ -149,13 +175,16 @@ func collectNames(item *Item, seen map[string]struct{}) error {
 	if alias != item.Alias {
 		return fmt.Errorf("menu item alias %q must not have surrounding whitespace", item.Alias)
 	}
-	if item.Kind != Directory && item.Kind != PageKind && item.Kind != ModuleKind {
+	if item.Kind != Directory && item.Kind != PresetKind {
 		return fmt.Errorf("menu item %q has invalid type %q", alias, item.Kind)
 	}
 	if _, exists := seen[alias]; exists {
 		return fmt.Errorf("menu item alias %q is already registered", alias)
 	}
 	seen[alias] = struct{}{}
+	if item.Kind != Directory && len(item.ChildItems) > 0 {
+		return fmt.Errorf("menu item %q is not a directory and cannot have children", alias)
+	}
 	for _, child := range item.ChildItems {
 		if child == nil {
 			return fmt.Errorf("menu item %q has a nil child", alias)

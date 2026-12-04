@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/duxweb/aula/menu"
 )
 
 // CheckPages checks JSON page contracts and runs lumi-check when Node is present.
@@ -84,6 +82,37 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 	if err != nil {
 		add("page_read", "pages", "", err.Error())
 	}
+	// A settings section's fragment ({state, elements, children}) is checked
+	// as the page it becomes part of: its cards inside a plain container.
+	if entries, err := fs.ReadDir(filesystem, "settings"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			name := "settings/" + entry.Name()
+			data, err := fs.ReadFile(filesystem, name)
+			var fragment struct {
+				State    map[string]any `json:"state"`
+				Elements map[string]any `json:"elements"`
+				Children []any          `json:"children"`
+			}
+			if err == nil {
+				err = json.Unmarshal(data, &fragment)
+			}
+			if err != nil {
+				add("page_json", name, "", err.Error())
+				continue
+			}
+			if len(fragment.Children) == 0 {
+				add("settings_section", name, "/children", "A settings section needs at least one card")
+			}
+			elements := map[string]any{"section": map[string]any{"type": "Stack", "props": map[string]any{}, "children": fragment.Children}}
+			for id, element := range fragment.Elements {
+				elements[id] = element
+			}
+			documents[name] = map[string]any{"root": "section", "state": fragment.State, "elements": elements}
+		}
+	}
 	pageResources := map[string]string{}
 	independent := []string{}
 	if options.Kit != nil {
@@ -106,18 +135,13 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 			}
 		}
 		// Related-list navigation uses an existing list page. Standalone forms
-		// still need an explicit Resource.Route; create/edit/upload menus do not
+		// still need an explicit Resource.Route; create/edit/upload pages do not
 		// turn a small form into an independent-page exception.
-		var lists func([]*menu.Item)
-		lists = func(items []*menu.Item) {
-			for _, item := range items {
-				if item.Kind != menu.Directory && strings.HasSuffix(item.Alias, ".list") {
-					independent = append(independent, item.RoutePath)
-				}
-				lists(item.ChildItems)
+		for _, page := range options.Kit.PageRegistry().List() {
+			if strings.HasSuffix(page.Name, ".list") {
+				independent = append(independent, page.Path)
 			}
 		}
-		lists(options.Kit.MenuRegistry().Items())
 	}
 	for name, document := range documents {
 		if expected, ok := pageResources[name]; ok && pageResource(document) != expected {
@@ -184,6 +208,22 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 				}
 			}
 			if action == "openDrawer" {
+				if drawer, hasName := params["name"]; hasName {
+					if _, hasSource := params["src"]; hasSource {
+						add("drawer_source", name, location+"/params", "Use either a named drawer or a page source, not both")
+						return
+					}
+					drawerName, ok := drawer.(string)
+					source, declared := options.NamedDrawers[drawerName]
+					if !ok || drawerName == "" || !declared {
+						add("drawer_name", name, location+"/params/name", "Use a static, declared drawer name")
+						return
+					}
+					if _, err := readPage(filesystem, source); err != nil {
+						add("drawer_name", name, location+"/params/name", "The named drawer implementation does not exist or has an invalid path: "+source)
+					}
+					return
+				}
 				source, ok := params["src"].(string)
 				if !ok {
 					add("drawer_source", name, location+"/params/src", "Use a static, existing page source")

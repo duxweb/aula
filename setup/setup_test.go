@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestInstallationStatesAndOneTimeCompletion(t *testing.T) {
@@ -52,5 +53,37 @@ func TestFailedDatabaseTestDoesNotWriteConfiguration(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(manager.Root(), "config", "database.toml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("configuration was written after failed test: %v", err)
+	}
+}
+
+func TestConfigureRejectsInvalidTablePrefixAndCompleteRecoversStalePending(t *testing.T) {
+	root := t.TempDir()
+	manager := New(root)
+	if err := manager.Configure(context.Background(), DatabaseConfig{Driver: "sqlite", DSN: "storage/aula.sqlite", TablePrefix: "bad;prefix"}, func(context.Context, DatabaseConfig) error {
+		return nil
+	}); err == nil {
+		t.Fatal("invalid table prefix was accepted")
+	}
+	if err := manager.Configure(context.Background(), DatabaseConfig{Driver: "sqlite", DSN: "storage/aula.sqlite", TablePrefix: "app_"}, func(context.Context, DatabaseConfig) error {
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pendingPath := filepath.Join(root, "storage", "install.pending")
+	if err := os.MkdirAll(filepath.Dir(pendingPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pendingPath, []byte("stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Complete(context.Background(), func(context.Context) error { return nil }); err == nil {
+		t.Fatal("fresh install.pending did not block concurrent installation")
+	}
+	staleAt := time.Now().Add(-15 * time.Minute)
+	if err := os.Chtimes(pendingPath, staleAt, staleAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Complete(context.Background(), func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("stale install.pending was not recovered: %v", err)
 	}
 }

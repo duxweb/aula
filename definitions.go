@@ -9,18 +9,23 @@ import (
 )
 
 // SettingDefinition declares a module-owned setting and its fallback value.
+// Keys read "<group>.<field>"; the settings page edits a group as one form.
 type SettingDefinition struct {
 	Key     string `json:"key"`
 	Label   string `json:"label"`
 	Default string `json:"default"`
+	// Type is how the settings page sends and receives the value: text (the
+	// default), bool, number, or image (a list of at most one URL).
+	Type string `json:"type,omitempty"`
 }
 
-// DictionaryDefinition declares default options for a dictionary category.
-type DictionaryDefinition struct {
-	Name    string            `json:"name"`
-	Label   string            `json:"label"`
-	Entries []DictionaryEntry `json:"entries"`
-}
+// Setting value types for SettingDefinition.Type.
+const (
+	SettingText   = "text"
+	SettingBool   = "bool"
+	SettingNumber = "number"
+	SettingImage  = "image"
+)
 
 type definitionRegistry struct {
 	mu           sync.RWMutex
@@ -85,74 +90,18 @@ func (settings *Settings) Get(ctx context.Context, keys ...string) (map[string]s
 	return result, nil
 }
 
-// Dictionaries exposes dictionary definitions and saved overrides.
-type Dictionaries struct{ kit *Kit }
-
-func (kit *Kit) Dictionaries() *Dictionaries { return &Dictionaries{kit: kit} }
-func (dicts *Dictionaries) Register(definitions ...DictionaryDefinition) error {
-	registry := dicts.kit.definitions
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
-	seen := map[string]bool{}
-	for _, item := range definitions {
-		if item.Name == "" || seen[item.Name] {
-			return errors.New("aula: dictionary names must be non-empty and unique")
-		}
-		if _, exists := registry.dictionaries[item.Name]; exists {
-			return fmt.Errorf("aula: dictionary %s is already defined", item.Name)
-		}
-		seen[item.Name] = true
-		keys := map[string]bool{}
-		for _, entry := range item.Entries {
-			if entry.Key == "" || keys[entry.Key] {
-				return errors.New("aula: dictionary entry keys must be non-empty and unique")
-			}
-			keys[entry.Key] = true
+// Set stores values for declared settings. It needs the system module, which
+// keeps them; keys that were never registered are refused.
+func (settings *Settings) Set(ctx context.Context, values map[string]string) error {
+	known := map[string]bool{}
+	for _, item := range settings.Definitions() {
+		known[item.Key] = true
+	}
+	for key := range values {
+		if !known[key] {
+			return fmt.Errorf("aula: setting %s is not defined", key)
 		}
 	}
-	for _, item := range definitions {
-		item.Entries = append([]DictionaryEntry(nil), item.Entries...)
-		registry.dictionaries[item.Name] = item
-	}
-	return nil
-}
-func (dicts *Dictionaries) Definitions() []DictionaryDefinition {
-	registry := dicts.kit.definitions
-	registry.mu.RLock()
-	defer registry.mu.RUnlock()
-	items := make([]DictionaryDefinition, 0, len(registry.dictionaries))
-	for _, item := range registry.dictionaries {
-		item.Entries = append([]DictionaryEntry(nil), item.Entries...)
-		items = append(items, item)
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	return items
-}
-func (dicts *Dictionaries) Get(ctx context.Context, name string) ([]DictionaryEntry, error) {
-	values, err := Request(ctx, dicts.kit, DictionariesGet, name)
-	if err != nil && !errors.Is(err, ErrNoHandler) {
-		return nil, err
-	}
-	merged := map[string]DictionaryEntry{}
-	for _, definition := range dicts.Definitions() {
-		if definition.Name == name {
-			for _, entry := range definition.Entries {
-				merged[entry.Key] = entry
-			}
-		}
-	}
-	for _, entry := range values {
-		merged[entry.Key] = entry
-	}
-	result := make([]DictionaryEntry, 0, len(merged))
-	for _, entry := range merged {
-		result = append(result, entry)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Sort == result[j].Sort {
-			return result[i].Key < result[j].Key
-		}
-		return result[i].Sort < result[j].Sort
-	})
-	return result, nil
+	_, err := Request(ctx, settings.kit, SettingsSave, values)
+	return err
 }

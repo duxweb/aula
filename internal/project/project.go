@@ -34,8 +34,9 @@ type Module struct {
 
 // Project performs file changes relative to one go.mod, never a workspace.
 type Project struct {
-	Root string
-	Run  func(context.Context, string, ...string) ([]byte, error)
+	Root   string
+	Run    func(context.Context, string, ...string) ([]byte, error)
+	RunEnv func(context.Context, []string, string, ...string) ([]byte, error)
 }
 
 func Open(dir string) (*Project, error) {
@@ -52,6 +53,7 @@ func open(dir string, preferProject bool) (*Project, error) {
 		if info, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !info.IsDir() {
 			p := &Project{Root: dir}
 			p.Run = p.run
+			p.RunEnv = p.runEnv
 			if nearest == nil {
 				nearest = p
 			}
@@ -74,9 +76,13 @@ func open(dir string, preferProject bool) (*Project, error) {
 }
 
 func (p *Project) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return p.runEnv(ctx, nil, name, args...)
+}
+
+func (p *Project) runEnv(ctx context.Context, extraEnv []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = p.Root
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = append(append(os.Environ(), "GOWORK=off"), extraEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

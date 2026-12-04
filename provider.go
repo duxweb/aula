@@ -1,0 +1,285 @@
+package aula
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/duxweb/oro"
+	"github.com/duxweb/runa/auth"
+	authmiddleware "github.com/duxweb/runa/auth/middleware"
+	"github.com/duxweb/runa/cache"
+	"github.com/duxweb/runa/config"
+	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/lock"
+	runalog "github.com/duxweb/runa/log"
+	httplogger "github.com/duxweb/runa/middleware/logger"
+	recovermw "github.com/duxweb/runa/middleware/recover"
+	"github.com/duxweb/runa/middleware/requestid"
+	runaprovider "github.com/duxweb/runa/provider"
+	"github.com/duxweb/runa/queue"
+	"github.com/duxweb/runa/route"
+	runtime "github.com/duxweb/runa/runtime"
+	"github.com/duxweb/runa/storage"
+	"github.com/duxweb/runa/task"
+	"github.com/samber/do/v2"
+)
+
+// Option configures Aula when installed as a Runa provider via aula.Provider(...).
+type Option func(*providerConfig)
+
+type providerConfig struct {
+	app        *App
+	setup      *SetupConfig
+	db         *oro.DB
+	plugins    *PluginConfig
+	frontend   *FrontendConfig
+	modules    []Module
+	autoSync   *bool
+	welcome    *bool
+	docsURL    string
+}
+
+// WithSetup configures Aula's installation lifecycle and persistent config root.
+func WithSetup(cfg SetupConfig) Option {
+	return func(c *providerConfig) {
+		copied := cfg
+		c.setup = &copied
+	}
+}
+
+// WithDatabase attaches an already-open database to Aula's schema and module registry.
+func WithDatabase(db *oro.DB) Option {
+	return func(c *providerConfig) { c.db = db }
+}
+
+// WithPlugins enables signed process modules and plugin lifecycle endpoints.
+func WithPlugins(cfg PluginConfig) Option {
+	return func(c *providerConfig) {
+		copied := cfg
+		c.plugins = &copied
+	}
+}
+
+// WithFrontend mounts Aula's Lumi admin SPA, manifest, and module asset routes.
+func WithFrontend(cfg FrontendConfig) Option {
+	return func(c *providerConfig) {
+		copied := cfg
+		c.frontend = &copied
+	}
+}
+
+// WithModules registers Aula business modules.
+func WithModules(modules ...Module) Option {
+	return func(c *providerConfig) {
+		c.modules = append(c.modules, modules...)
+	}
+}
+
+// WithAutoSync controls startup schema synchronization.
+func WithAutoSync(enabled bool) Option {
+	return func(c *providerConfig) { c.autoSync = &enabled }
+}
+
+// WithWelcome controls Aula's fallback welcome page at /.
+func WithWelcome(enabled bool) Option {
+	return func(c *providerConfig) { c.welcome = &enabled }
+}
+
+// WithDocsURL sets an explicit OpenAPI docs link shown on the welcome page.
+func WithDocsURL(path string) Option {
+	return func(c *providerConfig) { c.docsURL = path }
+}
+
+func withExistingApp(app *App) Option {
+	return func(c *providerConfig) { c.app = app }
+}
+
+type aulaProvider struct {
+	runaprovider.Base
+	cfg providerConfig
+	app *App
+}
+
+// Provider installs Aula into a Runa application as a standard Runa provider.
+// Install Runa's core providers (log, auth, event, cache, lock, storage, route, openapi)
+// alongside aula.Provider(...) and launch with app.Run(ctx).
+func Provider(options ...Option) runaprovider.Provider {
+	item := &aulaProvider{}
+	for _, option := range options {
+		if option != nil {
+			option(&item.cfg)
+		}
+	}
+	return item
+}
+
+func (*aulaProvider) Name() string { return "aula" }
+
+// Priority places Aula after Runa's core infrastructure providers (config -1000, route -900, others 0).
+func (*aulaProvider) Priority() int { return 100 }
+
+func (p *aulaProvider) Init(_ context.Context, ctx runaprovider.Context) error {
+	runaApp, ok := ctx.App().(*runtime.App)
+	if !ok {
+		return fmt.Errorf("aula: provider requires a Runa runtime.App")
+	}
+
+	// Resolve all Runa infrastructure singletons from DI, falling back to ProvideDefault
+	// only when a minimal test did not install an optional provider.
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*route.Registry, error) { return route.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*auth.Registry, error) { return auth.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*event.Registry, error) { return event.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*cache.Registry, error) { return cache.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*lock.Registry, error) { return lock.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*storage.Registry, error) { return storage.New(storage.Root(runaApp.DataPath("storage"))), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*runalog.Registry, error) { return runalog.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*task.Registry, error) { return task.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*queue.Registry, error) { return queue.New(), nil })
+
+	routes, err := runaprovider.Invoke[*route.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	authReg, err := runaprovider.Invoke[*auth.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	eventReg, err := runaprovider.Invoke[*event.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	cacheReg, err := runaprovider.Invoke[*cache.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	lockReg, err := runaprovider.Invoke[*lock.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	storageReg, err := runaprovider.Invoke[*storage.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	logReg, err := runaprovider.Invoke[*runalog.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	taskReg, err := runaprovider.Invoke[*task.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	queueReg, err := runaprovider.Invoke[*queue.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	cfgStore, _ := runaprovider.Invoke[*config.Store](ctx)
+
+	app := p.cfg.app
+	if app == nil {
+		kit := newKitShell(routes, authReg, eventReg, cacheReg, storageReg, lockReg, logReg, cfgStore)
+		kit.tasks = taskReg
+		kit.queues = queueReg
+		app = &App{runa: runaApp, kit: kit}
+	} else {
+		kit := app.kit
+		kit.routes = routes
+		kit.auth = authReg
+		kit.events = eventReg
+		kit.cache = cacheReg
+		kit.storage = storageReg
+		kit.tasks = taskReg
+		kit.queues = queueReg
+		if cfgStore != nil {
+			for key, value := range kit.config.Values() {
+				_ = cfgStore.Set(key, value)
+			}
+			kit.config = cfgStore
+		}
+		if kit.schema.locker == nil || !kit.lockerCustom {
+			kit.schema.locker = lockReg.MustOf("default")
+		}
+		if !kit.loggerCustom {
+			kit.logger = logReg.Get(runalog.DefaultName)
+		}
+	}
+	p.app = app
+	app.kit.runa = runaApp
+
+	if !app.kit.routesConfigured {
+		app.kit.routesConfigured = true
+		routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
+		routes.Use(requestid.New(), httplogger.New(), recovermw.New())
+		routes.Service(logReg)
+		routes.Service(authReg)
+		if app.kit.admin == nil {
+			app.kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
+		}
+	}
+	runaprovider.ProvideValueOnce(ctx, app.kit)
+	return nil
+}
+
+func (p *aulaProvider) Register(ctx runaprovider.Context) error {
+	app := p.app
+	kit := app.kit
+	runaApp := app.runa
+
+	if logReg, err := runaprovider.Invoke[*runalog.Registry](ctx); err == nil && !kit.loggerCustom {
+		kit.logger = logReg.Get(runalog.DefaultName)
+	}
+
+	if !kit.coreRegistered {
+		kit.coreRegistered = true
+		if err := kit.registerCoreUI(); err != nil {
+			return err
+		}
+		kit.registerDictionaryRoutes()
+		if err := kit.registerRealtime(); err != nil {
+			return err
+		}
+		if err := kit.registerAdminAPITools(); err != nil {
+			return err
+		}
+	}
+
+	if p.cfg.setup != nil {
+		app.Setup(*p.cfg.setup)
+	}
+	if p.cfg.db != nil {
+		app.Database(p.cfg.db)
+	}
+	if p.cfg.plugins != nil {
+		app.Plugins(*p.cfg.plugins)
+	}
+	if p.cfg.docsURL != "" {
+		app.docsURL = p.cfg.docsURL
+	}
+	if p.cfg.frontend != nil {
+		app.Frontend(*p.cfg.frontend)
+	}
+	if p.cfg.autoSync != nil {
+		app.AutoSync(*p.cfg.autoSync)
+	}
+	if len(p.cfg.modules) > 0 {
+		app.Module(p.cfg.modules...)
+	}
+	if (p.cfg.welcome != nil && *p.cfg.welcome) || (p.cfg.welcome == nil && (app.frontendSet || len(runaApp.HostInfo()) > 0)) {
+		app.Welcome()
+	}
+
+	if !app.setupConfig.DisableRestart {
+		app.installRestartHandler()
+	}
+
+	if err := app.prepareDatabase(context.Background()); err != nil {
+		return err
+	}
+
+	if !app.servicesAdded {
+		app.servicesAdded = true
+		runaApp.Service(&kitService{kit: kit, app: app})
+		runaApp.Host(&queueHost{kit: kit})
+		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
+	}
+	return nil
+}

@@ -11,9 +11,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	moduleassets "github.com/duxweb/aula/assets"
 	"github.com/duxweb/aula/menu"
+	wire "github.com/duxweb/aula/plugin"
 	"github.com/duxweb/aula/setup"
 	"github.com/duxweb/runa/ai/tool"
 	"github.com/duxweb/runa/auth"
@@ -21,10 +23,18 @@ import (
 	"github.com/duxweb/runa/cache"
 	"github.com/duxweb/runa/config"
 	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/host"
 	"github.com/duxweb/runa/lock"
+	runalog "github.com/duxweb/runa/log"
+	httplogger "github.com/duxweb/runa/middleware/logger"
+	recovermw "github.com/duxweb/runa/middleware/recover"
+	"github.com/duxweb/runa/middleware/requestid"
 	"github.com/duxweb/runa/provider"
+	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/route"
+	runaruntime "github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/storage"
+	"github.com/duxweb/runa/task"
 )
 
 // Kit exposes Aula registries to modules.
@@ -33,16 +43,22 @@ type Kit struct {
 	routes         *route.Registry
 	admin          *route.Group
 	menus          *menu.Registry
+	pages          *menu.PageRegistry
+	permissions    *permissionRegistry
 	assets         *moduleassets.Registry
 	auth           *auth.Registry
 	tools          *tool.Registry
+	toolMeta       *toolCatalog
 	storage        *storage.Registry
 	cache          *cache.Registry
+	tasks          *task.Registry
+	queues         *queue.Registry
 	config         *config.Store
 	logger         *slog.Logger
 	propagation    *contextKeys
 	definitions    *definitionRegistry
 	resources      *resourceRegistry
+	dataScopes     *dataScopeRegistry
 	branding       *brandingCache
 	dbExtensions   []setup.DatabaseExtension
 	restart        *restartSignal
@@ -50,57 +66,121 @@ type Kit struct {
 	setup          *setup.Manager
 	module         string
 	eventTransport EventTransport
+	// frontendExtensions holds page transforms. App options and settings
+	// sections are collected by event, so plugin processes add them too.
+	frontendExtensions *frontendExtensions
+	realtime           *realtimeHub
+	plugins            *pluginManager
+	runa               *runaruntime.App
+	routesConfigured   bool
+	coreRegistered     bool
+	loggerCustom       bool
+	lockerCustom       bool
+}
+
+func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event.Registry, cacheReg *cache.Registry, storageReg *storage.Registry, lockReg *lock.Registry, logReg *runalog.Registry, cfgStore *config.Store) *Kit {
+	if cfgStore == nil {
+		cfgStore = config.New("", nil)
+	}
+	logger := slog.Default()
+	if logReg != nil {
+		logger = logReg.Get(runalog.DefaultName)
+	}
+	var locker lock.Locker
+	if lockReg != nil {
+		locker = lockReg.MustOf("default")
+	} else {
+		locker = lock.New().MustOf("default")
+	}
+	kit := &Kit{
+		events:             eventReg,
+		routes:             routes,
+		menus:              menu.NewRegistry(),
+		pages:              menu.NewPageRegistry(),
+		permissions:        &permissionRegistry{resources: map[string]PermissionResource{}},
+		assets:             moduleassets.NewRegistry(),
+		auth:               authReg,
+		tools:              tool.NewRegistry(),
+		toolMeta:           newToolCatalog(),
+		storage:            storageReg,
+		cache:              cacheReg,
+		tasks:              task.New(),
+		queues:             queue.New(),
+		config:             cfgStore,
+		logger:             logger,
+		propagation:        &contextKeys{},
+		definitions:        &definitionRegistry{settings: map[string]SettingDefinition{}, dictionaries: map[string]DictionaryDefinition{}},
+		resources:          &resourceRegistry{items: map[string]ResourceDefinition{}},
+		dataScopes:         &dataScopeRegistry{items: map[string]dataScopeResource{}},
+		branding:           &brandingCache{},
+		restart:            &restartSignal{requests: make(chan struct{}, 1)},
+		schema:             &schemaRegistry{locker: locker},
+		realtime:           newRealtimeHub(),
+		frontendExtensions: &frontendExtensions{transforms: map[string]PageTransform{}},
+	}
+	if eventReg != nil {
+		eventReg.ContextPropagation(func(c context.Context) json.RawMessage {
+			data, _ := json.Marshal(wire.CaptureContext(c, kit.PropagatedKeys()))
+			return data
+		}, func(c context.Context, data json.RawMessage) context.Context {
+			var carried wire.ContextData
+			if json.Unmarshal(data, &carried) != nil {
+				return c
+			}
+			return wire.RestoreContext(c, carried)
+		})
+	}
+	return kit
 }
 
 func newKit() *Kit {
 	routes := route.New()
 	routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
+	routes.Use(requestid.New(), httplogger.New(), recovermw.New())
 	registry := auth.New()
 	routes.Service(registry)
-	return &Kit{
-		events:      event.New(),
-		routes:      routes,
-		admin:       routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission()),
-		menus:       menu.NewRegistry(),
-		assets:      moduleassets.NewRegistry(),
-		auth:        registry,
-		tools:       tool.NewRegistry(),
-		storage:     storage.New(storage.Root("storage")),
-		cache:       cache.New(),
-		config:      config.New("", nil),
-		logger:      slog.Default(),
-		propagation: &contextKeys{},
-		definitions: &definitionRegistry{settings: map[string]SettingDefinition{}, dictionaries: map[string]DictionaryDefinition{}},
-		resources:   &resourceRegistry{items: map[string]ResourceDefinition{}},
-		branding:    &brandingCache{},
-		restart:     &restartSignal{requests: make(chan struct{}, 1)},
-		schema:      &schemaRegistry{locker: lock.New().MustOf("default")},
-	}
+	kit := newKitShell(routes, registry, event.New(), cache.New(), storage.New(storage.Root("storage")), lock.New(), nil, config.New("", nil))
+	kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
+	kit.routesConfigured = true
+	return kit
 }
 
 func (kit *Kit) forModule(name string) *Kit {
 	return &Kit{
-		events:         kit.events,
-		routes:         kit.routes,
-		admin:          kit.admin,
-		menus:          kit.menus,
-		assets:         kit.assets,
-		auth:           kit.auth,
-		tools:          kit.tools,
-		storage:        kit.storage,
-		cache:          kit.cache,
-		config:         kit.config,
-		logger:         kit.logger,
-		propagation:    kit.propagation,
-		definitions:    kit.definitions,
-		resources:      kit.resources,
-		branding:       kit.branding,
-		dbExtensions:   kit.dbExtensions,
-		restart:        kit.restart,
-		schema:         kit.schema,
-		setup:          kit.setup,
-		module:         name,
-		eventTransport: kit.eventTransport,
+		events:             kit.events,
+		routes:             kit.routes,
+		admin:              kit.admin,
+		menus:              kit.menus,
+		pages:              kit.pages,
+		permissions:        kit.permissions,
+		assets:             kit.assets,
+		auth:               kit.auth,
+		tools:              kit.tools,
+		toolMeta:           kit.toolMeta,
+		storage:            kit.storage,
+		cache:              kit.cache,
+		tasks:              kit.tasks,
+		queues:             kit.queues,
+		config:             kit.config,
+		logger:             kit.logger,
+		propagation:        kit.propagation,
+		definitions:        kit.definitions,
+		resources:          kit.resources,
+		dataScopes:         kit.dataScopes,
+		branding:           kit.branding,
+		dbExtensions:       kit.dbExtensions,
+		restart:            kit.restart,
+		schema:             kit.schema,
+		setup:              kit.setup,
+		module:             name,
+		eventTransport:     kit.eventTransport,
+		frontendExtensions: kit.frontendExtensions,
+		realtime:           kit.realtime,
+		runa:               kit.runa,
+		routesConfigured:   kit.routesConfigured,
+		coreRegistered:     kit.coreRegistered,
+		loggerCustom:       kit.loggerCustom,
+		lockerCustom:       kit.lockerCustom,
 	}
 }
 
@@ -119,6 +199,19 @@ func (kit *Kit) Storage() *storage.Registry { return kit.storage }
 // Cache returns the host's named cache pools.
 func (kit *Kit) Cache() *cache.Registry { return kit.cache }
 
+// Tasks returns Runa's shared task registry.
+func (kit *Kit) Tasks() *task.Registry { return kit.tasks }
+
+// Queues returns Runa's shared multi-worker queue registry.
+func (kit *Kit) Queues() *queue.Registry { return kit.queues }
+
+// Host registers one or more background host units on the Runa runtime (started during serve).
+func (kit *Kit) Host(units ...host.Unit) {
+	if kit != nil && kit.runa != nil {
+		kit.runa.Host(units...)
+	}
+}
+
 // Config returns application configuration shared with process modules.
 func (kit *Kit) Config() *config.Store { return kit.config }
 
@@ -126,7 +219,10 @@ func (kit *Kit) Config() *config.Store { return kit.config }
 func (kit *Kit) Logger() *slog.Logger { return kit.logger }
 
 // SetLogger replaces the application logger, including a plugin host adapter.
-func (kit *Kit) SetLogger(logger *slog.Logger) { kit.logger = logger }
+func (kit *Kit) SetLogger(logger *slog.Logger) {
+	kit.logger = logger
+	kit.loggerCustom = true
+}
 
 // ContextKeys declares additional scope values to carry across process boundaries.
 func (kit *Kit) ContextKeys(keys ...string) {
@@ -172,25 +268,14 @@ func (kit *Kit) Web() *route.Group {
 	return kit.routes.Group("").Meta("module", kit.module)
 }
 
-// Menus returns the shared menu registry scoped to the current module.
+// Menus returns the preset menu declarations scoped to the current module.
+// They seed the stored navigation when the module is installed.
 func (kit *Kit) Menus() *ModuleMenus {
 	return &ModuleMenus{registry: kit.menus, module: kit.module}
 }
 
 // MenuRegistry returns the shared menu registry.
 func (kit *Kit) MenuRegistry() *menu.Registry { return kit.menus }
-
-// VisibleMenus returns the menu tree filtered by route permissions and the
-// caller's permission check.
-func (kit *Kit) VisibleMenus(can func(string) bool) []*menu.Item {
-	routeNames := make(map[string]struct{})
-	for _, permission := range authmiddleware.PermissionInfo(kit.routes.Routes()) {
-		if permission.ID != "" {
-			routeNames[permission.ID] = struct{}{}
-		}
-	}
-	return kit.menus.VisibleForRoutes(routeNames, can)
-}
 
 // Assets registers the current module's embedded or development assets.
 func (kit *Kit) Assets(filesystem fs.FS) error {
@@ -222,7 +307,7 @@ func (menus *ModuleMenus) Add(items ...*menu.Item) error {
 	return menus.AddTo("", items...)
 }
 
-// AddTo adds entries to a module menu directory at any depth.
+// AddTo adds entries to a preset directory at any depth.
 func (menus *ModuleMenus) AddTo(parent string, items ...*menu.Item) error {
 	clones := make([]*menu.Item, 0, len(items))
 	for _, item := range items {
@@ -255,7 +340,7 @@ func (app *App) HTTPServer(addr string) *App {
 	}
 	app.httpServerSet = true
 	app.Welcome()
-	app.runa.Host(app.kit.routes.Server(route.ServerConfig{Addr: addr}))
+	app.httpServer = &route.ServerConfig{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
 	return app
 }
 
@@ -411,17 +496,8 @@ type kitService struct {
 func (service *kitService) Name() string { return "aula.core" }
 
 func (service *kitService) Init(_ context.Context, ctx provider.Context) error {
-	provider.ProvideValueOnce(ctx, service.kit.auth)
-	provider.ProvideValueOnce(ctx, service.kit.events)
 	provider.ProvideValueOnce(ctx, service.kit.tools)
-	provider.ProvideValueOnce(ctx, service.kit.storage)
-	provider.ProvideValueOnce(ctx, service.kit.cache)
-	if store, err := provider.Invoke[*config.Store](ctx); err == nil {
-		for key, value := range service.kit.config.Values() {
-			_ = store.Set(key, value)
-		}
-		service.kit.config = store
-	}
+	service.kit.registerScheduledEventTask()
 	if service.kit.schema.db != nil {
 		if err := service.kit.schema.db.Register(moduleVersion{}); err != nil {
 			return err
@@ -434,6 +510,8 @@ func (service *kitService) Init(_ context.Context, ctx provider.Context) error {
 }
 
 func (service *kitService) Boot(ctx context.Context, _ provider.Context) error {
+	service.kit.wireTaskQueueFallback()
+	service.kit.installQueueWorkerTags()
 	if err := service.kit.events.Freeze(); err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ import (
 )
 
 func TestAssistantConfigurationBelongsToManifest(t *testing.T) {
-	config := FrontendConfig{App: map[string]any{"assistant": map[string]any{"endpoint": "/api/admin/ai/chat"}}}
+	config := FrontendConfig{App: map[string]any{"assistant": map[string]any{"endpoint": "/ai/chat"}}}
 	app := New().Frontend(config)
 	if _, exists := app.frontendConfig(context.Background())["app"]; exists {
 		t.Fatal("base configuration contains unsupported app metadata")
@@ -16,7 +16,7 @@ func TestAssistantConfigurationBelongsToManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata := manifest["app"].(map[string]any)
-	if metadata["assistant"].(map[string]any)["endpoint"] != "/api/admin/ai/chat" {
+	if metadata["assistant"].(map[string]any)["endpoint"] != "/ai/chat" {
 		t.Fatal("assistant endpoint was lost")
 	}
 }

@@ -28,13 +28,16 @@ func (issue Issue) String() string {
 	return fmt.Sprintf("%s%s: %s [%s]", issue.File, issue.Path, issue.Message, issue.Code)
 }
 
-// Options connects page checks to the registered APIs and independent routes.
+// Options connects page checks to registered APIs, independent routes and named drawers.
 type Options struct {
 	Module string
 	Kit    *aula.Kit
+	// NamedDrawers maps static drawer names to JavaScript implementation paths in assets.
+	NamedDrawers map[string]string
 }
 
-// CheckModule validates source structure, page links, translations and Catalogs.
+// CheckModule validates source structure, permission text, preset menus, page
+// links, translations and Catalogs.
 // root is the module source directory; assets is its embedded or disk filesystem.
 func CheckModule(t testing.TB, root string, assets fs.FS, locales []string, options ...Options) {
 	t.Helper()
@@ -46,6 +49,9 @@ func CheckModule(t testing.TB, root string, assets fs.FS, locales []string, opti
 		settings = options[0]
 	}
 	for _, issue := range InspectStructure(root) {
+		t.Error(issue.String())
+	}
+	for _, issue := range InspectPermissions(assets, locales, settings) {
 		t.Error(issue.String())
 	}
 	CheckPages(t, assets, locales, settings)

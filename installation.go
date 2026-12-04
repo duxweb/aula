@@ -17,6 +17,7 @@ import (
 	"github.com/duxweb/runa/command"
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/lock"
+	"github.com/duxweb/runa/route"
 	"github.com/duxweb/runa/storage"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -43,6 +44,7 @@ func (app *App) Setup(config SetupConfig) *App {
 	}
 	if config.Locker != nil {
 		app.kit.schema.locker = config.Locker
+		app.kit.lockerCustom = true
 	}
 	return app
 }
@@ -62,6 +64,18 @@ func (kit *Kit) moduleEnabled(name string) (bool, error) {
 }
 
 func (app *App) prepare(ctx context.Context) error {
+	routeOpts := []route.ProviderOption{route.UseRegistry(app.kit.routes)}
+	if app.httpServer != nil {
+		routeOpts = append(routeOpts, route.Server(*app.httpServer))
+	}
+	app.runa.Install(
+		route.Provider(routeOpts...),
+		Provider(withExistingApp(app)),
+	)
+	return nil
+}
+
+func (app *App) prepareDatabase(ctx context.Context) error {
 	if app.frontendErr != nil {
 		return app.frontendErr
 	}
@@ -127,7 +141,7 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 		}
 		driver = sqlite.Open(sqliteDSN(dsn))
 	case "mysql":
-		driver = mysql.Open(config.DSN)
+		driver = mysql.Open(mysqlDSN(config.DSN))
 	case "postgres", "pgsql":
 		driver = pgsql.Open(config.DSN)
 	default:
@@ -142,7 +156,7 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 	if err != nil {
 		return nil, err
 	}
-	if config.Driver == "sqlite" && config.DSN == ":memory:" {
+	if config.Driver == "sqlite" && isSQLiteMemoryDSN(config.DSN) {
 		sqlDB, err := db.SQLDB()
 		if err != nil {
 			_ = db.Close(ctx)
@@ -158,13 +172,22 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 	return db, nil
 }
 
+func isSQLiteMemoryDSN(dsn string) bool {
+	name, query, _ := strings.Cut(dsn, "?")
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return name == ":memory:" || name == "file::memory:"
+	}
+	return name == ":memory:" || name == "file::memory:" || params.Get("mode") == "memory"
+}
+
 func sqlitePath(root, dsn string) (string, error) {
 	name, query, hasQuery := strings.Cut(dsn, "?")
 	params, err := url.ParseQuery(query)
 	if err != nil {
 		return "", err
 	}
-	if name == ":memory:" || name == "file::memory:" || params.Get("mode") == "memory" {
+	if isSQLiteMemoryDSN(dsn) || params.Get("mode") == "memory" {
 		return dsn, nil
 	}
 	uri := strings.HasPrefix(name, "file:")
@@ -228,6 +251,23 @@ func (cmd eventListCommand) Run(_ context.Context, output *command.Context) erro
 		items = append(items, listener{Info: entry, Request: isRequest, Effective: effective})
 	}
 	return output.JSON(items)
+}
+
+// mysqlDSN ensures clientFoundRows=true so UPDATE RowsAffected counts matched
+// rows consistently with SQLite and PostgreSQL even when column values are unchanged.
+func mysqlDSN(dsn string) string {
+	base, query, hasQuery := strings.Cut(dsn, "?")
+	if !hasQuery {
+		return base + "?clientFoundRows=true"
+	}
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return dsn
+	}
+	if !values.Has("clientFoundRows") {
+		values.Set("clientFoundRows", "true")
+	}
+	return base + "?" + values.Encode()
 }
 
 // sqliteDSN configures each pooled connection, including checkpoint writers.

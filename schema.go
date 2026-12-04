@@ -177,8 +177,10 @@ func (registry *schemaRegistry) syncModule(ctx context.Context, name string, dat
 				completed = append(completed, upgrade.ID)
 			}
 		} else {
-			if err := json.Unmarshal([]byte(current.Upgrades), &completed); err != nil {
-				return err
+			if strings.TrimSpace(current.Upgrades) != "" {
+				if err := json.Unmarshal([]byte(current.Upgrades), &completed); err != nil {
+					return err
+				}
 			}
 			seen := make(map[string]bool, len(completed))
 			for _, id := range completed {

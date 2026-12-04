@@ -25,21 +25,38 @@ func (Module) Pluggable() bool { return true }
 
 type record struct {
 	oro.Model
-	Value string
+	Value        string
+	OwnerID      uint64
+	DepartmentID uint64
 }
 
 func (record) Define(schema *oro.SchemaBuilder) {
 	schema.Table("sample_records")
 	schema.Field("Value").String().Size(128)
+	schema.Field("OwnerID").UnsignedBigInt()
+	schema.Field("DepartmentID").UnsignedBigInt()
 }
 
 func (Module) Register(_ context.Context, kit *aula.Kit) error {
 	if err := kit.Models(record{}); err != nil {
 		return err
 	}
-	if err := kit.Seed(func(ctx context.Context, db *oro.DB) error {
-		_, err := db.Use[record]().Create(ctx, &record{Value: "seeded"})
+	if err := kit.DeclareDataScope("sample.records", aula.DataScopeFields{Owner: "OwnerID", Department: "DepartmentID"}); err != nil {
 		return err
+	}
+	if err := kit.AddModelReportDataset[record](aula.ReportDataset{
+		Key: "sample.records", Label: "Sample records", Permission: "sample.echo", DataScopeResource: "sample.records",
+		Fields: []aula.ReportField{aula.ReportDimension("value", "Value", "Value", "string")},
+	}); err != nil {
+		return err
+	}
+	if err := kit.Seed(func(ctx context.Context, db *oro.DB) error {
+		for _, row := range []record{{Value: "seeded", OwnerID: 1, DepartmentID: 10}, {Value: "private", OwnerID: 2, DepartmentID: 20}} {
+			if _, err := db.Use[record]().Create(ctx, &row); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -112,7 +129,13 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 	}); err != nil {
 		return err
 	}
-	if err := kit.Menus().Add(menu.Page("sample.echo", "Sample").Path("/sample").Page("pages/index.json")); err != nil {
+	if err := kit.Pages().Add(aula.PageRoute{Name: "sample.echo", Path: "/sample", Page: "pages/index.json", Title: "Sample"}); err != nil {
+		return err
+	}
+	if err := kit.Permissions().Resource("sample.echo", "Sample", "sample.title"); err != nil {
+		return err
+	}
+	if err := kit.Menus().Add(menu.Preset("sample.echo")); err != nil {
 		return err
 	}
 	return kit.Assets(files)

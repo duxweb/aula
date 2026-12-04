@@ -9,10 +9,15 @@ require (
 	github.com/duxweb/runa/ai/tool v0.1.4
 	github.com/duxweb/runa/auth v0.1.4
 	github.com/duxweb/runa/cache v0.1.4
+	github.com/duxweb/runa/crud v0.1.4
+	github.com/duxweb/runa/crud/orostore v0.1.4
 	github.com/duxweb/runa/event v0.1.4
 	github.com/duxweb/runa/lock v0.1.4
 	github.com/duxweb/runa/log v0.1.4
+	github.com/duxweb/runa/middleware v0.1.4
 	github.com/duxweb/runa/openapi v0.1.4
+	github.com/duxweb/runa/queue v0.1.4
+	github.com/duxweb/runa/resource v0.1.4
 	github.com/duxweb/runa/route v0.1.4
 	github.com/duxweb/runa/scope v0.1.4
 	github.com/duxweb/runa/storage v0.1.4

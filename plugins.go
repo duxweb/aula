@@ -77,8 +77,7 @@ func (app *App) Plugins(config PluginConfig) *App {
 		config.MaxOpenConns = 5
 	}
 	app.plugins = &pluginManager{app: app, config: config, running: make(map[string]*pluginProcess)}
-	app.plugins.routes()
-	app.plugins.err = app.plugins.registerUI()
+	app.kit.plugins = app.plugins
 	return app
 }
 
@@ -124,6 +123,7 @@ func (process *pluginProcess) stop(ctx context.Context) {
 }
 
 type pluginManager struct {
+	opMu    sync.Mutex
 	mu      sync.Mutex
 	app     *App
 	config  PluginConfig
@@ -222,11 +222,14 @@ func (manager *pluginManager) database() (setup.DatabaseConfig, error) {
 }
 
 func (manager *pluginManager) Enable(ctx context.Context, name string) error {
-	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	manager.opMu.Lock()
+	defer manager.opMu.Unlock()
 	err := manager.enable(ctx, name)
 	if err != nil && manager.app.kit.DB() != nil && wire.NamePattern.MatchString(name) {
 		_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": err.Error()})
+	}
+	if err == nil {
+		return manager.app.kit.Events().Emit(ctx, ModuleLoadedEvent, name)
 	}
 	return err
 }
@@ -238,13 +241,19 @@ func (manager *pluginManager) enable(ctx context.Context, name string) error {
 	if _, err := manager.database(); err != nil {
 		return err
 	}
-	if process := manager.running[name]; process != nil {
-		if !process.client.Exited() {
+	manager.mu.Lock()
+	existing := manager.running[name]
+	if existing != nil {
+		if !existing.client.Exited() {
+			manager.mu.Unlock()
 			return nil
 		}
-		manager.unregister(name, process)
-		process.stop(ctx)
 		delete(manager.running, name)
+	}
+	manager.mu.Unlock()
+	if existing != nil {
+		manager.unregister(name, existing)
+		existing.stop(ctx)
 	}
 	dir := filepath.Join(manager.directory(), name)
 	manifest, err := wire.ReadManifest(dir)
@@ -257,15 +266,19 @@ func (manager *pluginManager) enable(ctx context.Context, name string) error {
 	if err := manifest.Verify(dir, manager.config.TrustedKeys, manager.config.AllowUnsigned); err != nil {
 		return err
 	}
-	if err := manager.checkDependencies(manifest); err != nil {
-		return err
+	manager.mu.Lock()
+	depErr := manager.checkDependencies(manifest)
+	manager.mu.Unlock()
+	if depErr != nil {
+		return depErr
 	}
 	process, registration, err := manager.start(ctx, dir, manifest, false)
 	if err != nil {
 		return err
 	}
+	committed := false
 	defer func() {
-		if manager.running[name] != process {
+		if !committed {
 			process.stop(context.Background())
 		}
 	}()
@@ -278,7 +291,10 @@ func (manager *pluginManager) enable(ctx context.Context, name string) error {
 		manager.unregister(name, process)
 		return err
 	}
+	manager.mu.Lock()
 	manager.running[name] = process
+	manager.mu.Unlock()
+	committed = true
 	go manager.watch(name, process)
 	return nil
 }
@@ -338,6 +354,12 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			proxy.ServeHTTP(ctx.Response(), ctx.Request().WithContext(ctx.Context()))
 			return nil
 		}).Name(item.Name).Summary(item.Summary).Meta("module", name)
+		if item.LabelKey != "" {
+			registered.Meta("labelKey", item.LabelKey)
+		}
+		if item.RequireApproval {
+			registered.Meta(AdminAPIRequireApproval, true)
+		}
 		registered.FallbackRoute = item.Fallback
 		registered.SchemaDef = item.Schema
 		if item.SkipPermission {
@@ -353,15 +375,37 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 		return nil
 	}).SkipDoc()
 	process.routes = append(process.routes, assetRoute)
-	menus := &ModuleMenus{registry: manager.app.kit.menus, module: name}
-	if err := menus.Add(registration.Menus...); err != nil {
+	// Marked first, so a registration rejected halfway is fully withdrawn.
+	process.menusRegistered = true
+	scoped := manager.app.kit.forModule(name)
+	for _, scope := range registration.DataScopes {
+		fields := DataScopeFields{Owner: scope.Owner, Department: scope.Department}
+		if err := scoped.registerDataScope(scope.Resource, dataScopeResource{plugin: process, fields: fields}); err != nil {
+			return err
+		}
+	}
+	for _, page := range registration.Pages {
+		page.Owner = name
+		if err := scoped.Pages().Add(page); err != nil {
+			return err
+		}
+	}
+	for _, resource := range registration.Resources {
+		if err := scoped.Permissions().Resource(resource.Name, resource.Label, resource.LabelKey); err != nil {
+			return err
+		}
+	}
+	if err := scoped.Menus().Add(registration.Menus...); err != nil {
 		return err
 	}
-	process.menusRegistered = true
 	if err := manager.app.kit.assets.Register(name, assets.Snapshot(registration.Assets)); err != nil {
 		return err
 	}
 	process.assetsRegistered = true
+	metaByTool := make(map[string]wire.ToolMeta, len(registration.ToolMeta))
+	for _, item := range registration.ToolMeta {
+		metaByTool[item.Name] = item
+	}
 	for _, info := range registration.Tools {
 		if !strings.HasPrefix(info.Name, name+".") {
 			return errors.New("aula: plugin tool names must belong to their module")
@@ -371,7 +415,19 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			if err := manager.app.kit.auth.Checker().Check(ctx, identity, info.Permission); err != nil {
 				return nil, err
 			}
-			data, err := json.Marshal(wire.ToolCall{Name: info.Name, Input: input, Auth: identity})
+			var wireCaller *wire.Caller
+			if caller, ok := CallerFrom(ctx); ok {
+				wireCaller = &wire.Caller{
+					Kind:        caller.Kind,
+					UID:         caller.UID,
+					TenantID:    caller.TenantID,
+					AssistantID: caller.AssistantID,
+					SessionID:   caller.SessionID,
+					Permissions: caller.Permissions,
+					Extra:       caller.Extra,
+				}
+			}
+			data, err := json.Marshal(wire.ToolCall{Name: info.Name, Input: input, Auth: identity, Caller: wireCaller})
 			if err != nil {
 				return nil, err
 			}
@@ -380,6 +436,18 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			return process.rpc.Call(callCtx, wire.Request{Method: "tool", Data: data})
 		}}); err != nil {
 			return err
+		}
+		if declared, ok := metaByTool[info.Name]; ok {
+			manager.app.kit.SetToolMeta(ToolMeta{
+				Name:            info.Name,
+				Audience:        ToolAudience(declared.Audience),
+				Group:           declared.Group,
+				Label:           declared.Label,
+				LabelKey:        declared.LabelKey,
+				RequireApproval: declared.RequireApproval,
+			})
+		} else {
+			manager.app.kit.SetToolMeta(ToolMeta{Name: info.Name, Audience: ToolAudienceAdmin, Group: name})
 		}
 		process.tools = append(process.tools, info.Name)
 	}
@@ -424,9 +492,19 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 }
 
 func (manager *pluginManager) unregister(name string, process *pluginProcess) {
+	scopes := manager.app.kit.dataScopes
+	scopes.mu.Lock()
+	for resource, entry := range scopes.items {
+		if entry.plugin == process {
+			delete(scopes.items, resource)
+		}
+	}
+	scopes.mu.Unlock()
 	manager.app.kit.routes.RemoveRoutes(process.routes...)
 	if process.menusRegistered {
 		manager.app.kit.menus.RemoveModule(name)
+		manager.app.kit.pages.RemoveModule(name)
+		manager.app.kit.permissions.removeModule(name)
 	}
 	if process.assetsRegistered {
 		manager.app.kit.assets.Unregister(name)
@@ -440,39 +518,65 @@ func (manager *pluginManager) unregister(name string, process *pluginProcess) {
 }
 
 func (manager *pluginManager) Disable(ctx context.Context, name string) error {
+	manager.opMu.Lock()
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
-	if err := manager.canDisable(name); err != nil {
+	err := manager.canDisable(name)
+	manager.mu.Unlock()
+	if err != nil {
+		manager.opMu.Unlock()
 		return err
 	}
-	return manager.disable(ctx, name)
+	err = manager.disable(ctx, name)
+	manager.opMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return manager.app.kit.Events().Emit(ctx, ModuleUnloadedEvent, name)
 }
 
 func (manager *pluginManager) disable(ctx context.Context, name string) error {
-	if process := manager.running[name]; process != nil {
+	manager.mu.Lock()
+	process := manager.running[name]
+	delete(manager.running, name)
+	manager.mu.Unlock()
+	if process != nil {
 		manager.unregister(name, process)
 		process.stop(ctx)
-		delete(manager.running, name)
 	}
-	_, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"Enabled": false})
-	return err
+	if _, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"Enabled": false}); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (manager *pluginManager) close(ctx context.Context) {
+	manager.opMu.Lock()
+	defer manager.opMu.Unlock()
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
-	for name, process := range manager.running {
+	processes := manager.running
+	manager.running = make(map[string]*pluginProcess)
+	manager.mu.Unlock()
+	for name, process := range processes {
 		manager.unregister(name, process)
 		process.stop(ctx)
-		delete(manager.running, name)
 	}
 }
 
-func (manager *pluginManager) callback(ctx context.Context, request wire.Request) (json.RawMessage, error) {
+func (manager *pluginManager) callback(ctx context.Context, process *pluginProcess, request wire.Request) (json.RawMessage, error) {
 	if request.Context != nil {
 		ctx = wire.RestoreContext(ctx, *request.Context)
 	}
 	switch request.Method {
+	case "data_scope":
+		var resource string
+		if err := json.Unmarshal(request.Data, &resource); err != nil {
+			return nil, err
+		}
+		grant, err := manager.app.kit.resolveDataScope(ctx, resource, process)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(grant)
 	case "permission":
 		var input struct {
 			Auth       *auth.Info `json:"auth"`
@@ -561,58 +665,33 @@ func (manager *pluginManager) watch(name string, process *pluginProcess) {
 		case <-process.done:
 			return
 		case <-ticker.C:
-			if !process.client.Exited() {
-				continue
+			if process.client.Exited() {
+				manager.cleanupExited(name, process)
+				return
 			}
-			manager.mu.Lock()
-			if manager.running[name] == process {
-				manager.unregister(name, process)
-				process.stop(context.Background())
-				delete(manager.running, name)
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": "Plugin process exited; enable it to restart"})
-				cancel()
-			}
-			manager.mu.Unlock()
-			return
 		}
 	}
 }
 
-func (manager *pluginManager) routes() {
-	admin := manager.app.kit.admin
-	admin.Get("/plugins", func(ctx *route.Context) error {
-		items, err := manager.app.kit.DB().Use[pluginRecord]().OrderBy("Name").Get(ctx.Context())
-		if err != nil {
-			return err
-		}
-		manager.mu.Lock()
-		rows := make([]map[string]any, 0, len(items))
-		for _, item := range items {
-			process := manager.running[item.Name]
-			rows = append(rows, map[string]any{"id": item.Name, "version": item.Version, "enabled": item.Enabled, "last_error": item.LastError, "running": process != nil && !process.client.Exited()})
-		}
-		manager.mu.Unlock()
-		_, databaseErr := manager.database()
-		return ctx.JSON(map[string]any{"data": rows, "meta": map[string]any{"total": len(rows), "supported": databaseErr == nil}})
-	}).Name("aula.plugin.list").Summary("List installed plugins")
-	admin.Post("/plugins/{name}/enable", func(ctx *route.Context) error {
-		name := ctx.Param[string]("name")
-		reload := manager.hasExtension(name)
-		if err := manager.Enable(ctx.Context(), name); err != nil {
-			return ctx.Error(http.StatusBadRequest, err)
-		}
-		return ctx.JSON(map[string]any{"data": map[string]bool{"ok": true, "reload": reload || manager.hasExtension(name)}})
-	}).Name("aula.plugin.enable").Summary("Enable a plugin")
-	admin.Post("/plugins/{name}/disable", func(ctx *route.Context) error {
-		name := ctx.Param[string]("name")
-		reload := manager.hasExtension(name)
-		if err := manager.Disable(ctx.Context(), name); err != nil {
-			return err
-		}
-		return ctx.JSON(map[string]any{"data": map[string]bool{"ok": true, "reload": reload}})
-	}).Name("aula.plugin.disable").Summary("Disable a plugin")
-	manager.installRoutes()
+func (manager *pluginManager) cleanupExited(name string, process *pluginProcess) {
+	// Cleanup removes registrations by plugin name and updates its database row.
+	// Keep both operations serialized with Enable, which can replace this instance.
+	manager.opMu.Lock()
+	defer manager.opMu.Unlock()
+	manager.mu.Lock()
+	current := manager.running[name]
+	manager.mu.Unlock()
+	if current != process {
+		return
+	}
+	manager.unregister(name, process)
+	process.stop(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": "Plugin process exited; enable it to restart"})
+	manager.mu.Lock()
+	delete(manager.running, name)
+	manager.mu.Unlock()
 }
 
 func (manager *pluginManager) hasExtension(name string) bool {
@@ -625,6 +704,9 @@ func (manager *pluginManager) hasExtension(name string) bool {
 }
 
 func (manager *pluginManager) start(ctx context.Context, dir string, manifest wire.Manifest, planOnly bool) (process *pluginProcess, registration wire.Registration, resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return nil, registration, err
+	}
 	name := manifest.Name
 	database, err := manager.database()
 	if err != nil {
@@ -642,13 +724,22 @@ func (manager *pluginManager) start(ctx context.Context, dir string, manifest wi
 			launched.stop(context.Background())
 		}
 	}()
+	// The go-plugin handshake does not take a context. Cap it at the remaining
+	// startup budget so it also honors the rollback deadline.
+	startTimeout := manager.config.CallTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		startTimeout = min(startTimeout, time.Until(deadline))
+		if startTimeout <= 0 {
+			return nil, registration, context.DeadlineExceeded
+		}
+	}
 	process.client = goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  wire.Handshake,
 		Plugins:          map[string]goplugin.Plugin{"module": &wire.RPCPlugin{}},
 		Cmd:              exec.Command(filepath.Join(dir, manifest.Binary)),
 		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
 		Logger:           hclog.NewNullLogger(),
-		StartTimeout:     manager.config.CallTimeout,
+		StartTimeout:     startTimeout,
 	})
 	connection, err := process.client.Client()
 	if err != nil {
@@ -663,8 +754,10 @@ func (manager *pluginManager) start(ctx context.Context, dir string, manifest wi
 	brokerID := process.rpc.Broker.NextId()
 	go process.rpc.Broker.AcceptAndServe(brokerID, func(options []grpc.ServerOption) *grpc.Server {
 		server := grpc.NewServer(append(options, grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))...)
-		wire.RegisterServer(server, wire.ServiceFunc(manager.callback))
-		process.callback.Store(server)
+		wire.RegisterServer(server, wire.ServiceFunc(func(ctx context.Context, request wire.Request) (json.RawMessage, error) {
+			return manager.callback(ctx, launched, request)
+		}))
+		launched.callback.Store(server)
 		return server
 	})
 	callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)

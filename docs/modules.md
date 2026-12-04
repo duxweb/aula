@@ -50,9 +50,31 @@ Keep private models/services under `internal/`. Other modules import the public
 `ErrNoHandler` to let the next handler try. Notifications are isolated by default;
 transactional notifications use `Events().EmitOnCommitContext`.
 
-Register defaults with `Kit.Settings().Register` and
-`Kit.Dictionaries().Register`. Their `Get` methods merge persisted values over
-defaults and work without a system handler.
+Register setting defaults with `Kit.Settings().Register`; `Get` merges
+persisted values over them and works without a system handler. Dictionaries
+are described in [Admin pages](admin-pages.md#dictionaries). Settings page
+sections are described in [Admin pages](admin-pages.md#settings).
+
+Modules add to the admin by event, so a plugin process extends it the same way
+a built-in module does:
+
+- **App options.** `Kit.AppConfig(func(ctx, can) map[string]any)` adds keys to the
+  manifest's `app` for one reader. An example is the assistant panel while AI is
+  switched on. It listens on `aula.app.config`. The payload carries the reader,
+  and `can` checks a permission through the host. A module that fails to answer
+  is logged and skipped.
+- **Settings sections.** `Kit.AddSettingsSection` and `Kit.ValidateSettings` use
+  `aula.settings.sections` and `aula.settings.validate`.
+- **Assistant mentions.** `Kit.AddAssistantMention` and
+  `Kit.CollectAssistantMentions` use `aula.assistant.mentions` so modules (such
+  as user management, orders or knowledge bases) and plugins can register `@`
+  reference tabs backed by a DataProvider resource or static options, filtered
+  by the reader's permissions.
+- **Notices.** `Kit.Notify` and `Kit.ResolveNotice` send requests that the system
+  module answers.
+- **Realtime.** `Kit.Publish`, `PublishResource` and `RunActions` push
+  `{channel, type, payload}` messages on the admin's single stream. A plugin
+  forwards them to the host.
 
 Executable collections stay in the host: `ai.model.drivers`,
 `ai.vector.drivers` and `rag.parsers`. `Module.DatabaseExtensions()` declares

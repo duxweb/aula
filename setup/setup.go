@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
 )
+
+var tablePrefixPattern = regexp.MustCompile(`^[a-zA-Z0-9_]{0,32}$`)
 
 // State identifies the project's installation phase.
 type State string
@@ -96,6 +100,9 @@ func (manager *Manager) Configure(ctx context.Context, config DatabaseConfig, te
 	if config.Driver == "" || config.DSN == "" || test == nil {
 		return fmt.Errorf("setup: database driver, DSN, and connection test are required")
 	}
+	if !tablePrefixPattern.MatchString(config.TablePrefix) {
+		return fmt.Errorf("setup: invalid table prefix %q", config.TablePrefix)
+	}
 	if config.Driver == "sqlite" && (config.DSN == ":memory:" || strings.HasPrefix(config.DSN, "file::memory:") || strings.Contains(config.DSN, "mode=memory")) {
 		return errors.New("setup: installation requires a persistent SQLite file")
 	}
@@ -127,16 +134,29 @@ func (manager *Manager) Complete(ctx context.Context, createAdmin func(context.C
 	if err := os.MkdirAll(filepath.Dir(guardPath), 0o755); err != nil {
 		return err
 	}
-	guard, err := os.OpenFile(guardPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	guard, err := openInstallGuard(guardPath, 10*time.Minute)
 	if err != nil {
 		return fmt.Errorf("setup: another installation is in progress: %w", err)
 	}
+	_, _ = fmt.Fprintf(guard, "%d\n%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
 	_ = guard.Close()
 	defer os.Remove(guardPath)
 	if err := createAdmin(ctx); err != nil {
 		return err
 	}
 	return writeNewFile(filepath.Join(manager.root, "storage", "install.lock"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"))
+}
+
+func openInstallGuard(path string, staleAfter time.Duration) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if !errors.Is(err, os.ErrExist) {
+		return file, err
+	}
+	if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > staleAfter {
+		_ = os.Remove(path)
+		return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	}
+	return nil, err
 }
 
 func exists(path string) (bool, error) {
@@ -177,5 +197,33 @@ func writeNewFile(path string, content []byte) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Link(file.Name(), path)
+	if err := os.Link(file.Name(), path); err != nil {
+		if !linkFallbackErr(err) {
+			return err
+		}
+		target, openErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if openErr != nil {
+			return openErr
+		}
+		if _, writeErr := target.Write(content); writeErr != nil {
+			_ = target.Close()
+			_ = os.Remove(path)
+			return writeErr
+		}
+		if syncErr := target.Sync(); syncErr != nil {
+			_ = target.Close()
+			_ = os.Remove(path)
+			return syncErr
+		}
+		return target.Close()
+	}
+	return nil
+}
+
+func linkFallbackErr(err error) bool {
+	return errors.Is(err, syscall.EXDEV) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, errors.ErrUnsupported)
 }

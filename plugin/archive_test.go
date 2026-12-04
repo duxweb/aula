@@ -58,4 +58,16 @@ func TestExtractRejectsTraversalLinksOversizeAndCorruptArchives(t *testing.T) {
 	if err := Extract(bytes.NewReader(data), t.TempDir(), 1024); err == nil {
 		t.Fatal("corrupt archive accepted")
 	}
+
+	var bomb bytes.Buffer
+	gz := gzip.NewWriter(&bomb)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "a", Mode: 0o600, Size: 1})
+	_, _ = tw.Write([]byte("x"))
+	_ = tw.Close()
+	_, _ = gz.Write(bytes.Repeat([]byte{0}, 32<<10))
+	_ = gz.Close()
+	if err := Extract(bytes.NewReader(bomb.Bytes()), t.TempDir(), 1024); err == nil {
+		t.Fatal("gzip bomb with trailing zeros was accepted")
+	}
 }

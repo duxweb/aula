@@ -11,7 +11,7 @@ func TestDefinitionDefaultsAndPersistedOverrides(t *testing.T) {
 	if err := kit.Settings().Register(SettingDefinition{Key: "shop.name", Default: "Default"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := kit.Dictionaries().Register(DictionaryDefinition{Name: "status", Entries: []DictionaryEntry{{Key: "ready", Label: "Ready", Sort: 1}, {Key: "draft", Label: "Draft"}}}); err != nil {
+	if err := kit.Dictionaries().Register(DictionaryDefinition{Code: "status", Entries: []DictionaryEntry{{Value: "ready", Label: "Ready", Sort: 1}, {Value: "draft", Label: "Draft"}}}); err != nil {
 		t.Fatal(err)
 	}
 	values, err := kit.Settings().Get(context.Background())
@@ -22,14 +22,14 @@ func TestDefinitionDefaultsAndPersistedOverrides(t *testing.T) {
 		return map[string]string{"shop.name": "Saved"}, nil
 	})
 	_ = Handle(kit, DictionariesGet, func(context.Context, string) ([]DictionaryEntry, error) {
-		return []DictionaryEntry{{Key: "ready", Label: "Published", Sort: 1}}, nil
+		return []DictionaryEntry{{Value: "ready", Labels: map[string]string{"en-US": "Published"}, Sort: 1}}, nil
 	})
 	values, err = kit.Settings().Get(context.Background(), "shop.name")
 	if err != nil || values["shop.name"] != "Saved" {
 		t.Fatalf("saved=%v,%v", values, err)
 	}
 	entries, err := kit.Dictionaries().Get(context.Background(), "status")
-	if err != nil || len(entries) != 2 || entries[1].Label != "Published" {
+	if err != nil || len(entries) != 2 || entries[1].Labels["en-US"] != "Published" || entries[1].Label != "Ready" {
 		t.Fatalf("entries=%v,%v", entries, err)
 	}
 }

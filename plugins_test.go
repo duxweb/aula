@@ -19,6 +19,7 @@ import (
 	"github.com/duxweb/aula/internal/project"
 	wire "github.com/duxweb/aula/plugin"
 	"github.com/duxweb/aula/setup"
+	"github.com/duxweb/oro"
 	"github.com/duxweb/runa/auth"
 	"github.com/duxweb/runa/core"
 	"github.com/duxweb/runa/event"
@@ -30,6 +31,85 @@ func TestPluginRejectsSQLiteBeforeStartingProcess(t *testing.T) {
 	app := New().Plugins(PluginConfig{Database: setup.DatabaseConfig{Driver: "sqlite", DSN: ":memory:"}})
 	if err := app.plugins.Enable(context.Background(), "sample"); err == nil || !strings.Contains(err.Error(), "MySQL or PostgreSQL") {
 		t.Fatalf("SQLite plugin error = %v", err)
+	}
+}
+
+func TestPluginCrashCleanupSerializesWithReplacement(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDatabase(ctx, t.TempDir(), setup.DatabaseConfig{Driver: "sqlite", DSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	app := New().Database(db).Plugins(PluginConfig{Dir: t.TempDir()})
+	if err := app.Freeze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+	manager := app.plugins
+	const name = "sample"
+	const pageName = name + ".page"
+	registration := wire.Registration{
+		Network: "tcp", Address: "127.0.0.1:1",
+		Pages: []PageRoute{{Name: pageName, Path: "/sample", Page: "old.json"}},
+	}
+	old := &pluginProcess{done: make(chan struct{})}
+	if err := manager.register(ctx, name, old, registration); err != nil {
+		t.Fatal(err)
+	}
+	manager.running[name] = old
+	if _, err := db.Use[pluginRecord]().Create(ctx, &pluginRecord{Name: name, Version: "v1.0.0", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement := &pluginProcess{done: make(chan struct{})}
+	started, finished := make(chan struct{}), make(chan struct{})
+	func() {
+		manager.opMu.Lock()
+		defer manager.opMu.Unlock()
+		go func() {
+			defer close(finished)
+			close(started)
+			manager.cleanupExited(name, old)
+		}()
+		<-started
+		select {
+		case <-finished:
+			t.Fatal("crash cleanup ran during a same-name lifecycle operation")
+		case <-time.After(50 * time.Millisecond):
+		}
+		// Install the replacement while holding the same lock as Enable.
+		manager.unregister(name, old)
+		old.stop(ctx)
+		registration.Pages[0].Page = "new.json"
+		if err := manager.register(ctx, name, replacement, registration); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"Version": "v2.0.0", "LastError": ""}); err != nil {
+			t.Fatal(err)
+		}
+		manager.mu.Lock()
+		manager.running[name] = replacement
+		manager.mu.Unlock()
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("crash cleanup did not exit after the replacement was installed")
+	}
+	if page, ok := app.Kit().PageRegistry().Get(pageName); !ok || page.Page != "new.json" || manager.running[name] != replacement {
+		t.Fatalf("old cleanup affected the replacement: page=%+v, found=%t", page, ok)
+	}
+	if current, err := db.Use[pluginRecord]().Where("Name", name).First(ctx); err != nil || current == nil || current.Version != "v2.0.0" || current.LastError != "" {
+		t.Fatalf("old cleanup wrote to the replacement record: %+v, %v", current, err)
+	}
+
+	manager.cleanupExited(name, replacement)
+	if _, ok := app.Kit().PageRegistry().Get(pageName); ok || manager.running[name] != nil {
+		t.Fatal("cleanup did not remove the currently crashed instance")
+	}
+	if current, err := db.Use[pluginRecord]().Where("Name", name).First(ctx); err != nil || current == nil || current.LastError == "" {
+		t.Fatalf("current crash was not recorded: %+v, %v", current, err)
 	}
 }
 
@@ -75,6 +155,15 @@ func TestSignedPluginLifecycleAcrossProcesses(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close(ctx) })
 	app := New().Database(db).Frontend(FrontendConfig{}).Plugins(PluginConfig{Dir: filepath.Dir(dir), Database: database, TrustedKeys: keys})
+	if err := app.Kit().SetDataScopeResolver(func(ctx context.Context, resource string) (DataScopeGrant, error) {
+		info := auth.InfoFromContext(ctx)
+		if info == nil || resource != "sample.records" || core.Cast[uint64](info.Data["id"]) != 1 {
+			return DataScopeGrant{}, ErrDataScopeDenied
+		}
+		return DataScopeGrant{ActorID: 1, DepartmentID: 10, Read: ScopeDepartment, Write: ScopeNone}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	app.Kit().ContextKeys("sample_custom")
 	_ = app.Kit().Config().Set("sample_config", "host configuration")
 	app.Kit().Storage().RegisterDriver("local", storage.LocalDriver(storage.Root(filepath.Join(root, "storage"))))
@@ -151,6 +240,46 @@ func TestSignedPluginLifecycleAcrossProcesses(t *testing.T) {
 	if err != nil || greeting != "hello reader" {
 		t.Fatalf("plugin request=%q error=%v", greeting, err)
 	}
+	reader := auth.WithInfo(ctx, &auth.Info{Data: core.Map{"id": 1, "permissions": []string{"sample.echo"}}})
+	restricted := auth.WithInfo(ctx, &auth.Info{Data: core.Map{"id": 2, "permissions": []string{}}})
+	checkDatasets := func(ctx context.Context, wantSample bool) {
+		t.Helper()
+		datasets, err := app.Kit().CollectReportDatasets(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dataset := range datasets {
+			if dataset.Key == "sample.records" {
+				if !wantSample || dataset.Module != "sample" || len(dataset.Fields) != 1 || dataset.Fields[0].Name != "value" {
+					t.Fatalf("unexpected plugin dataset: %+v", dataset)
+				}
+				return
+			}
+		}
+		if wantSample {
+			t.Fatalf("plugin dataset missing: %+v", datasets)
+		}
+	}
+	checkDatasets(reader, true)
+	checkDatasets(restricted, false)
+	if fields, ok := app.Kit().DataScopeFields("sample.records"); !ok || fields != (DataScopeFields{Owner: "OwnerID", Department: "DepartmentID"}) {
+		t.Fatalf("plugin data scope fields = %+v, registered = %v", fields, ok)
+	}
+	query := ReportQuery{DatasetKey: "sample.records", Fields: []string{"value"}}
+	result, err := app.Kit().QueryReportDataset(reader, query)
+	if err != nil || result == nil || result.Total != 1 || len(result.Rows) != 1 || result.Rows[0]["value"] != "seeded" {
+		t.Fatalf("signed plugin query returned %+v, error %v", result, err)
+	}
+	if result, err := app.Kit().QueryReportDataset(restricted, query); err == nil || result != nil {
+		t.Fatalf("restricted administrator received plugin data: %+v, %v", result, err)
+	}
+	summary := ReportQuery{DatasetKey: "sample.records", Mode: "summary", GroupBy: []string{"value"},
+		Metrics: []ReportMetricSpec{{Alias: "records", Field: "*", Op: "count"}}, WithTotals: true}
+	result, err = app.Kit().QueryReportDataset(reader, summary)
+	if err != nil || result == nil || result.Total != 1 || len(result.Rows) != 1 || result.Rows[0]["value"] != "seeded" ||
+		core.Cast[int](result.Rows[0]["records"]) != 1 || core.Cast[int](result.Totals["records"]) != 1 {
+		t.Fatalf("scoped plugin groups and totals = %+v, error = %v", result, err)
+	}
 	selected, err := app.Kit().Tools().Get("sample.greet")
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +295,13 @@ func TestSignedPluginLifecycleAcrossProcesses(t *testing.T) {
 	if err := app.plugins.Disable(ctx, "sample"); err != nil {
 		t.Fatal(err)
 	}
+	checkDatasets(reader, false)
+	if _, ok := app.Kit().DataScopeFields("sample.records"); ok {
+		t.Fatal("disabled plugin retained its data scope")
+	}
+	if result, err := app.Kit().QueryReportDataset(reader, query); err == nil || result != nil {
+		t.Fatalf("disabled plugin answered dataset query: %+v, %v", result, err)
+	}
 	if response := serve("/api/admin/sample/echo", "valid"); response.Code != http.StatusNotFound {
 		t.Fatalf("disabled route status=%d", response.Code)
 	}
@@ -174,6 +310,10 @@ func TestSignedPluginLifecycleAcrossProcesses(t *testing.T) {
 	}
 	if err := app.plugins.Enable(ctx, "sample"); err != nil {
 		t.Fatal(err)
+	}
+	checkDatasets(reader, true)
+	if _, ok := app.Kit().DataScopeFields("sample.records"); !ok {
+		t.Fatal("re-enabled plugin lost its data scope")
 	}
 	manifest, err := wire.ReadManifest(dir)
 	if err != nil || manifest.Name != "sample" {

@@ -18,15 +18,31 @@ func Extract(reader io.Reader, dir string, maxBytes int64) error {
 		return err
 	}
 	defer compressed.Close()
-	archive := tar.NewReader(compressed)
+	// Bound total decompressed bytes: payload budget plus bounded tar headers/padding (<= 1024 entries) and trailing block slack.
+	maxDecompressed := maxBytes + 1024*1024 + 16384
+	limited := &io.LimitedReader{R: compressed, N: maxDecompressed + 1}
+	archive := tar.NewReader(limited)
 	var total int64
 	for files := 0; ; files++ {
 		header, err := archive.Next()
 		if errors.Is(err, io.EOF) {
-			_, err := io.Copy(io.Discard, compressed)
-			return err
+			maxTrailing := maxBytes
+			if maxTrailing < 10240 {
+				maxTrailing = 10240
+			}
+			trailing, copyErr := io.CopyN(io.Discard, limited, maxTrailing+1)
+			if copyErr != nil && !errors.Is(copyErr, io.EOF) {
+				return copyErr
+			}
+			if trailing > maxTrailing || limited.N == 0 {
+				return errors.New("aula plugin: unpacked package is too large")
+			}
+			return nil
 		}
 		if err != nil {
+			if limited.N == 0 {
+				return errors.New("aula plugin: unpacked package is too large")
+			}
 			return err
 		}
 		if files >= 1024 || !fs.ValidPath(strings.TrimSuffix(header.Name, "/")) || strings.ContainsAny(header.Name, "\\:") {

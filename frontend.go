@@ -3,26 +3,43 @@ package aula
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/duxweb/aula/menu"
 	"github.com/duxweb/aula/setup"
-	"github.com/duxweb/runa/auth"
 	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/route"
 )
 
-// MenuOverrides is handled by the system module to return saved menu edits.
-var MenuOverrides = RequestOf[struct{}, []menu.Override]("aula.menu.overrides")
+// MenuTree is handled by the module that stores the navigation, and returns
+// the tree administrators manage. Without a handler the navigation is the
+// preset menu declared in code.
+var MenuTree = RequestOf[struct{}, []*menu.Node]("aula.menu.tree")
+
+// Module lifecycle notifications for whatever stores per-module data, such as
+// the navigation. Their payload is the module name.
+const (
+	// ModuleLoadedEvent follows a plugin's routes, pages and preset menus
+	// becoming available at runtime.
+	ModuleLoadedEvent = "aula.module.loaded"
+	// ModuleUnloadedEvent follows a plugin being stopped; its data is kept.
+	ModuleUnloadedEvent = "aula.module.unloaded"
+	// ModuleUninstalledEvent follows a plugin being removed for good.
+	ModuleUninstalledEvent = "aula.module.uninstalled"
+)
 
 // FrontendConfig configures the Lumi admin entry point.
 type FrontendConfig struct {
@@ -64,6 +81,9 @@ func (app *App) Frontend(config FrontendConfig) *App {
 		app.frontendErr = err
 		return app
 	}
+	app.kit.frontendExtensions.mu.Lock()
+	app.kit.frontendExtensions.baseURL = config.BaseURL
+	app.kit.frontendExtensions.mu.Unlock()
 	group := app.kit.routes.Group("/admin").SkipDoc()
 	group.Get("/config.json", func(ctx *route.Context) error {
 		ctx.Response().Header().Set("Cache-Control", "no-store")
@@ -73,20 +93,30 @@ func (app *App) Frontend(config FrontendConfig) *App {
 	group.Get("/manifest.json", func(ctx *route.Context) error {
 		ctx.Response().Header().Set("Cache-Control", "no-store")
 		ctx.Response().Header().Set("Vary", "Authorization, Cookie")
-		overrides, err := Request(ctx.Context(), app.kit, MenuOverrides, struct{}{})
+		nodes, err := Request(ctx.Context(), app.kit, MenuTree, struct{}{})
 		if err != nil && !errors.Is(err, ErrNoHandler) {
 			return err
 		}
-		info, _ := ctx.Locals("runa.auth").(*auth.Info)
-		document, err := app.kit.Manifest(config, overrides, func(permission string) bool {
+		info := AuthInfo(ctx)
+		document, err := app.kit.ManifestContext(ctx.Context(), config, nodes, func(permission string) bool {
 			return app.kit.auth.Checker().Check(ctx, info, permission) == nil
 		})
 		if err != nil {
 			return err
 		}
-		if title := strings.TrimSpace(app.branding(ctx.Context())["site.title"]); title != "" {
-			if appConfig, ok := document["app"].(map[string]any); ok {
+		branding := app.branding(ctx.Context())
+		if appConfig, ok := document["app"].(map[string]any); ok && app.kit.ready() {
+			// A module that fails to answer leaves the admin working without its options.
+			if err := app.kit.appConfig(ctx.Context(), appConfig, info); err != nil {
+				app.kit.Logger().Warn("app options skipped", "error", err)
+			}
+		}
+		if appConfig, ok := document["app"].(map[string]any); ok {
+			if title := strings.TrimSpace(branding["site.title"]); title != "" {
 				appConfig["title"] = title
+			}
+			if logo := strings.TrimSpace(branding["site.logo"]); logo != "" {
+				appConfig["logo"] = logo
 			}
 		}
 		return ctx.JSON(document)
@@ -106,12 +136,28 @@ func (app *App) Frontend(config FrontendConfig) *App {
 	})
 	group.Get("/i18n/{locale}", func(ctx *route.Context) error {
 		locale := ctx.Param[string]("locale")
+		if !app.kit.assets.LocaleEnabled(locale) {
+			return ctx.Error(http.StatusNotFound, "Locale not found")
+		}
 		messages, err := app.kit.assets.Messages(locale)
 		if err != nil {
 			return ctx.Error(http.StatusNotFound, "Locale not found")
 		}
-		ctx.Response().Header().Set("Cache-Control", "public, max-age=300")
-		return ctx.JSON(messages)
+		body, err := json.Marshal(messages)
+		if err != nil {
+			return err
+		}
+		// An administrator can change a text at any time, so the browser asks
+		// on every load and is told when its copy is still current.
+		sum := sha256.Sum256(body)
+		tag := `"` + hex.EncodeToString(sum[:16]) + `"`
+		header := ctx.Response().Header()
+		header.Set("Cache-Control", "no-cache")
+		header.Set("ETag", tag)
+		if matchesETag(ctx.Request().Header.Get("If-None-Match"), tag) {
+			return ctx.SendStatus(http.StatusNotModified)
+		}
+		return ctx.Blob("application/json; charset=utf-8", body)
 	}).SkipDoc().SkipAuth().SkipPermission()
 	group.Get("/uploads/{file...}", func(ctx *route.Context) error {
 		name := ctx.Param[string]("file")
@@ -127,14 +173,12 @@ func (app *App) Frontend(config FrontendConfig) *App {
 			return ctx.Error(http.StatusNotFound, "File not found")
 		}
 		defer reader.Close()
-		data, err := io.ReadAll(io.LimitReader(reader, 10<<20+1))
-		if err != nil {
+		var peek [512]byte
+		n, err := io.ReadFull(reader, peek[:])
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
 		}
-		if len(data) > 10<<20 {
-			return ctx.Error(http.StatusRequestEntityTooLarge, "File is too large")
-		}
-		contentType := http.DetectContentType(data)
+		contentType := http.DetectContentType(peek[:n])
 		inline := contentType == "image/png" || contentType == "image/jpeg" || contentType == "image/gif" || contentType == "image/webp"
 		if !inline {
 			contentType = "application/octet-stream"
@@ -143,28 +187,70 @@ func (app *App) Frontend(config FrontendConfig) *App {
 		ctx.Response().Header().Set("Content-Type", contentType)
 		ctx.Response().Header().Set("X-Content-Type-Options", "nosniff")
 		ctx.Response().Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		http.ServeContent(ctx.Response(), ctx.Request(), path.Base(name), time.Time{}, bytes.NewReader(data))
-		return nil
+		if seeker, ok := reader.(io.ReadSeeker); ok {
+			if _, seekErr := seeker.Seek(0, io.SeekStart); seekErr == nil {
+				http.ServeContent(ctx.Response(), ctx.Request(), path.Base(name), time.Time{}, seeker)
+				return nil
+			}
+		}
+		ctx.Response().WriteHeader(http.StatusOK)
+		_, err = io.Copy(ctx.Response(), io.MultiReader(bytes.NewReader(peek[:n]), reader))
+		return err
 	}).SkipDoc().SkipAuth().SkipPermission()
 	group.Get("/assets/{module}/{file...}", func(ctx *route.Context) error {
 		module, name := ctx.Param[string]("module"), ctx.Param[string]("file")
 		if !fs.ValidPath(module) || strings.Contains(module, "/") || !fs.ValidPath(name) || name == "." {
 			return ctx.Error(http.StatusNotFound, "Asset not found")
 		}
-		if config.Public != nil && serveAsset(ctx, config.Public, "admin/assets/"+module+"/"+name) {
+		transform := app.kit.pageTransform(module, name)
+		publicPath := "admin/assets/" + module + "/" + name
+		if config.Public != nil && transform == nil && serveAsset(ctx, config.Public, publicPath) {
 			return nil
 		}
-		file, err := app.kit.assets.Open(module, name)
-		if err != nil {
-			return ctx.Error(http.StatusNotFound, "Asset not found")
+		var data []byte
+		if config.Public != nil {
+			if overridden, ok := readPublicAsset(config.Public, publicPath); ok {
+				data = overridden
+			}
 		}
-		defer file.Close()
-		data, err := io.ReadAll(file)
-		if err != nil {
-			return err
+		if data == nil {
+			file, err := app.kit.assets.Open(module, name)
+			if err != nil {
+				return ctx.Error(http.StatusNotFound, "Asset not found")
+			}
+			var readErr error
+			data, readErr = io.ReadAll(file)
+			_ = file.Close()
+			if readErr != nil {
+				return readErr
+			}
+		}
+		if transform != nil {
+			info := AuthInfo(ctx)
+			var err error
+			data, err = transform(ctx.Context(), data, func(permission string) bool {
+				return app.kit.auth.Checker().Check(ctx, info, permission) == nil
+			})
+			if err != nil {
+				return err
+			}
+			// Assembled per reader, so never reused for another one.
+			ctx.Response().Header().Set("Cache-Control", "no-store")
+			ctx.Response().Header().Set("Vary", "Authorization, Cookie")
 		}
 		http.ServeContent(ctx.Response(), ctx.Request(), path.Base(name), time.Time{}, bytes.NewReader(data))
 		return nil
+	}).Use(func(next route.Handler) route.Handler {
+		optional := authmiddleware.Optional()(func(*route.Context) error { return nil })
+		return func(ctx *route.Context) error {
+			// Assets are public; try optional auth only when registered and fall back to anonymous on stale/invalid tokens.
+			if app.kit.auth.Of("default") != nil {
+				if err := optional(ctx); err != nil {
+					SetAuthInfo(ctx, nil)
+				}
+			}
+			return next(ctx)
+		}
 	})
 	if config.Base != nil {
 		app.kit.routes.Group(config.BaseURL).SkipDoc().Get("/{file...}", func(ctx *route.Context) error {
@@ -185,7 +271,7 @@ func (app *App) Frontend(config FrontendConfig) *App {
 		}
 		ctx.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 		ctx.Response().Header().Set("Cache-Control", "no-cache")
-		return adminTemplate.Execute(ctx.Response(), map[string]string{"Title": config.Title, "BaseURL": config.BaseURL})
+		return app.kit.RenderLumiShell(ctx.Response(), config.Title, "/admin/config.json")
 	})
 	return app
 }
@@ -199,11 +285,12 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 	}
 	document := map[string]any{
 		"basename": "/admin",
-		"data":     map[string]any{"url": "/api/admin"},
-		"auth":     authConfig,
-		"access":   map[string]string{"separator": "."},
-		"panels":   map[string]any{"manifest": "/admin/manifest.json", "manifestAuth": "protected"},
-		"modules":  app.kit.assets.ExtensionURLs("/admin/assets"),
+		// One live stream per tab carries every realtime message; see realtime.go.
+		"data":    map[string]any{"url": "/api/admin", "live": "/realtime"},
+		"auth":    authConfig,
+		"access":  map[string]string{"separator": "."},
+		"panels":  map[string]any{"manifest": "/admin/manifest.json", "manifestAuth": "protected"},
+		"modules": app.kit.assets.ExtensionURLs("/admin/assets"),
 	}
 	ready := true
 	if app.kit.setup != nil {
@@ -243,13 +330,13 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 
 // Saved settings that brand the admin. The system module owns and edits them;
 // without it, or before installation, the configured defaults stay.
-var brandingSettings = []string{"site.title", "site.copyright", "login.badge", "login.hero_title", "login.hero_description"}
+var brandingSettings = []string{"site.title", "site.logo", "site.copyright", "login.badge", "login.hero_title", "login.hero_description"}
 
 // loginConfig maps the saved branding onto Lumi's sign-in page options.
 func (app *App) loginConfig(ctx context.Context) map[string]any {
 	values := app.branding(ctx)
 	login := map[string]any{}
-	for key, field := range map[string]string{"site.title": "title", "site.copyright": "copyright", "login.badge": "badge", "login.hero_title": "heroTitle", "login.hero_description": "heroDescription"} {
+	for key, field := range map[string]string{"site.title": "title", "site.logo": "logo", "site.copyright": "copyright", "login.badge": "badge", "login.hero_title": "heroTitle", "login.hero_description": "heroDescription"} {
 		if value := strings.TrimSpace(values[key]); value != "" {
 			login[field] = value
 		}
@@ -257,102 +344,234 @@ func (app *App) loginConfig(ctx context.Context) map[string]any {
 	return login
 }
 
-func localeLabel(locale string) string {
-	switch locale {
-	case "en-US":
-		return "English"
-	case "zh-CN":
-		return "Chinese (Simplified)"
-	default:
-		return locale
-	}
-}
-
-// Manifest builds the current permission-filtered Lumi routes and navigation tree.
-func (kit *Kit) Manifest(config FrontendConfig, overrides []menu.Override, can func(string) bool) (map[string]any, error) {
-	routeNames := make(map[string]struct{})
-	for _, permission := range authmiddleware.PermissionInfo(kit.routes.Routes()) {
-		if permission.ID != "" {
-			routeNames[permission.ID] = struct{}{}
+// matchesETag reports whether an If-None-Match header names the tag. The
+// comparison is weak, as the header allows for a GET.
+func matchesETag(header, tag string) bool {
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
+		if candidate == "*" || candidate == tag {
+			return true
 		}
 	}
-	items := menu.ApplyOverrides(kit.menus.Items(), overrides)
-	publicRoutes := false
+	return false
+}
+
+// LocaleLabel names a locale for its readers: the name the host set for it,
+// or the language's own name for itself. The language switcher, the language
+// list and localized form fields all show this one name.
+func (kit *Kit) LocaleLabel(locale string) string {
+	if name := kit.assets.LocaleName(locale); name != "" {
+		return name
+	}
+	return NativeLocaleName(locale)
+}
+
+// NativeLocaleName is a language's name in that language, which its readers
+// recognize whatever the interface language is. An unknown locale is its code.
+func NativeLocaleName(locale string) string {
+	if name, ok := nativeLocaleNames[locale]; ok {
+		return name
+	}
+	return locale
+}
+
+var nativeLocaleNames = map[string]string{
+	"en-US": "English", "en-GB": "English (UK)", "zh-CN": "简体中文", "zh-TW": "繁體中文", "zh-Hant": "繁體中文", "zh-HK": "繁體中文（香港）",
+	"ja-JP": "日本語", "ko-KR": "한국어", "fr-FR": "Français", "de-DE": "Deutsch", "es-ES": "Español", "pt-BR": "Português (Brasil)",
+	"pt-PT": "Português", "it-IT": "Italiano", "ru-RU": "Русский", "ar-SA": "العربية", "vi-VN": "Tiếng Việt", "th-TH": "ไทย",
+	"id-ID": "Bahasa Indonesia", "tr-TR": "Türkçe", "nl-NL": "Nederlands", "pl-PL": "Polski",
+}
+
+// Manifest builds the Lumi routes and navigation a caller may use.
+//
+// Routes come from the registered page routes alone, so adding, moving or
+// deleting a menu never changes which pages exist. Navigation comes from
+// nodes, the stored menu tree; nil selects the preset menu declared in code.
+// A route node is shown when its page is registered and permitted, a hidden
+// node never, and a group only while something inside it is shown.
+func (kit *Kit) Manifest(config FrontendConfig, nodes []*menu.Node, can func(string) bool) (map[string]any, error) {
+	return kit.ManifestContext(context.Background(), config, nodes, can)
+}
+
+// ManifestContext builds the manifest for the authenticated context, including published reports.
+func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, nodes []*menu.Node, can func(string) bool) (map[string]any, error) {
+	permissioned := make(map[string]bool)
+	for _, permission := range authmiddleware.PermissionInfo(kit.routes.Routes()) {
+		if permission.ID != "" {
+			permissioned[permission.ID] = true
+		}
+	}
+	installing := false
 	if kit.setup != nil {
 		state, err := kit.setup.State()
 		if err != nil {
 			return nil, err
 		}
-		if state != setup.Ready {
-			publicRoutes = true
-			items = filterModuleMenus(items, "install")
-		} else {
-			items = excludeModuleMenus(items, "install")
-		}
+		installing = state != setup.Ready
 	}
-	items = menu.VisibleItems(items, routeNames, can)
+	allowed := func(name string) bool { return !permissioned[name] || can == nil || can(name) }
+	pages := map[string]menu.PageRoute{}
 	routes := make([]map[string]any, 0)
-	paths := make(map[string]bool)
-	var build func([]*menu.Item) ([]map[string]any, error)
-	build = func(items []*menu.Item) ([]map[string]any, error) {
-		navigation := make([]map[string]any, 0, len(items))
-		for _, item := range items {
-			entry := map[string]any{"name": item.Alias, "label": item.Title, "type": "page", "order": item.SortOrder}
-			if item.TitleKey != "" {
-				entry["labelKey"] = item.TitleKey
-			}
-			if item.IconName != "" {
-				entry["icon"] = item.IconName
-			}
-			if item.Kind == menu.Directory {
-				entry["type"] = "directory"
-				children, err := build(item.ChildItems)
-				if err != nil {
-					return nil, err
-				}
-				entry["children"] = children
-			} else {
-				if item.RoutePath == "" || item.PageSource == "" || !strings.HasPrefix(item.RoutePath, "/") {
-					return nil, fmt.Errorf("aula: menu %s requires an absolute frontend path and a page source", item.Alias)
-				}
-				if paths[item.RoutePath] {
-					return nil, fmt.Errorf("aula: duplicate frontend path %s", item.RoutePath)
-				}
-				paths[item.RoutePath] = true
-				if !fs.ValidPath(item.PageSource) || item.PageSource == "." {
-					return nil, fmt.Errorf("aula: menu %s has an invalid module page source", item.Alias)
-				}
-				pageKey := "src"
-				if item.Kind == menu.ModuleKind {
-					pageKey = "module"
-				}
-				source := "/admin/assets/" + url.PathEscape(item.ModuleName) + "/" + item.PageSource
-				routeItem := map[string]any{"name": item.Alias, "path": item.RoutePath, "page": map[string]string{pageKey: source}, "menu": map[string]any{"label": item.Title}}
-				if publicRoutes {
-					routeItem["public"] = true
-				}
-				if item.TitleKey != "" {
-					routeItem["menu"].(map[string]any)["labelKey"] = item.TitleKey
-				}
-				if _, ok := routeNames[item.Alias]; ok {
-					permission := splitPermission(item.Alias)
-					entry["access"], routeItem["access"] = permission, permission
-				}
-				entry["path"] = item.RoutePath
-				routes = append(routes, routeItem)
-			}
-			if !item.HideMenu {
-				navigation = append(navigation, entry)
+	for _, page := range kit.pages.List() {
+		// The installer is the whole admin until installation completes, and
+		// is absent afterwards.
+		if (page.Owner == "install") != installing || !allowed(page.Name) {
+			continue
+		}
+		pages[page.Name] = page
+		source := map[string]string{"src": "/admin/assets/" + url.PathEscape(page.Owner) + "/" + page.Page}
+		if page.Module != "" {
+			source = map[string]string{"module": "/admin/assets/" + url.PathEscape(page.Owner) + "/" + page.Module}
+		}
+		label := map[string]any{"label": page.Title}
+		if page.TitleKey != "" {
+			label["labelKey"] = page.TitleKey
+		}
+		item := map[string]any{"name": page.Name, "path": page.Path, "page": source, "menu": label}
+		if installing {
+			item["public"] = true
+		}
+		if permissioned[page.Name] {
+			item["access"] = splitPermission(page.Name)
+		}
+		routes = append(routes, item)
+	}
+	if installing {
+		// Nothing is stored yet: the installer's pages are the navigation.
+		nodes = nil
+		for _, page := range kit.pages.List() {
+			if page.Owner == "install" {
+				nodes = append(nodes, &menu.Node{Kind: menu.Route, Route: page.Name, Source: page.Owner})
 			}
 		}
-		return navigation, nil
+	} else if nodes == nil {
+		nodes = menu.FromItems(kit.menus.Items())
 	}
-	navigation, err := build(items)
-	if err != nil {
-		return nil, err
+	publishedPermissions := map[string]string{}
+	if !installing && kit.ReportAllowed(ctx, "") {
+		nodes, routes = kit.manifestPublished(ctx, nodes, routes, pages, publishedPermissions, can)
 	}
-	if len(routes) > 0 && !paths["/"] {
-		routes = append([]map[string]any{{"path": "/", "redirect": routes[0]["path"]}}, routes...)
+	// Every declared entry by alias: a directory by its own, a page preset by
+	// its route, so a stored row without an icon falls back to the module's.
+	presets := map[string]*menu.Item{}
+	var index func([]*menu.Item)
+	index = func(items []*menu.Item) {
+		for _, item := range items {
+			presets[item.Alias] = item
+			index(item.ChildItems)
+		}
+	}
+	index(kit.menus.Items())
+	home := ""
+	iframeSeq := 0
+	var build func([]*menu.Node) []map[string]any
+	build = func(nodes []*menu.Node) []map[string]any {
+		nodes = append([]*menu.Node(nil), nodes...)
+		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Sort < nodes[j].Sort })
+		navigation := make([]map[string]any, 0, len(nodes))
+		for _, node := range nodes {
+			if node == nil || node.Hidden {
+				continue
+			}
+			entry := map[string]any{"name": node.Name(), "type": "page", "order": node.Sort}
+			label, labelKey, icon := "", "", node.Icon
+			switch node.Kind {
+			case menu.Group:
+				children := build(node.Children)
+				if len(children) == 0 {
+					continue
+				}
+				entry["type"], entry["children"] = "directory", children
+				if preset := presets[node.PresetKey]; preset != nil {
+					label, labelKey = preset.Title, preset.TitleKey
+					if icon == "" {
+						icon = preset.IconName
+					}
+				}
+			case menu.Route:
+				page, ok := pages[node.Route]
+				if !ok {
+					continue
+				}
+				label, labelKey = page.Title, page.TitleKey
+				if icon == "" {
+					icon = page.Icon
+				}
+				if preset := presets[node.Route]; icon == "" && preset != nil {
+					icon = preset.IconName
+				}
+				entry["path"] = page.Path
+				if permission := publishedPermissions[page.Name]; permission != "" {
+					entry["access"] = splitPermission(permission)
+				} else if permissioned[page.Name] {
+					entry["access"] = splitPermission(page.Name)
+				}
+				if home == "" && !page.HasParams() {
+					home = page.Path
+				}
+			case menu.Link:
+				if node.URL == "" {
+					continue
+				}
+				entry["type"], entry["href"], entry["target"] = "link", node.URL, "_blank"
+			case menu.Iframe:
+				if node.URL == "" {
+					continue
+				}
+				embedPath := "/embed/" + strconv.FormatUint(node.ID, 10)
+				if node.ID == 0 {
+					iframeSeq++
+					embedPath = "/embed/item-" + strconv.Itoa(iframeSeq)
+				}
+				entry["type"], entry["path"], entry["iframe"] = "iframe", embedPath, node.URL
+			default:
+				continue
+			}
+			// The browser shows the title entered for its language, then the
+			// translated key, then a title entered for another language.
+			if titles := enteredTitles(node); len(titles) > 0 {
+				entry["labels"] = titles
+				if label == "" {
+					label = node.AnyTitle()
+				}
+			}
+			if label == "" {
+				label = node.Name()
+			}
+			entry["label"] = label
+			if labelKey != "" {
+				entry["labelKey"] = labelKey
+			}
+			if icon != "" {
+				entry["icon"] = icon
+			}
+			navigation = append(navigation, entry)
+		}
+		return navigation
+	}
+	navigation := build(nodes)
+	// The home page leads the routes, wherever its module registered it.
+	hasHome := false
+	for index, item := range routes {
+		if item["path"] == "/" {
+			hasHome = true
+			routes = append([]map[string]any{item}, append(routes[:index:index], routes[index+1:]...)...)
+			break
+		}
+	}
+	if len(routes) > 0 && !hasHome {
+		if home == "" {
+			for _, item := range routes {
+				pathValue, _ := item["path"].(string)
+				if pathValue != "" && !strings.Contains(pathValue, "{") && !strings.Contains(pathValue, ":") {
+					home = pathValue
+					break
+				}
+			}
+		}
+		if home != "" {
+			routes = append([]map[string]any{{"path": "/", "redirect": home}}, routes...)
+		}
 	}
 	app := map[string]any{"id": config.ID, "title": config.Title, "layout": "dual", "tabs": true}
 	for key, value := range config.App {
@@ -361,7 +580,7 @@ func (kit *Kit) Manifest(config FrontendConfig, overrides []menu.Override, can f
 	if app["layout"] == "dual" {
 		navigation = dualNavigation(navigation)
 	}
-	if publicRoutes {
+	if installing {
 		delete(app, "assistant")
 	}
 	if _, exists := app["locales"]; !exists {
@@ -369,12 +588,22 @@ func (kit *Kit) Manifest(config FrontendConfig, overrides []menu.Override, can f
 		if len(locales) > 0 {
 			choices := make([]map[string]string, 0, len(locales))
 			for _, locale := range locales {
-				choices = append(choices, map[string]string{"value": locale, "label": localeLabel(locale)})
+				choices = append(choices, map[string]string{"value": locale, "label": kit.LocaleLabel(locale)})
 			}
 			app["locales"] = choices
 		}
 	}
 	return map[string]any{"app": app, "routes": routes, "menu": navigation}, nil
+}
+
+func enteredTitles(node *menu.Node) map[string]string {
+	titles := map[string]string{}
+	for locale, title := range node.Titles {
+		if title = strings.TrimSpace(title); title != "" {
+			titles[locale] = title
+		}
+	}
+	return titles
 }
 
 // dualNavigation maps the menu tree onto Lumi's dual layout. Each top-level
@@ -414,7 +643,7 @@ func dualNavigation(items []map[string]any) []map[string]any {
 
 func navigationMeta(item map[string]any) map[string]any {
 	meta := map[string]any{"name": item["name"], "label": item["label"]}
-	for _, key := range []string{"labelKey", "icon"} {
+	for _, key := range []string{"labelKey", "labels", "icon"} {
 		if value, ok := item[key]; ok {
 			meta[key] = value
 		}
@@ -432,31 +661,6 @@ func navigationPages(items []map[string]any) []map[string]any {
 		pages = append(pages, item)
 	}
 	return pages
-}
-
-func filterModuleMenus(items []*menu.Item, name string) []*menu.Item {
-	result := make([]*menu.Item, 0, len(items))
-	for _, item := range items {
-		if item.ModuleName == name {
-			result = append(result, item)
-		}
-	}
-	return result
-}
-
-func excludeModuleMenus(items []*menu.Item, name string) []*menu.Item {
-	result := make([]*menu.Item, 0, len(items))
-	for _, item := range items {
-		if item.ModuleName == name {
-			continue
-		}
-		clone := item.Clone()
-		clone.ChildItems = excludeModuleMenus(clone.ChildItems, name)
-		if clone.Kind != menu.Directory || len(clone.ChildItems) > 0 {
-			result = append(result, clone)
-		}
-	}
-	return result
 }
 
 func splitPermission(name string) map[string]string {
@@ -479,8 +683,34 @@ func serveAsset(ctx *route.Context, filesystem fs.FS, name string) bool {
 	return true
 }
 
+func readPublicAsset(filesystem fs.FS, name string) ([]byte, bool) {
+	if filesystem == nil || !fs.ValidPath(name) || name == "." {
+		return nil, false
+	}
+	info, err := fs.Stat(filesystem, name)
+	if err != nil || info.IsDir() {
+		return nil, false
+	}
+	data, err := fs.ReadFile(filesystem, name)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
 var adminTemplate = template.Must(template.New("admin").Parse(`<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}}</title><link rel="stylesheet" href="{{.BaseURL}}/lumi-admin.css"></head>
-<body><div id="app"></div><script type="module" src="{{.BaseURL}}/lumi-admin.js" data-config="/admin/config.json"></script></body>
+<body><div id="app"></div><script type="module" src="{{.BaseURL}}/lumi-admin.js" data-config="{{.ConfigURL}}"></script></body>
 </html>`))
+
+// RenderLumiShell serves a Lumi application using the configured asset build and a module's configuration.
+func (kit *Kit) RenderLumiShell(w io.Writer, title, configURL string) error {
+	kit.frontendExtensions.mu.RLock()
+	base := kit.frontendExtensions.baseURL
+	kit.frontendExtensions.mu.RUnlock()
+	if base == "" {
+		base = "/admin/lumi"
+	}
+	return adminTemplate.Execute(w, map[string]string{"Title": title, "BaseURL": base, "ConfigURL": configURL})
+}

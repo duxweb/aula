@@ -27,7 +27,16 @@ func (app *App) Welcome() *App {
 	}
 	app.welcomeSet = true
 	app.kit.routes.Group("").SkipDoc().Get("/{$}", func(ctx *route.Context) error {
-		data := welcomeData{Name: "Aula", Status: string(setup.Ready), DocsURL: app.docsURL}
+		docsURL := app.docsURL
+		if docsURL == "" {
+			for _, registered := range app.kit.routes.Routes() {
+				if registered.Method == http.MethodGet && (registered.FullPath == "/api/admin/docs" || registered.FullPath == "/docs") {
+					docsURL = registered.FullPath
+					break
+				}
+			}
+		}
+		data := welcomeData{Name: "Aula", Status: string(setup.Ready), DocsURL: docsURL}
 		if app.frontend != nil {
 			data.Name, data.AdminURL = app.frontend.Title, "/admin"
 		}

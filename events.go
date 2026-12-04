@@ -15,18 +15,15 @@ type SettingValuesInput struct {
 	Keys []string `json:"keys,omitempty"`
 }
 
-// DictionaryEntry is one localized module dictionary option.
-type DictionaryEntry struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	Value string `json:"value"`
-	Sort  int    `json:"sort"`
-}
-
 // SettingsGet reads settings persisted by the system module.
 var SettingsGet = RequestOf[SettingValuesInput, map[string]string]("aula.settings.get")
 
-// DictionariesGet reads dictionary values for one category.
+// SettingsSave stores settings by key; the system module answers it.
+var SettingsSave = RequestOf[map[string]string, bool]("aula.settings.save")
+
+// DictionariesGet reads the stored entries of one dictionary, by its code:
+// changes an administrator made to declared entries, matched by value, and
+// entries an administrator added. The system module answers it.
 var DictionariesGet = RequestOf[string, []DictionaryEntry]("aula.dicts.get")
 
 var (

@@ -76,6 +76,13 @@ func Request[Input, Output any](ctx context.Context, kit *Kit, request RequestCo
 		return zero, err
 	}
 	if !call.Handled {
+		if fallback := reportQueryFallback(request.name, input); fallback != "" {
+			if err := kit.Events().Emit(ctx, fallback, call); err != nil {
+				return zero, err
+			}
+		}
+	}
+	if !call.Handled {
 		return zero, fmt.Errorf("%w: %s", ErrNoHandler, request.name)
 	}
 	return call.Output, nil

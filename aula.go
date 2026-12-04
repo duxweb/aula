@@ -2,29 +2,35 @@ package aula
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"sync"
 
-	wire "github.com/duxweb/aula/plugin"
 	"github.com/duxweb/runa/ai/tool"
 	"github.com/duxweb/runa/auth"
 	"github.com/duxweb/runa/cache"
 	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/lock"
+	runalog "github.com/duxweb/runa/log"
 	"github.com/duxweb/runa/provider"
+	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/route"
 	runtime "github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/storage"
+	"github.com/duxweb/runa/task"
 )
 
 // App is an Aula application built on the Runa runtime.
+// For production apps, prefer runa.New(...) with aula.Provider(...) directly;
+// aula.New(...) is a convenience builder primarily for tests and compact scripts.
 type App struct {
 	runa          *runtime.App
 	kit           *Kit
+	httpServer    *route.ServerConfig
 	httpServerSet bool
 	openAPISet    bool
 	frontendSet   bool
 	welcomeSet    bool
+	servicesAdded bool
 	docsURL       string
 	frontend      *FrontendConfig
 	frontendErr   error
@@ -36,35 +42,44 @@ type App struct {
 	skipAutoSync  bool
 }
 
-// New creates an Aula application.
+// New creates a convenience Aula application backed by Runa's native providers.
 func New(options ...runtime.Option) *App {
 	kit := newKit()
+	logs := runalog.New()
+	lockers := lock.New()
+	kit.logger = logs.Get(runalog.DefaultName)
+	kit.schema.locker = lockers.MustOf("default")
 	runaApp := runtime.New(options...)
+	kit.runa = runaApp
+	provider.ProvideValueOnce(runaApp, logs)
+	provider.ProvideValueOnce(runaApp, lockers)
 	provider.ProvideValueOnce(runaApp, kit.auth)
 	provider.ProvideValueOnce(runaApp, kit.events)
 	provider.ProvideValueOnce(runaApp, kit.tools)
 	provider.ProvideValueOnce(runaApp, kit.storage)
 	provider.ProvideValueOnce(runaApp, kit.cache)
+	provider.ProvideValueOnce(runaApp, kit.tasks)
+	provider.ProvideValueOnce(runaApp, kit.queues)
 	kit.auth = runtime.MustInvoke[*auth.Registry](runaApp)
 	kit.events = runtime.MustInvoke[*event.Registry](runaApp)
 	kit.tools = runtime.MustInvoke[*tool.Registry](runaApp)
 	kit.storage = runtime.MustInvoke[*storage.Registry](runaApp)
 	kit.cache = runtime.MustInvoke[*cache.Registry](runaApp)
+	kit.tasks = runtime.MustInvoke[*task.Registry](runaApp)
+	kit.queues = runtime.MustInvoke[*queue.Registry](runaApp)
+	kit.routes.Service(logs)
 	kit.routes.Service(kit.auth)
-	runaApp.Install(route.Provider(route.UseRegistry(kit.routes)))
+	runaApp.Install(
+		runalog.Provider(),
+		auth.Provider(),
+		event.Provider(),
+		cache.Provider(),
+		lock.Provider(),
+		storage.Provider(),
+		task.Provider(),
+		queue.Provider(),
+	)
 	app := &App{runa: runaApp, kit: kit}
-	kit.events.ContextPropagation(func(ctx context.Context) json.RawMessage {
-		data, _ := json.Marshal(wire.CaptureContext(ctx, kit.PropagatedKeys()))
-		return data
-	}, func(ctx context.Context, data json.RawMessage) context.Context {
-		var carried wire.ContextData
-		if json.Unmarshal(data, &carried) != nil {
-			return ctx
-		}
-		return wire.RestoreContext(ctx, carried)
-	})
-	runaApp.Service(&kitService{kit: kit, app: app})
-	runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
 	return app
 }
 

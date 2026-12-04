@@ -5,26 +5,76 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"os"
 	"path"
 	"sort"
 	"strings"
 	"sync"
 )
 
+// FallbackLocale is the language every key is written in. Other locales fall
+// back to it, so it can be neither disabled nor removed.
+const FallbackLocale = "en-US"
+
+// Languages is what a host changed about the languages modules ship: texts
+// that replace module text, languages that exist without any module file,
+// languages that are switched off, and the names languages are shown under.
+// The registry only layers it over the module files; where it is stored is
+// the host's business.
+type Languages struct {
+	// Overrides holds replacement texts as locale → key → text. An override
+	// wins over the module's text; an empty one is ignored.
+	Overrides map[string]map[string]string
+	// Added lists locales that exist without a module file. A locale with
+	// overrides is listed whether or not it is named here.
+	Added []string
+	// Disabled lists locales that are kept but not offered. The fallback
+	// locale is never disabled.
+	Disabled []string
+	// Names holds display names by locale.
+	Names map[string]string
+}
+
+// languages is a validated private copy of Languages.
+type languages struct {
+	overrides map[string]map[string]string
+	added     map[string]bool
+	disabled  map[string]bool
+	names     map[string]string
+}
+
 // Registry stores read-only module asset filesystems.
 type Registry struct {
 	mu      sync.RWMutex
 	modules map[string]fs.FS
+	// locales, base and merged cache what the module files say: the locales
+	// they define, each locale's module text, and that text with the
+	// overrides applied. A module being registered or removed drops all
+	// three; new overrides drop merged only.
+	locales    []string
+	base       map[string]map[string]string
+	merged     map[string]map[string]string
+	languages  languages
+	generation uint64
 }
 
 // NewRegistry creates an empty asset registry.
 func NewRegistry() *Registry { return &Registry{modules: make(map[string]fs.FS)} }
+
+// invalidate drops everything derived from module files. The caller holds
+// the write lock.
+func (registry *Registry) invalidate() {
+	registry.locales, registry.base, registry.merged = nil, nil, nil
+	registry.generation++
+}
 
 // Unregister removes a module's assets after its process has been stopped.
 func (registry *Registry) Unregister(module string) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	delete(registry.modules, module)
+	registry.invalidate()
 }
 
 // Register associates a module name with its embedded or development filesystem.
@@ -41,7 +91,48 @@ func (registry *Registry) Register(module string, filesystem fs.FS) error {
 		return fmt.Errorf("assets: module %q is already registered", module)
 	}
 	registry.modules[module] = filesystem
+	registry.invalidate()
 	return nil
+}
+
+// SetLanguages replaces the previous languages as a whole. Texts served
+// afterwards reflect it; invalid locale names and empty texts are dropped.
+func (registry *Registry) SetLanguages(input Languages) {
+	next := languages{overrides: map[string]map[string]string{}, added: map[string]bool{}, disabled: map[string]bool{}, names: map[string]string{}}
+	for locale, texts := range input.Overrides {
+		if !validLocale(locale) {
+			continue
+		}
+		kept := make(map[string]string, len(texts))
+		for key, text := range texts {
+			if key != "" && text != "" {
+				kept[key] = text
+			}
+		}
+		if len(kept) > 0 {
+			next.overrides[locale] = kept
+		}
+	}
+	for _, locale := range input.Added {
+		if validLocale(locale) {
+			next.added[locale] = true
+		}
+	}
+	for _, locale := range input.Disabled {
+		if validLocale(locale) && locale != FallbackLocale {
+			next.disabled[locale] = true
+		}
+	}
+	for locale, name := range input.Names {
+		if name = strings.TrimSpace(name); name != "" && validLocale(locale) {
+			next.names[locale] = name
+		}
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	registry.languages = next
+	registry.merged = nil
+	registry.generation++
 }
 
 // Open returns a module asset after validating its relative path.
@@ -70,8 +161,87 @@ func (registry *Registry) Modules() []string {
 	return modules
 }
 
-// Locales returns locale names exposed by registered modules.
+// Locales returns the locales on offer: those of registered modules and
+// those added by the host, without the disabled ones.
 func (registry *Registry) Locales() []string {
+	all := registry.AllLocales()
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	result := make([]string, 0, len(all))
+	for _, locale := range all {
+		if !registry.languages.disabled[locale] {
+			result = append(result, locale)
+		}
+	}
+	return result
+}
+
+// AllLocales returns every known locale in name order, disabled ones included.
+func (registry *Registry) AllLocales() []string {
+	builtin := registry.moduleLocales()
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	seen := make(map[string]struct{}, len(builtin))
+	result := make([]string, 0, len(builtin))
+	add := func(locale string) {
+		if _, exists := seen[locale]; !exists {
+			seen[locale] = struct{}{}
+			result = append(result, locale)
+		}
+	}
+	for _, locale := range builtin {
+		add(locale)
+	}
+	for locale := range registry.languages.added {
+		add(locale)
+	}
+	for locale := range registry.languages.overrides {
+		add(locale)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// BuiltinLocale reports whether at least one module ships a file for the
+// locale. A locale that is not built in exists only through SetLanguages.
+func (registry *Registry) BuiltinLocale(locale string) bool {
+	for _, name := range registry.moduleLocales() {
+		if name == locale {
+			return true
+		}
+	}
+	return false
+}
+
+// LocaleEnabled reports whether a known locale is on offer.
+func (registry *Registry) LocaleEnabled(locale string) bool {
+	for _, name := range registry.Locales() {
+		if name == locale {
+			return true
+		}
+	}
+	return false
+}
+
+// LocaleName returns the display name set for a locale, or "" when the host
+// set none.
+func (registry *Registry) LocaleName(locale string) string {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	return registry.languages.names[locale]
+}
+
+// moduleLocales returns the locales module files define, in name order. The
+// result is shared and must not be changed.
+func (registry *Registry) moduleLocales() []string {
+	// Development assets are read from disk and may change between requests.
+	cacheable := os.Getenv("AULA_DEV") != "true"
+	registry.mu.RLock()
+	cached, generation := registry.locales, registry.generation
+	registry.mu.RUnlock()
+	if cached != nil && cacheable {
+		return cached
+	}
 	locales := make(map[string]struct{})
 	for _, module := range registry.Modules() {
 		filesystem, err := registry.moduleFS(module)
@@ -98,6 +268,13 @@ func (registry *Registry) Locales() []string {
 		result = append(result, locale)
 	}
 	sort.Strings(result)
+	if cacheable {
+		registry.mu.Lock()
+		if registry.generation == generation {
+			registry.locales = result
+		}
+		registry.mu.Unlock()
+	}
 	return result
 }
 
@@ -114,10 +291,103 @@ func (registry *Registry) moduleFS(module string) (fs.FS, error) {
 // FS returns one module's read-only asset filesystem.
 func (registry *Registry) FS(module string) (fs.FS, error) { return registry.moduleFS(module) }
 
-// Messages merges namespaced module translations for a locale.
+// Messages returns a locale's texts: the namespaced module translations
+// merged into one table, with the overrides applied. A locale that exists
+// only as overrides holds nothing else; filling its gaps from the fallback
+// locale is left to the reader. The caller owns the returned map.
 func (registry *Registry) Messages(locale string) (map[string]string, error) {
+	messages, err := registry.messagesFor(locale)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(messages), nil
+}
+
+// ModuleMessages returns a locale's texts as the module files define them,
+// before any override. The caller owns the returned map.
+func (registry *Registry) ModuleMessages(locale string) (map[string]string, error) {
+	messages, err := registry.moduleMessagesFor(locale)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(messages), nil
+}
+
+// Translate looks one key up in a locale's texts, overrides included.
+func (registry *Registry) Translate(locale, key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	messages, err := registry.messagesFor(locale)
+	if err != nil {
+		return "", false
+	}
+	text, ok := messages[key]
+	return text, ok && text != ""
+}
+
+// ModuleText looks one key up in a locale's module files, ignoring overrides.
+func (registry *Registry) ModuleText(locale, key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	messages, err := registry.moduleMessagesFor(locale)
+	if err != nil {
+		return "", false
+	}
+	text, ok := messages[key]
+	return text, ok && text != ""
+}
+
+// messagesFor returns the shared, read-only table for a locale with the
+// overrides applied.
+func (registry *Registry) messagesFor(locale string) (map[string]string, error) {
 	if !validLocale(locale) {
 		return nil, fmt.Errorf("assets: invalid locale %q", locale)
+	}
+	cacheable := os.Getenv("AULA_DEV") != "true"
+	registry.mu.RLock()
+	cached, overrides, generation := registry.merged[locale], registry.languages.overrides[locale], registry.generation
+	registry.mu.RUnlock()
+	if cached != nil && cacheable {
+		return cached, nil
+	}
+	result, err := registry.moduleMessagesFor(locale)
+	if err != nil {
+		return nil, err
+	}
+	// Without overrides the module table is served as it is.
+	if len(overrides) > 0 {
+		result = maps.Clone(result)
+		maps.Copy(result, overrides)
+	}
+	if cacheable {
+		registry.mu.Lock()
+		// Modules or overrides that changed meanwhile make this table stale.
+		if registry.generation == generation {
+			if registry.merged == nil {
+				registry.merged = map[string]map[string]string{}
+			}
+			registry.merged[locale] = result
+		}
+		registry.mu.Unlock()
+	}
+	return result, nil
+}
+
+// moduleMessagesFor returns the shared, read-only table of a locale's module
+// files.
+func (registry *Registry) moduleMessagesFor(locale string) (map[string]string, error) {
+	if !validLocale(locale) {
+		return nil, fmt.Errorf("assets: invalid locale %q", locale)
+	}
+	// Development assets are read from disk and may change between requests.
+	cacheable := os.Getenv("AULA_DEV") != "true"
+	registry.mu.RLock()
+	cached, generation := registry.base[locale], registry.generation
+	registry.mu.RUnlock()
+	if cached != nil && cacheable {
+		return cached, nil
 	}
 	result := make(map[string]string)
 	for _, module := range registry.Modules() {
@@ -144,6 +414,17 @@ func (registry *Registry) Messages(locale string) (map[string]string, error) {
 			result[key] = value
 		}
 	}
+	if cacheable {
+		registry.mu.Lock()
+		// A module registered or removed meanwhile makes this table stale.
+		if registry.generation == generation {
+			if registry.base == nil {
+				registry.base = map[string]map[string]string{}
+			}
+			registry.base[locale] = result
+		}
+		registry.mu.Unlock()
+	}
 	return result, nil
 }
 
@@ -164,6 +445,10 @@ func (registry *Registry) ExtensionURLs(prefix string) []string {
 func validModule(module string) bool {
 	return module != "" && module != "." && fs.ValidPath(module) && !strings.Contains(module, "/")
 }
+
+// ValidLocale reports whether a name can be a locale: letters and digits in
+// groups joined by single hyphens, which also keeps it safe as a file name.
+func ValidLocale(locale string) bool { return validLocale(locale) }
 
 func validLocale(locale string) bool {
 	if locale == "" || strings.HasPrefix(locale, "-") || strings.HasSuffix(locale, "-") || strings.Contains(locale, "--") {

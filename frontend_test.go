@@ -1,11 +1,13 @@
 package aula_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,6 +18,7 @@ import (
 	"github.com/duxweb/runa/core"
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/route"
+	"github.com/duxweb/runa/storage"
 )
 
 func TestFrontendManifestUsesSharedAuthenticationAndPermissions(t *testing.T) {
@@ -35,11 +38,31 @@ func TestFrontendManifestUsesSharedAuthenticationAndPermissions(t *testing.T) {
 		users.List(func(ctx *route.Context) error { return ctx.JSON(map[string]any{"data": []any{}}) })
 		users.Post("create", "", func(ctx *route.Context) error { return ctx.JSON(map[string]bool{"ok": true}) })
 		kit.Admin().Get("/health", func(ctx *route.Context) error { return ctx.JSON(map[string]bool{"ok": true}) }).Name("system.health").SkipPermission()
+		if err := kit.Pages().Add(
+			aula.PageRoute{Name: users.Permission("list"), Path: "/users", Page: "pages/users.json", Title: "Users"},
+			aula.PageRoute{Name: users.Permission("create"), Path: "/users/create", Page: "pages/create.json", Title: "New user"},
+			aula.PageRoute{Name: "system.health", Path: "/status", Page: "pages/status.json", Title: "Status"},
+		); err != nil {
+			return err
+		}
+		// App options reach the manifest by event, filtered by the reader's permissions.
+		kit.AppConfig(func(_ context.Context, can func(string) bool) map[string]any {
+			options := map[string]any{"widgets": map[string]any{"enabled": true}}
+			if can("system.user.create") {
+				options["creator"] = true
+			}
+			return options
+		})
+		kit.AppConfig(func(_ context.Context, can func(string) bool) map[string]any {
+			if !can("system.user.list") {
+				return nil
+			}
+			return map[string]any{"lister": "yes"}
+		})
 		if err := kit.Menus().Add(menu.Dir("system", "System").Children(
 			menu.Dir("system.admin", "Administration").Children(
-				menu.Page(users.Permission("list"), "Users").Path("/users").Page("pages/users.json"),
-				menu.Page(users.Permission("create"), "New user").Path("/users/create").Page("pages/create.json"),
-				menu.Page("system.health", "Status").Path("/status").Page("pages/status.json"),
+				menu.Preset(users.Permission("list")),
+				menu.Preset("system.health"),
 			),
 		)); err != nil {
 			return err
@@ -93,7 +116,15 @@ func TestFrontendManifestUsesSharedAuthenticationAndPermissions(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
 		t.Fatal(err)
 	}
-	if len(document.App.Locales) != 1 || document.App.Locales[0].Value != "en" {
+	var options struct{ App map[string]any }
+	if err := json.Unmarshal(response.Body.Bytes(), &options); err != nil {
+		t.Fatal(err)
+	}
+	if options.App["widgets"] == nil || options.App["lister"] != "yes" || options.App["creator"] != nil {
+		t.Fatalf("app options = %#v", options.App)
+	}
+	// Aula's own locales, which name the shared resource actions, are always present.
+	if len(document.App.Locales) != 3 || document.App.Locales[0].Value != "en" {
 		t.Fatalf("manifest locales = %#v", document.App.Locales)
 	}
 	if len(document.Routes) != 3 || document.Routes[0].Path != "/" || document.Routes[0].Redirect != "/users" || document.Routes[1].Path != "/users" || document.Routes[1].Page.Source != "/admin/assets/system/pages/users.json" {
@@ -110,27 +141,78 @@ func TestFrontendManifestUsesSharedAuthenticationAndPermissions(t *testing.T) {
 	}
 }
 
-func TestManifestHidesNavigationWithoutRemovingPageRoute(t *testing.T) {
+func TestManifestRoutesDoNotDependOnTheStoredMenu(t *testing.T) {
 	app := aula.New().Frontend(aula.FrontendConfig{ID: "test", Title: "Test"})
 	app.Module(&testModule{name: "reports", register: func(_ context.Context, kit *aula.Kit) error {
-		kit.Admin().Get("/reports", func(*route.Context) error { return nil }).Name("reports.list")
-		return kit.Menus().Add(menu.Page("reports.list", "Reports").Path("/reports").Page("pages/reports.json"))
+		kit.Admin().Get("/reports", func(*route.Context) error { return nil }).Name("reports.report.list")
+		if err := kit.Pages().Add(
+			aula.PageRoute{Name: "reports.report.list", Path: "/reports", Page: "pages/reports.json", Title: "Reports", TitleKey: "reports.title", Icon: "chart"},
+			aula.PageRoute{Name: "reports.report.edit", Path: "/reports/{id}/edit", Page: "pages/edit.json", Title: "Edit report"},
+		); err != nil {
+			return err
+		}
+		return kit.Menus().Add(menu.Dir("reports", "Reports").LabelKey("reports.group").Icon("folder").Children(menu.Preset("reports.report.list")))
 	}})
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	hidden := true
-	document, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, []menu.Override{{Alias: "reports.list", Hidden: &hidden}}, nil)
-	if err != nil {
-		t.Fatal(err)
+	config := aula.FrontendConfig{ID: "test", Title: "Test", App: map[string]any{"layout": "single"}}
+	manifest := func(nodes []*menu.Node, can func(string) bool) ([]map[string]any, []map[string]any) {
+		t.Helper()
+		document, err := app.Kit().Manifest(config, nodes, can)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return document["routes"].([]map[string]any), document["menu"].([]map[string]any)
 	}
-	routes := document["routes"].([]map[string]any)
-	navigation := document["menu"].([]map[string]any)
-	if len(routes) != 2 || routes[0]["path"] != "/" || routes[0]["redirect"] != "/reports" || routes[1]["path"] != "/reports" {
-		t.Fatalf("hidden page route = %#v", routes)
+
+	// Without a stored tree the navigation is the preset declared in code.
+	routes, navigation := manifest(nil, nil)
+	if len(routes) != 3 || routes[0]["redirect"] != "/reports" || routes[1]["path"] != "/reports" || routes[2]["path"] != "/reports/{id}/edit" {
+		t.Fatalf("routes = %#v", routes)
 	}
-	if len(navigation) != 0 {
-		t.Fatalf("hidden page remains in navigation: %#v", navigation)
+	group := navigation[0]
+	page := group["children"].([]map[string]any)[0]
+	if group["name"] != "reports" || group["labelKey"] != "reports.group" || group["icon"] != "folder" || page["labelKey"] != "reports.title" || page["icon"] != "chart" || page["path"] != "/reports" {
+		t.Fatalf("preset navigation = %#v", navigation)
+	}
+	if _, custom := page["labels"]; custom {
+		t.Fatal("an inherited title was sent as a custom one")
+	}
+
+	// A stored tree replaces the navigation and leaves every route in place.
+	stored := []*menu.Node{
+		{ID: 1, Kind: menu.Route, Route: "reports.report.list", Hidden: true},
+		{ID: 2, Kind: menu.Group, Titles: map[string]string{"zh-CN": "常用"}, Sort: 2, Children: []*menu.Node{
+			{ID: 3, Kind: menu.Link, URL: "https://example.com/docs", Titles: map[string]string{"en-US": "Docs", "zh-CN": " "}},
+			{ID: 4, Kind: menu.Route, Route: "retired.page.list"},
+		}},
+		{ID: 5, Kind: menu.Group, PresetKey: "reports", Sort: 1, Children: []*menu.Node{{ID: 6, Kind: menu.Route, Route: "retired.page.list"}}},
+	}
+	storedRoutes, navigation := manifest(stored, nil)
+	if !reflect.DeepEqual(storedRoutes, routes) {
+		t.Fatalf("the stored menu changed the routes: %#v", storedRoutes)
+	}
+	// The hidden route, the route of an absent module and the group it empties are left out.
+	if len(navigation) != 1 || navigation[0]["name"] != "menu.2" || navigation[0]["label"] != "常用" {
+		t.Fatalf("stored navigation = %#v", navigation)
+	}
+	link := navigation[0]["children"].([]map[string]any)
+	if len(link) != 1 || link[0]["label"] != "Docs" || !reflect.DeepEqual(link[0]["labels"], map[string]string{"en-US": "Docs"}) {
+		t.Fatalf("custom link = %#v", link)
+	}
+
+	// A renamed route keeps its key, so other languages still translate it.
+	_, navigation = manifest([]*menu.Node{{ID: 1, Kind: menu.Route, Route: "reports.report.list", Icon: "star", Titles: map[string]string{"zh-CN": "报表中心"}}}, nil)
+	if navigation[0]["labelKey"] != "reports.title" || navigation[0]["label"] != "Reports" || navigation[0]["icon"] != "star" || !reflect.DeepEqual(navigation[0]["labels"], map[string]string{"zh-CN": "报表中心"}) {
+		t.Fatalf("renamed route = %#v", navigation[0])
+	}
+
+	// Without the permission, the page and its menu both disappear, and no
+	// parameterized fallback route becomes the root redirect.
+	routes, navigation = manifest(nil, func(string) bool { return false })
+	if len(navigation) != 0 || len(routes) != 1 || routes[0]["path"] != "/reports/{id}/edit" {
+		t.Fatalf("withheld page: routes = %#v, navigation = %#v", routes, navigation)
 	}
 }
 
@@ -184,5 +266,107 @@ func TestRequestCanBeHandledByJSONListener(t *testing.T) {
 	_, err = aula.Request(context.Background(), app.Kit(), contract, 7)
 	if !errors.Is(err, aula.ErrNoHandler) {
 		t.Fatalf("request after handler removal = %v", err)
+	}
+}
+
+func TestAssetsServeWithoutDefaultAuthenticatorAndDegradeInvalidTokens(t *testing.T) {
+	noAuthApp := aula.New().Frontend(aula.FrontendConfig{ID: "test", Title: "Test"})
+	noAuthApp.Module(&testModule{name: "sample", register: func(_ context.Context, kit *aula.Kit) error {
+		return kit.Assets(fstest.MapFS{"pages/welcome.json": {Data: []byte(`{"root":"ok"}`)}})
+	}})
+	if err := noAuthApp.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	noAuthApp.Kit().RouteRegistry().Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/admin/assets/sample/pages/welcome.json", nil))
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"ok"`) {
+		t.Fatalf("asset without auth failed: %d %s", res.Code, res.Body.String())
+	}
+
+	transformedApp := aula.New().Frontend(aula.FrontendConfig{
+		ID: "test", Title: "Test",
+		Public: fstest.MapFS{"admin/assets/sample/pages/home.json": {Data: []byte(`{"source":"override"}`)}},
+	})
+	transformedApp.Module(&testModule{name: "sample", register: func(_ context.Context, kit *aula.Kit) error {
+		kit.Auth().Auth("default", auth.AuthFunc(func(value any) (*auth.Info, error) {
+			if value.(auth.Context).Request().Header.Get("Authorization") != "Bearer good" {
+				return nil, errors.New("expired token")
+			}
+			return &auth.Info{Data: core.Map{"permissions": []string{"secret.read"}}}, nil
+		}))
+		if err := kit.TransformPage("pages/home.json", func(_ context.Context, data []byte, can func(string) bool) ([]byte, error) {
+			if can("secret.read") {
+				return []byte(string(data) + ":authed"), nil
+			}
+			return []byte(string(data) + ":anon"), nil
+		}); err != nil {
+			return err
+		}
+		return kit.Assets(fstest.MapFS{"pages/home.json": {Data: []byte(`{"source":"embedded"}`)}})
+	}})
+	if err := transformedApp.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/admin/assets/sample/pages/home.json", nil)
+	req.Header.Set("Authorization", "Bearer stale")
+	res = httptest.NewRecorder()
+	transformedApp.Kit().RouteRegistry().Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || res.Body.String() != `{"source":"override"}:anon` {
+		t.Fatalf("stale token asset = %d %q", res.Code, res.Body.String())
+	}
+	if !strings.Contains(res.Header().Get("Vary"), "Authorization") || !strings.Contains(res.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("missing Vary/Cache-Control headers: %#v", res.Header())
+	}
+}
+
+func TestUploadsStreamLargeFilesWithout10MiBLimit(t *testing.T) {
+	app := aula.New().Frontend(aula.FrontendConfig{ID: "test", Title: "Test"})
+	diskDir := t.TempDir()
+	app.Kit().Storage().RegisterDriver("local", storage.LocalDriver(storage.Root(diskDir)))
+	app.Kit().Storage().Disk("public", storage.Use("local"))
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := app.Kit().Storage().Of("public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := bytes.Repeat([]byte("A"), 11<<20)
+	if err := disk.PutBytes(context.Background(), "uploads/big.bin", large); err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	app.Kit().RouteRegistry().Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/admin/uploads/big.bin", nil))
+	if res.Code != http.StatusOK || res.Body.Len() != len(large) {
+		t.Fatalf("large upload response = %d len=%d want=%d", res.Code, res.Body.Len(), len(large))
+	}
+}
+
+func TestManifestAvoidsParameterizedHomeRedirectAndIframeCollision(t *testing.T) {
+	app := aula.New()
+	app.Module(&testModule{name: "demo", register: func(_ context.Context, kit *aula.Kit) error {
+		return kit.Pages().Add(
+			aula.PageRoute{Name: "demo.item.show", Path: "/items/{id}", Page: "pages/show.json", Title: "Show"},
+			aula.PageRoute{Name: "demo.home", Path: "/dashboard", Page: "pages/home.json", Title: "Home"},
+		)
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	nodes := []*menu.Node{
+		{ID: 0, Kind: menu.Iframe, URL: "https://a.example", Titles: map[string]string{"en-US": "A"}},
+		{ID: 0, Kind: menu.Iframe, URL: "https://b.example", Titles: map[string]string{"en-US": "B"}},
+	}
+	manifest, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nodes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := manifest["routes"].([]map[string]any)
+	if routes[0]["path"] != "/" || routes[0]["redirect"] != "/dashboard" {
+		t.Fatalf("root redirect = %#v", routes[0])
+	}
+	nav := manifest["menu"].([]map[string]any)
+	if nav[0]["path"] == nav[1]["path"] {
+		t.Fatalf("iframe nodes with ID 0 collided on path %q", nav[0]["path"])
 	}
 }

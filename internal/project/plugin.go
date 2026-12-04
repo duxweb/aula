@@ -141,14 +141,19 @@ func (p *Project) BuildPlugin(ctx context.Context, options PluginBuildOptions) (
 	if options.OS == "windows" {
 		binary += ".exe"
 	}
-	command := "go"
 	buildArgs := []string{"build", "-trimpath", "-o", filepath.Join(stage, binary), entry}
+	var extraEnv []string
 	if options.OS != runtime.GOOS || options.Arch != runtime.GOARCH {
-		command = "env"
-		buildArgs = append([]string{"GOOS=" + options.OS, "GOARCH=" + options.Arch, "CGO_ENABLED=0", "go"}, buildArgs...)
+		extraEnv = []string{"GOOS=" + options.OS, "GOARCH=" + options.Arch, "CGO_ENABLED=0"}
 	}
-	if _, err := p.Run(ctx, command, buildArgs...); err != nil {
-		return "", err
+	if len(extraEnv) > 0 && p.RunEnv != nil {
+		if _, err := p.RunEnv(ctx, extraEnv, "go", buildArgs...); err != nil {
+			return "", err
+		}
+	} else {
+		if _, err := p.runEnv(ctx, extraEnv, "go", buildArgs...); err != nil {
+			return "", err
+		}
 	}
 	digest, err := wire.FileDigest(filepath.Join(stage, binary))
 	if err != nil {

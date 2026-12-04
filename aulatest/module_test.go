@@ -1,6 +1,7 @@
 package aulatest
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"testing/fstest"
 
 	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/runa/route"
 )
 
 func hasIssue(issues []Issue, code string) bool {
@@ -128,7 +131,7 @@ func TestDrawerResourceCheckLooksThroughPageWrappers(t *testing.T) {
 	if err := aula.Resource[struct{}](kit, "sample.role", "/roles").Label("Roles", "sample.roles").Page("pages/roles.json").Register(); err != nil {
 		t.Fatal(err)
 	}
-	if err := aula.Resource[struct{}](kit, "sample.department", "/departments").Register(); err != nil {
+	if err := aula.Resource[struct{}](kit, "sample.department", "/departments").Label("Departments", "sample.departments").Register(); err != nil {
 		t.Fatal(err)
 	}
 	filesystem := pageFixture(t, func(d map[string]any) {
@@ -145,5 +148,91 @@ func TestDrawerResourceCheckLooksThroughPageWrappers(t *testing.T) {
 	filesystem["pages/roles-create.json"] = &fstest.MapFile{Data: data}
 	if issues := InspectPages(filesystem, nil, Options{Kit: kit}); !hasIssue(issues, "drawer_resource") {
 		t.Fatalf("wrong wrapped resource passed: %#v", issues)
+	}
+}
+
+type sampleModule struct {
+	register func(*aula.Kit) error
+}
+
+func (sampleModule) Name() string { return "sample" }
+func (module sampleModule) Register(_ context.Context, kit *aula.Kit) error {
+	return module.register(kit)
+}
+
+func TestEveryPermissionRuleRejectsItsViolation(t *testing.T) {
+	noop := func(*route.Context) error { return nil }
+	valid := func(kit *aula.Kit) error {
+		roles := kit.Admin().Resource("/roles").Name("sample.role")
+		roles.List(noop)
+		roles.Post("approve", "/{id}/approve", noop).Meta("labelKey", "sample.action.approve")
+		if err := kit.Permissions().Resource("sample.role", "Roles", "sample.roles"); err != nil {
+			return err
+		}
+		if err := kit.Pages().Add(aula.PageRoute{Name: "sample.role.list", Path: "/roles", Page: "pages/roles.json", Title: "Roles", TitleKey: "sample.roles"}); err != nil {
+			return err
+		}
+		return kit.Menus().Add(menu.Dir("sample", "Sample").LabelKey("sample.title").Children(menu.Preset("sample.role.list")))
+	}
+	locales := func(extra string) fstest.MapFS {
+		table := `{"sample.title":"Sample","sample.roles":"Roles","sample.action.approve":"Approve"` + extra + `}`
+		return fstest.MapFS{"locales/en-US.json": {Data: []byte(table)}, "locales/zh-CN.json": {Data: []byte(table)}}
+	}
+	inspect := func(t *testing.T, register func(*aula.Kit) error, filesystem fstest.MapFS) []Issue {
+		t.Helper()
+		app := aula.New().Use(sampleModule{register: register})
+		if err := app.Freeze(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+		return InspectPermissions(filesystem, nil, Options{Module: "sample", Kit: app.Kit()})
+	}
+	if issues := inspect(t, valid, locales("")); len(issues) != 0 {
+		t.Fatalf("a valid module failed: %#v", issues)
+	}
+	for _, test := range []struct {
+		code     string
+		register func(*aula.Kit) error
+		files    fstest.MapFS
+	}{
+		{"permission_name", func(kit *aula.Kit) error {
+			kit.Admin().Get("/other", noop).Name("other.report.list").Meta("module", "sample")
+			return valid(kit)
+		}, locales("")},
+		{"resource_undeclared", func(kit *aula.Kit) error {
+			kit.Admin().Resource("/tags").Name("sample.tag").List(noop)
+			return valid(kit)
+		}, locales("")},
+		{"action_label", func(kit *aula.Kit) error {
+			kit.Admin().Resource("/roles").Name("sample.role").Post("publish", "/{id}/publish", noop)
+			return valid(kit)
+		}, locales("")},
+		{"action_label", func(kit *aula.Kit) error {
+			kit.Admin().Resource("/roles").Name("sample.role").Post("publish", "/{id}/publish", noop).Meta("labelKey", "sample.action.publish")
+			return valid(kit)
+		}, locales("")},
+		{"resource_label", valid, fstest.MapFS{
+			"locales/en-US.json": {Data: []byte(`{"sample.title":"Sample","sample.roles":"Roles","sample.action.approve":"Approve"}`)},
+			"locales/zh-CN.json": {Data: []byte(`{"sample.title":"Sample","sample.action.approve":"Approve"}`)},
+		}},
+		{"group_label", func(kit *aula.Kit) error {
+			if err := valid(kit); err != nil {
+				return err
+			}
+			return kit.Menus().Add(menu.Dir("sample.more", "More").LabelKey("sample.group.more"))
+		}, locales("")},
+		{"preset_route", func(kit *aula.Kit) error {
+			if err := valid(kit); err != nil {
+				return err
+			}
+			return kit.Menus().Add(menu.Preset("sample.missing.list"))
+		}, locales("")},
+		{"locale_reserved", valid, locales(`,"aula.action.create":"Create"`)},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			if issues := inspect(t, test.register, test.files); !hasIssue(issues, test.code) {
+				t.Fatalf("violation %s passed: %#v", test.code, issues)
+			}
+		})
 	}
 }

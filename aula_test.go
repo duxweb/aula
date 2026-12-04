@@ -97,7 +97,13 @@ func TestRouteNamesArePermissionIdentifiers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	routes := app.Kit().RouteRegistry().Routes()
+	// Aula's own routes, such as the dictionary options, are not the module's.
+	var routes []*route.Route
+	for _, item := range app.Kit().RouteRegistry().Routes() {
+		if item.MetaAs[string]("module") == "shop" {
+			routes = append(routes, item)
+		}
+	}
 	if len(routes) != 2 {
 		t.Fatalf("registered %d routes, want 2", len(routes))
 	}
@@ -117,8 +123,11 @@ func TestKitScopesMenusAndAssetsToModule(t *testing.T) {
 	app.Module(&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
 		users := kit.Admin().Resource("/users").Name("system.user")
 		users.Get("list", "", func(*route.Context) error { return nil })
+		if err := kit.Pages().Add(aula.PageRoute{Name: "system.user.list", Path: "/users", Page: "pages/users.json", Title: "Users"}); err != nil {
+			return err
+		}
 		if err := kit.Menus().Add(menu.Dir("system", "System").Children(
-			menu.Page("system.user.list", "Users"),
+			menu.Preset("system.user.list"),
 		)); err != nil {
 			return err
 		}
@@ -132,6 +141,9 @@ func TestKitScopesMenusAndAssetsToModule(t *testing.T) {
 	if len(items) != 1 || items[0].ModuleName != "system" || items[0].ChildItems[0].ModuleName != "system" {
 		t.Fatalf("module menu ownership = %#v", items)
 	}
+	if page, ok := app.Kit().PageRegistry().Get("system.user.list"); !ok || page.Owner != "system" {
+		t.Fatalf("module page ownership = %#v", page)
+	}
 	file, err := app.Kit().AssetRegistry().Open("system", "pages/users.json")
 	if err != nil {
 		t.Fatal(err)
@@ -141,27 +153,35 @@ func TestKitScopesMenusAndAssetsToModule(t *testing.T) {
 	}
 }
 
-func TestMenuAliasMatchingRouteNameSuppliesPermission(t *testing.T) {
+func TestPageNameMatchingRouteNameSuppliesPermission(t *testing.T) {
 	app := aula.New()
 	app.Module(&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
 		users := kit.Admin().Resource("/users").Name("system.user")
 		users.Get("list", "", func(*route.Context) error { return nil })
-		return kit.Menus().Add(menu.Page("system.user.list", "Users").Path("/users").Page("pages/users.json"))
+		if err := kit.Pages().Add(
+			aula.PageRoute{Name: "system.user.list", Path: "/users", Page: "pages/users.json", Title: "Users"},
+			aula.PageRoute{Name: "system.about", Path: "/about", Page: "pages/about.json", Title: "About"},
+		); err != nil {
+			return err
+		}
+		return kit.Menus().Add(menu.Preset("system.user.list"), menu.Preset("system.about"))
 	}})
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
 	var checked []string
-	items := app.Kit().VisibleMenus(func(permission string) bool {
+	document, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", App: map[string]any{"layout": "single"}}, nil, func(permission string) bool {
 		checked = append(checked, permission)
-		return permission == "system.user.list"
+		return false
 	})
-	if len(items) != 1 || items[0].Alias != "system.user.list" {
-		t.Fatalf("visible route menu = %#v", items)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if items[0].RoutePath != "/users" || items[0].PageSource != "pages/users.json" {
-		t.Fatalf("menu page target = %#v", items[0])
+	// Only the page named after a permissioned route is checked, and withheld.
+	navigation := document["menu"].([]map[string]any)
+	if len(navigation) != 1 || navigation[0]["name"] != "system.about" || navigation[0]["path"] != "/about" {
+		t.Fatalf("visible navigation = %#v", navigation)
 	}
 	if !reflect.DeepEqual(checked, []string{"system.user.list"}) {
 		t.Fatalf("permission checks = %v", checked)

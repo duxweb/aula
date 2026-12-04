@@ -20,3 +20,14 @@ func TestSQLiteRelativeURIUsesProjectRoot(t *testing.T) {
 		t.Fatalf("database was not placed under the project root: %v", err)
 	}
 }
+
+func TestSQLiteMemoryDSNDetection(t *testing.T) {
+	for _, dsn := range []string{":memory:", "file::memory:", "file::memory:?cache=shared", "file:memdb1?mode=memory&cache=shared"} {
+		if !isSQLiteMemoryDSN(dsn) {
+			t.Fatalf("expected %q to be detected as in-memory SQLite DSN", dsn)
+		}
+	}
+	if isSQLiteMemoryDSN("storage/project.sqlite") {
+		t.Fatal("persistent SQLite path matched memory DSN")
+	}
+}

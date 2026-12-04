@@ -45,9 +45,11 @@ func(Module)Name()string{return %q}
 func(Module)Pluggable()bool{return true}
 func(Module)Register(_ context.Context,kit *aula.Kit)error{
  if err:=admin.Register(kit);err!=nil{return err}
- if err:=kit.Menus().Add(menu.Page(%q,%q).LabelKey(%q).Path(%q).Page("pages/statuses.json"));err!=nil{return err}
+ if err:=kit.Pages().Add(aula.PageRoute{Name:%q,Path:%q,Page:"pages/statuses.json",Title:%q,TitleKey:%q});err!=nil{return err}
+ if err:=kit.Permissions().Resource(%q,%q,%q);err!=nil{return err}
+ if err:=kit.Menus().Add(menu.Preset(%q));err!=nil{return err}
  return kit.Assets(assets)
-}`, name, importPath+"/app/"+name+"/admin", name, name+".list", title, name+".title", "/"+name)
+}`, name, importPath+"/app/"+name+"/admin", name, name+".status.list", "/"+name, title, name+".title", name+".status", title, name+".title", name+".status.list")
 	code, err := format.Source([]byte(source))
 	if err != nil {
 		return err
@@ -60,7 +62,7 @@ import (
 func registerStatuses(kit *aula.Kit)error{
  kit.Admin().Get(%q,func(ctx *route.Context)error{return ctx.JSON(map[string]any{"data":map[string]string{"status":"ready"}})}).Name(%q).Summary(%q)
  return nil
-}`, "/"+name+"/status", name+".list", title+" status")
+}`, "/"+name+"/status", name+".status.list", title+" status")
 	controllerCode, err := format.Source([]byte(controller))
 	if err != nil {
 		return err
