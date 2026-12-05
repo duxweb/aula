@@ -9,6 +9,7 @@ require (
 	github.com/duxweb/runa/ai/tool v0.1.4
 	github.com/duxweb/runa/auth v0.1.4
 	github.com/duxweb/runa/cache v0.1.4
+	github.com/duxweb/runa/core v0.1.4
 	github.com/duxweb/runa/crud v0.1.4
 	github.com/duxweb/runa/crud/orostore v0.1.4
 	github.com/duxweb/runa/event v0.1.4

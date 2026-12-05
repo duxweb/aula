@@ -48,3 +48,8 @@ go test -run '^$' -bench 'Benchmark(AdminReadCycle|MenuTrail|LocaleHTTP)$' -benc
 ## 验证范围
 
 核心仓库通过 `go test -race -count=1 ./...` 和 `go vet ./...`。本地 starter 与 system、install、AI、knowledge、data、extensions 六个模块均通过各自的 Go 测试。独立 PostgreSQL 通过数据库创建权限和真实签名插件的跨进程测试。上一轮另用独立 MySQL 验证了创建数据库的权限。进程退出测试在同一台机器的本地文件系统执行。整机断电、多宿主共享存储、浏览器交互和生产流量回放仍未实测。
+
+## 架构深度重构
+
+- **共享 SSRF 防护 HTTP 客户端（`safehttp.go`）**：在 `aula` 核心导出 `ValidatePublicURL`、`IsBlockedIP`、`SafeHTTPTransport`、`NewSafeHTTPClient`、`SafeHTTPClient` 与 `StripSensitiveHeaders`，统一拦截回环、私网、链路本地、CGNAT、基准/文档保留段与 IPv4 映射 IPv6 地址，复用单例 `http.Transport` 并在跨 origin 重定向时剥离鉴权头，供所有官方模块共享。
+- **工作区与前端产物同步**：接入零依赖 `github.com/duxweb/runa/core` 子模块，并同步 `dux-js` 单遍 Tailwind 编译与设计器懒加载拆分后的 `base/` 产物（`lumi-admin.js` -67.3 KB、`lumi-admin.css` -10.1 KB）。
