@@ -476,3 +476,12 @@ of its content, so the browser asks on every load and receives `304` while
 nothing changed; a changed text shows after a reload. A disabled or unknown
 locale answers `404`. The layer lives in each process: another instance of
 the application picks a change up when it next starts.
+
+## Custom styling with Lumi public utility classes
+
+Aula's bundled `lumi-admin.css` includes a curated set of pre-compiled, theme-aware Tailwind utility classes and semantic surface containers so JSON Spec pages, JS page modules, and plugins can style layouts without rebuilding the frontend:
+
+- **Surfaces & status colours**: `bg-body`, `bg-card`, `bg-subtle`, `bg-muted`, `border-border`, `{bg,border}-{brand,success,warning,danger,error,info}` (with `/{10,15,20,50}` tints), and contrast-safe text classes `text-foreground`, `text-muted-foreground`, `text-success`, `text-warning`, `text-danger`, `text-error`, `text-info`.
+- **Layout & spacing**: `flex`, `inline-flex`, `{sm:,md:,lg:,}flex-{row,col}`, `flex-wrap`, `items-*`, `justify-*`, `grid`, `{sm:,md:,lg:,}grid-cols-{1..6}`, `col-span-{1..6,full}`, `{p,px,py,pt,pb,pl,pr,m,mx,my,mt,mb,ml,mr,gap,gap-x,gap-y}-{0,1,2,3,4,5,6,8,10,12}`, `w-full`, `min-w-0`.
+- **Typography & borders**: `text-{caption,label,body,title,section,page,metric}`, `font-{normal,medium,semibold,bold,mono}`, `truncate`, `tabular-nums`, `border`, `border-dashed`, `rounded-{item,control,panel,overlay,full}`.
+- **Semantic boxes**: `lumi-box` (framed card), `lumi-box-subtle` (muted info/hint box), and `lumi-box-dashed` (dashed upload/placeholder box), all defaulting to 14px (`var(--lumi-fs-body)`).
