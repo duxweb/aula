@@ -65,7 +65,7 @@ func (adapter *moduleAdapter) Init(ctx context.Context, _ provider.Context) erro
 		return err
 	}
 	adapter.active = active
-	if !active {
+	if !active || adapter.kit.schema.preview {
 		return nil
 	}
 	if module, ok := adapter.module.(ModuleInitializer); ok {
@@ -83,7 +83,7 @@ func (adapter *moduleAdapter) Register(ctx context.Context, _ provider.Context) 
 }
 
 func (adapter *moduleAdapter) Boot(ctx context.Context, _ provider.Context) error {
-	if !adapter.active {
+	if !adapter.active || adapter.kit.schema.preview {
 		return nil
 	}
 	if module, ok := adapter.module.(ModuleBooter); ok {
@@ -93,7 +93,7 @@ func (adapter *moduleAdapter) Boot(ctx context.Context, _ provider.Context) erro
 }
 
 func (adapter *moduleAdapter) Shutdown(ctx context.Context, _ provider.Context) error {
-	if !adapter.active {
+	if !adapter.active || adapter.kit.schema.preview {
 		return nil
 	}
 	if module, ok := adapter.module.(ModuleShutdown); ok {

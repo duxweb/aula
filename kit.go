@@ -456,6 +456,9 @@ func (service *kitService) Init(_ context.Context, ctx provider.Context) error {
 }
 
 func (service *kitService) Boot(ctx context.Context, _ provider.Context) error {
+	if service.kit.schema.preview {
+		return nil // The plan needs registered models, not workers or live plugins.
+	}
 	service.kit.wireTaskQueueFallback()
 	service.kit.installQueueWorkerTags()
 	if err := service.kit.events.Freeze(); err != nil {

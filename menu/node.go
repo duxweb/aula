@@ -42,13 +42,21 @@ type Node struct {
 
 // Name is the node's stable identifier in a navigation document.
 func (node *Node) Name() string {
+	return node.NameOr("menu.0")
+}
+
+// NameOr returns the route, preset or stored identifier, using fallback only
+// for a transient node that has none of those identifiers.
+func (node *Node) NameOr(fallback string) string {
 	switch {
 	case node.Kind == Route && node.Route != "":
 		return node.Route
 	case node.PresetKey != "":
 		return node.PresetKey
-	default:
+	case node.ID != 0:
 		return "menu." + strconv.FormatUint(node.ID, 10)
+	default:
+		return fallback
 	}
 }
 

@@ -53,14 +53,26 @@ func (*RPCPlugin) GRPCClient(_ context.Context, broker *goplugin.GRPCBroker, con
 }
 
 type Client struct {
-	Connection  grpc.ClientConnInterface
-	Broker      *goplugin.GRPCBroker
-	ContextKeys []string
+	Connection      grpc.ClientConnInterface
+	Broker          *goplugin.GRPCBroker
+	ContextKeys     []string
+	BoundDelegation bool // Negotiated separately from the v1 handshake.
+	// CallbackCaller supplies an optional child-side attenuation, never a grant.
+	CallbackCaller func(context.Context) *Caller
 }
 
 func (client *Client) Call(ctx context.Context, request Request) (json.RawMessage, error) {
 	if request.Context == nil {
 		value := CaptureContext(ctx, client.ContextKeys)
+		if client.CallbackCaller != nil {
+			value.Caller = client.CallbackCaller(ctx)
+			if value.Caller != nil && !client.BoundDelegation {
+				switch request.Method {
+				case "event", "tool", "permission", "data_scope":
+					return nil, errors.New("aula plugin: host cannot preserve delegated callbacks")
+				}
+			}
+		}
 		request.Context = &value
 	}
 	data, err := json.Marshal(request)

@@ -3,6 +3,7 @@ package menu
 import (
 	"fmt"
 	"io/fs"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,9 +26,28 @@ type PageRoute struct {
 	Owner string `json:"owner,omitempty"`
 }
 
+var braceParam = regexp.MustCompile(`^\{[\w-]+\}$`)
+var routerParam = regexp.MustCompile(`/:[\w-]+`)
+
+// FrontendPath translates Go-style route parameters to Lumi's React Router
+// syntax. The original declaration is kept for lookups and exact removal.
+func (page PageRoute) FrontendPath() string {
+	if !strings.Contains(page.Path, "{") {
+		return page.Path
+	}
+	parts := strings.Split(page.Path, "/")
+	for i, part := range parts {
+		if braceParam.MatchString(part) {
+			parts[i] = ":" + part[1:len(part)-1]
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // HasParams reports whether the address needs values a menu cannot supply.
 func (page PageRoute) HasParams() bool {
-	return strings.Contains(page.Path, "{") || strings.Contains(page.Path, ":")
+	path := page.FrontendPath()
+	return routerParam.MatchString(path) || strings.HasSuffix(path, "/*")
 }
 
 // PageRegistry stores the page routes contributed by modules.
@@ -50,10 +70,12 @@ func (registry *PageRegistry) Add(pages ...PageRoute) error {
 	// The installer's pages are served alone, before installation completes,
 	// so its addresses never meet the application's.
 	address := func(page PageRoute) string {
+		// Parameter names, case and trailing slashes don't distinguish matches.
+		path := strings.TrimRight(strings.ToLower(routerParam.ReplaceAllString(page.FrontendPath(), "/:")), "/")
 		if page.Owner == "install" {
-			return "install:" + page.Path
+			return "install:" + path
 		}
-		return page.Path
+		return path
 	}
 	for _, page := range registry.items {
 		names[page.Name], paths[address(page)] = true, true

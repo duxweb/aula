@@ -89,6 +89,11 @@ func (manager *pluginManager) remove(ctx context.Context, name string, resumeOnl
 }
 
 func (manager *pluginManager) removePackage(ctx context.Context, name string, resumeOnly bool) (string, error) {
+	if !resumeOnly {
+		if err := manager.checkPendingUpgrade(name); err != nil {
+			return "", err
+		}
+	}
 	db := manager.app.kit.DB()
 	rows := db.Use[pluginRecord]().Where("Name", name)
 	record, err := rows.First(ctx)

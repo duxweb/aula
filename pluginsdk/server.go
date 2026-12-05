@@ -59,7 +59,7 @@ type server struct {
 
 func (server *server) Call(ctx context.Context, request wire.Request) (json.RawMessage, error) {
 	if request.Context != nil {
-		ctx = wire.RestoreContext(ctx, *request.Context)
+		ctx = restoreDelegatedContext(ctx, *request.Context)
 	}
 	switch request.Method {
 	case "boot":
@@ -87,7 +87,13 @@ func (server *server) Call(ctx context.Context, request wire.Request) (json.RawM
 		if err := json.Unmarshal(request.Data, &call); err != nil {
 			return nil, err
 		}
-		err := server.app.Kit().Events().InvokeRawListener(auth.WithInfo(ctx, call.Auth), call.Name, call.Listener, &call.Payload, call.Meta)
+		if request.Context == nil || request.Context.Delegation == "" {
+			if server.host != nil && server.host.BoundDelegation {
+				return nil, errors.New("aula plugin: missing event delegation")
+			}
+			ctx = auth.WithInfo(ctx, call.Auth) // ordinary v1 host dispatch
+		}
+		err := server.app.Kit().Events().InvokeRawListener(ctx, call.Name, call.Listener, &call.Payload, call.Meta)
 		return call.Payload, err
 	case "tool":
 		server.mu.RLock()
@@ -103,22 +109,20 @@ func (server *server) Call(ctx context.Context, request wire.Request) (json.RawM
 		if err != nil {
 			return nil, err
 		}
-		if err := server.app.Kit().Auth().Checker().Check(ctx, call.Auth, tool.Permission); err != nil {
+		if request.Context == nil || request.Context.Delegation == "" {
+			// A legacy host cannot bind a nested callback to a tool caller.
+			if server.host != nil && (server.host.BoundDelegation || call.Caller != nil) {
+				return nil, errors.New("aula plugin: missing tool delegation")
+			}
+			ctx = auth.WithInfo(ctx, call.Auth)
+			if call.Caller != nil {
+				ctx = aula.WithCaller(ctx, aula.Caller(*call.Caller))
+			}
+		}
+		if err := server.app.Kit().Auth().Checker().Check(ctx, auth.InfoFromContext(ctx), tool.Permission); err != nil {
 			return nil, err
 		}
-		callCtx := auth.WithInfo(ctx, call.Auth)
-		if call.Caller != nil {
-			callCtx = aula.WithCaller(callCtx, aula.Caller{
-				Kind:        call.Caller.Kind,
-				UID:         call.Caller.UID,
-				TenantID:    call.Caller.TenantID,
-				AssistantID: call.Caller.AssistantID,
-				SessionID:   call.Caller.SessionID,
-				Permissions: call.Caller.Permissions,
-				Extra:       call.Caller.Extra,
-			})
-		}
-		return tool.Invoke(callCtx, call.Input)
+		return tool.Invoke(ctx, call.Input)
 	case "stop":
 		server.mu.Lock()
 		defer server.mu.Unlock()
@@ -139,7 +143,7 @@ func (server *server) Call(ctx context.Context, request wire.Request) (json.RawM
 }
 
 func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Registration, error) {
-	registration := wire.Registration{Name: config.Name, Assets: make(map[string][]byte)}
+	registration := wire.Registration{BoundDelegation: config.BoundDelegation, Name: config.Name, Assets: make(map[string][]byte)}
 	pluggable, ok := server.module.(aula.PluggableModule)
 	if !ok || !pluggable.Pluggable() || server.module.Name() != config.Name {
 		return registration, errors.New("aula plugin: module must declare Pluggable and match the manifest name")
@@ -148,7 +152,7 @@ func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Re
 	if err != nil {
 		return registration, err
 	}
-	server.host = &wire.Client{Connection: connection, ContextKeys: config.ContextKeys}
+	server.host = &wire.Client{Connection: connection, ContextKeys: config.ContextKeys, BoundDelegation: config.BoundDelegation, CallbackCaller: callbackCaller}
 	database, err := aula.OpenDatabase(ctx, "", config.Database)
 	if err != nil {
 		connection.Close()
@@ -204,7 +208,7 @@ func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Re
 			}
 		}
 		var allowed bool
-		err := server.host.Invoke(callCtx, "permission", map[string]any{"auth": info, "permission": permission}, &allowed)
+		err := server.host.Invoke(callCtx, "permission", map[string]any{"permission": permission, "auth": info}, &allowed)
 		if err != nil {
 			return err
 		}
@@ -318,7 +322,7 @@ func (server *server) boot(ctx context.Context, config wire.BootConfig) (wire.Re
 			http.Error(w, "Invalid plugin request context", http.StatusBadRequest)
 			return
 		}
-		request = request.WithContext(wire.RestoreContext(request.Context(), carried))
+		request = request.WithContext(restoreDelegatedContext(request.Context(), carried))
 		prefix := "/admin/assets/" + config.Name + "/"
 		if strings.HasPrefix(request.URL.Path, prefix) && filesystem != nil {
 			name := strings.TrimPrefix(request.URL.Path, prefix)

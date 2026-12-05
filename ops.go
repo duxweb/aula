@@ -26,7 +26,8 @@ const (
 	// QueueDefinitionsEvent collects queue and worker metadata from modules and plugins.
 	QueueDefinitionsEvent = "aula.queue.definitions"
 
-	scheduledEventTaskName = "aula.internal.schedule.execute"
+	scheduledEventTaskName     = "aula.internal.schedule.execute"
+	scheduledExecutorErrorMeta = "aula.schedule.executor_error"
 )
 
 // ScheduledTaskParam describes one optional or required parameter accepted by a scheduled task.
@@ -244,10 +245,14 @@ func (kit *Kit) DispatchScheduledTask(ctx context.Context, taskKey string, param
 			return kit.tasks.Dispatch(ctx, taskKey, params, options...)
 		}
 	}
-	if queued {
-		if len(kit.scheduledEventListeners(taskKey)) == 0 {
-			return "", fmt.Errorf("aula: scheduled task %s has no execution listener", taskKey)
+	// A direct call from a process plugin is forwarded to the host; the
+	// plugin's local registry cannot tell us which host listeners exist.
+	if queued || kit.eventTransport == nil {
+		if _, err := kit.scheduledEventListeners(taskKey); err != nil {
+			return "", err
 		}
+	}
+	if queued {
 		return kit.tasks.Dispatch(ctx, scheduledEventTaskName, scheduledEventTask{Key: taskKey, Params: params}, options...)
 	}
 	if err := kit.Events().Emit(ctx, ScheduleExecuteEventPrefix+taskKey, params); err != nil {
@@ -261,9 +266,31 @@ type scheduledEventTask struct {
 	Params map[string]any `json:"params"`
 }
 
-func (kit *Kit) scheduledEventListeners(key string) []event.Info {
+func (kit *Kit) scheduledEventListeners(key string) ([]event.Info, error) {
 	name := ScheduleExecuteEventPrefix + key
-	return slices.DeleteFunc(kit.events.Info(), func(info event.Info) bool { return info.Name != name })
+	listeners := slices.DeleteFunc(kit.Events().Info(), func(info event.Info) bool { return info.Name != name })
+	if len(listeners) == 0 {
+		return nil, fmt.Errorf("aula: scheduled task %s has no execution listener", key)
+	}
+	for _, listener := range listeners {
+		if message, _ := listener.Meta[scheduledExecutorErrorMeta].(string); message != "" {
+			return nil, errors.New(message)
+		}
+	}
+	return listeners, nil
+}
+
+func (kit *Kit) invokeScheduledEvent(ctx context.Context, key string, data *json.RawMessage, meta map[string]any) error {
+	listeners, err := kit.scheduledEventListeners(key)
+	if err != nil {
+		return err
+	}
+	for _, listener := range listeners {
+		if err := kit.events.InvokeRawListener(ctx, listener.Name, listener.Listener, data, meta); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // One host task bridges the queue to event-only tasks. The worker resolves the
@@ -273,22 +300,12 @@ func (kit *Kit) registerScheduledEventTask() {
 		return
 	}
 	kit.tasks.Register[scheduledEventTask](scheduledEventTaskName, func(ctx context.Context, item *task.TaskOf[scheduledEventTask]) error {
-		key := item.Payload.Key
-		listeners := kit.scheduledEventListeners(key)
-		if len(listeners) == 0 {
-			return fmt.Errorf("aula: scheduled task %s has no execution listener", key)
-		}
 		payload, err := json.Marshal(item.Payload.Params)
 		if err != nil {
 			return err
 		}
 		data := json.RawMessage(payload)
-		for _, listener := range listeners {
-			if err := kit.events.InvokeRawListener(ctx, listener.Name, listener.Listener, &data, nil); err != nil {
-				return err
-			}
-		}
-		return nil
+		return kit.invokeScheduledEvent(ctx, item.Payload.Key, &data, nil)
 	}, task.Meta("aula.internal", true))
 }
 

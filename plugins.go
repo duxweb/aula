@@ -3,7 +3,6 @@ package aula
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,6 +154,9 @@ func (manager *pluginManager) load(ctx context.Context) error {
 	if err := os.MkdirAll(manager.directory(), 0o755); err != nil {
 		return err
 	}
+	if err := manager.recoverInstalls(ctx); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(manager.directory())
 	if err != nil {
 		return err
@@ -226,6 +228,10 @@ func (manager *pluginManager) database() (setup.DatabaseConfig, error) {
 
 func (manager *pluginManager) Enable(ctx context.Context, name string) error {
 	manager.opMu.Lock()
+	if err := manager.checkPendingUpgrade(name); err != nil {
+		manager.opMu.Unlock()
+		return err
+	}
 	err := manager.enable(ctx, name)
 	if err != nil && manager.app.kit.DB() != nil && wire.NamePattern.MatchString(name) {
 		_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": err.Error()})
@@ -335,8 +341,6 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			request.Out.Header.Del("Authorization")
 			request.Out.Header.Del("Cookie")
 			request.Out.Header.Del("X-Aula-Auth")
-			data, _ := json.Marshal(wire.CaptureContext(request.In.Context(), manager.app.kit.PropagatedKeys()))
-			request.Out.Header.Set("X-Aula-Context", base64.RawStdEncoding.EncodeToString(data))
 			request.Out.Header.Set("X-Aula-Plugin-Token", registration.HTTPToken)
 			request.SetXForwarded()
 		},
@@ -412,6 +416,8 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 		return err
 	}
 	process.assetsRegistered = true
+	// HTTP-dispatched plugin handlers use the same callback authority as RPC handlers.
+	proxy.Transport = pluginDispatchTransport{proxy.Transport, process, manager.app.kit.PropagatedKeys()}
 	metaByTool := make(map[string]wire.ToolMeta, len(registration.ToolMeta))
 	for _, item := range registration.ToolMeta {
 		metaByTool[item.Name] = item
@@ -421,29 +427,16 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			return errors.New("aula: plugin tool names must belong to their module")
 		}
 		if err := manager.app.kit.tools.Register(tool.Remote{Info: info, Handler: func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
-			identity := auth.InfoFromContext(ctx)
-			if err := manager.app.kit.auth.Checker().Check(ctx, identity, info.Permission); err != nil {
+			if err := checkPluginPermission(ctx, manager.app.kit, info.Permission); err != nil {
 				return nil, err
 			}
-			var wireCaller *wire.Caller
-			if caller, ok := CallerFrom(ctx); ok {
-				wireCaller = &wire.Caller{
-					Kind:        caller.Kind,
-					UID:         caller.UID,
-					TenantID:    caller.TenantID,
-					AssistantID: caller.AssistantID,
-					SessionID:   caller.SessionID,
-					Permissions: caller.Permissions,
-					Extra:       caller.Extra,
-				}
-			}
-			data, err := json.Marshal(wire.ToolCall{Name: info.Name, Input: input, Auth: identity, Caller: wireCaller})
+			data, err := json.Marshal(wire.ToolCall{Name: info.Name, Input: input, Auth: auth.InfoFromContext(ctx)})
 			if err != nil {
 				return nil, err
 			}
 			callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)
 			defer cancel()
-			return process.rpc.Call(callCtx, wire.Request{Method: "tool", Data: data})
+			return process.delegatedCall(callCtx, "tool", data)
 		}}); err != nil {
 			return err
 		}
@@ -467,12 +460,20 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 				return errors.New("aula: driver collection events are available only to source modules")
 			}
 		}
-		if info.Async && (!manager.config.ExternalQueue || !manager.app.kit.events.HasDispatcher()) {
-			return errors.New("aula: plugin queued listeners require an external event dispatcher")
-		}
 		options := []event.ListenerOption{event.ListenerName(name + "." + info.Listener), event.Priority(info.Priority), event.Meta("plugin", name)}
 		for key, value := range info.Meta {
 			options = append(options, event.Meta(key, value))
+		}
+		// An old SDK can discard the business error inside the plugin process.
+		// Keep its other capabilities available, but never run this executor.
+		if key, scheduled := strings.CutPrefix(info.Name, ScheduleExecuteEventPrefix); scheduled && (info.Isolated || info.Async || info.Queue != "") {
+			err := fmt.Errorf("aula: scheduled task %s cannot report execution errors; rebuild plugin %s with the current Aula SDK", key, name)
+			manager.app.kit.events.OnRaw(info.Name, func(context.Context, *event.RawEvent) error { return err }, append(options, event.Meta(scheduledExecutorErrorMeta, err.Error()))...)
+			process.listeners = append(process.listeners, info)
+			continue
+		}
+		if info.Async && (!manager.config.ExternalQueue || !manager.app.kit.events.HasDispatcher()) {
+			return errors.New("aula: plugin queued listeners require an external event dispatcher")
 		}
 		if info.Isolated {
 			options = append(options, event.Isolate())
@@ -487,7 +488,7 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			}
 			callCtx, cancel := context.WithTimeout(ctx, manager.config.CallTimeout)
 			defer cancel()
-			result, err := process.rpc.Call(callCtx, wire.Request{Method: "event", Data: data})
+			result, err := process.delegatedCall(callCtx, "event", data)
 			if err == nil {
 				item.Payload = result
 			}
@@ -529,6 +530,10 @@ func (manager *pluginManager) unregister(name string, process *pluginProcess) {
 
 func (manager *pluginManager) Disable(ctx context.Context, name string) error {
 	manager.opMu.Lock()
+	if err := manager.checkPendingUpgrade(name); err != nil {
+		manager.opMu.Unlock()
+		return err
+	}
 	if err := manager.checkRemoving(ctx, name); err != nil {
 		manager.opMu.Unlock()
 		return err
@@ -552,17 +557,10 @@ func (manager *pluginManager) disable(ctx context.Context, name string) error {
 	if manager.app.kit.DB() == nil {
 		return errors.New("aula: database is not configured")
 	}
-	manager.mu.Lock()
-	process := manager.running[name]
-	delete(manager.running, name)
-	manager.mu.Unlock()
-	if process != nil {
-		manager.unregister(name, process)
-		process.stop(ctx)
-	}
 	if _, err := manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"Enabled": false}); err != nil {
 		return err
 	}
+	manager.stopPlugin(ctx, name)
 	return nil
 }
 
@@ -580,8 +578,18 @@ func (manager *pluginManager) close(ctx context.Context) {
 }
 
 func (manager *pluginManager) callback(ctx context.Context, process *pluginProcess, request wire.Request) (json.RawMessage, error) {
-	if request.Context != nil {
-		ctx = wire.RestoreContext(ctx, *request.Context)
+	switch request.Method {
+	case "event", "tool", "permission", "data_scope":
+		bound, release, err := process.callbackContext(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		ctx = bound
+	default:
+		if request.Context != nil {
+			ctx = wire.RestoreContext(ctx, *request.Context)
+		}
 	}
 	switch request.Method {
 	case "data_scope":
@@ -596,13 +604,12 @@ func (manager *pluginManager) callback(ctx context.Context, process *pluginProce
 		return json.Marshal(grant)
 	case "permission":
 		var input struct {
-			Auth       *auth.Info `json:"auth"`
-			Permission string     `json:"permission"`
+			Permission string `json:"permission"`
 		}
 		if err := json.Unmarshal(request.Data, &input); err != nil {
 			return nil, err
 		}
-		return json.Marshal(manager.app.kit.auth.Checker().Check(ctx, input.Auth, input.Permission) == nil)
+		return json.Marshal(checkPluginPermission(ctx, manager.app.kit, input.Permission) == nil)
 	case "event":
 		var input wire.EventCall
 		if err := json.Unmarshal(request.Data, &input); err != nil {
@@ -613,11 +620,21 @@ func (manager *pluginManager) callback(ctx context.Context, process *pluginProce
 				return nil, errors.New("aula: driver collection events cannot cross plugin boundaries")
 			}
 		}
+		if key, scheduled := strings.CutPrefix(input.Name, ScheduleExecuteEventPrefix); scheduled {
+			if input.Meta == nil {
+				input.Meta = map[string]any{}
+			}
+			if _, ok := input.Meta["plugin"]; !ok {
+				input.Meta["plugin"] = true
+			}
+			err := manager.app.kit.invokeScheduledEvent(ctx, key, &input.Payload, input.Meta)
+			return input.Payload, err
+		}
 		options := []event.EmitOption{event.Meta("plugin", true)}
 		for key, value := range input.Meta {
 			options = append(options, event.Meta(key, value))
 		}
-		err := manager.app.kit.events.EmitRaw(auth.WithInfo(ctx, input.Auth), input.Name, &input.Payload, options...)
+		err := manager.app.kit.events.EmitRaw(ctx, input.Name, &input.Payload, options...)
 		return input.Payload, err
 	case "config":
 		values := manager.app.kit.Config().Values()
@@ -665,7 +682,7 @@ func (manager *pluginManager) callback(ctx context.Context, process *pluginProce
 		if err != nil {
 			return nil, err
 		}
-		if err := manager.app.kit.Auth().Checker().Check(ctx, auth.InfoFromContext(ctx), registered.Permission); err != nil {
+		if err := checkPluginPermission(ctx, manager.app.kit, registered.Permission); err != nil {
 			return nil, err
 		}
 		return registered.Invoke(ctx, input.Input)
@@ -784,12 +801,14 @@ func (manager *pluginManager) start(ctx context.Context, dir string, manifest wi
 		values[key] = value
 	}
 	if err := manager.app.kit.Locker().With(callCtx, "aula:schema", func(ctx context.Context) error {
-		return process.rpc.Invoke(ctx, "boot", wire.BootConfig{Name: name, BrokerID: brokerID, Database: database, SocketDir: process.dir, PlanOnly: planOnly, MaxOpenConns: manager.config.MaxOpenConns, ContextKeys: manager.app.kit.PropagatedKeys(), Config: values, Disks: manager.app.kit.Storage().Info(), Caches: manager.app.kit.Cache().Info()}, &registration)
+		// Startup is not a delegation from the administrator who installed the plugin.
+		return process.rpc.Invoke(auth.WithInfo(ctx, nil), "boot", wire.BootConfig{BoundDelegation: true, Name: name, BrokerID: brokerID, Database: database, SocketDir: process.dir, PlanOnly: planOnly, MaxOpenConns: manager.config.MaxOpenConns, ContextKeys: append(slices.Clone(process.rpc.ContextKeys), legacyDispatchScopeKey), Config: values, Disks: manager.app.kit.Storage().Info(), Caches: manager.app.kit.Cache().Info()}, &registration)
 	}, lock.AutoRenew(true)); err != nil {
 		return nil, registration, err
 	}
 	if registration.Name != name || !planOnly && registration.HTTPToken == "" {
 		return nil, registration, errors.New("aula: plugin returned invalid registration metadata")
 	}
+	process.rpc.BoundDelegation = registration.BoundDelegation
 	return process, registration, nil
 }

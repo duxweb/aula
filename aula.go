@@ -126,9 +126,14 @@ func (app *App) Run(ctx context.Context) error { return app.Execute(ctx, os.Args
 
 // Execute runs an application command.
 func (app *App) Execute(ctx context.Context, args []string) error {
-	if len(args) > 0 && args[0] == "db:sync" {
+	cmdArgs := args
+	if len(cmdArgs) > 0 && cmdArgs[0] == "--" {
+		cmdArgs = cmdArgs[1:]
+	}
+	if len(cmdArgs) > 0 && cmdArgs[0] == "db:sync" {
 		app.skipAutoSync = true
 	}
+	ctx = WithCommandArgs(ctx, args)
 	if err := app.Freeze(ctx); err != nil {
 		return err
 	}

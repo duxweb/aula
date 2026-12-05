@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -416,6 +417,7 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 		if (page.Owner == "install") != installing || !allowed(page.Name) {
 			continue
 		}
+		page.Path = page.FrontendPath()
 		pages[page.Name] = page
 		source := map[string]string{"src": "/admin/assets/" + url.PathEscape(page.Owner) + "/" + page.Page}
 		if page.Module != "" {
@@ -451,13 +453,21 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 	}
 	home := ""
 	iframeSeq := 0
+	framePaths := map[string]bool{}
+	for _, page := range pages {
+		framePaths[strings.ToLower(strings.TrimRight(page.Path, "/"))] = true
+	}
+	usedNames := map[string]bool{}
+	var unnamed []map[string]any
+	var conflict error
 	var build func([]*menu.Node) []map[string]any
 	build = func(nodes []*menu.Node) []map[string]any {
 		nodes = slices.DeleteFunc(slices.Clone(nodes), func(n *menu.Node) bool { return n == nil || n.Hidden })
 		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Sort < nodes[j].Sort })
 		navigation := make([]map[string]any, 0, len(nodes))
 		for _, node := range nodes {
-			entry := map[string]any{"name": node.Name(), "type": "page", "order": node.Sort}
+			name := node.NameOr("")
+			entry := map[string]any{"name": name, "type": "page", "order": node.Sort}
 			label, labelKey, icon := "", "", node.Icon
 			switch node.Kind {
 			case menu.Group:
@@ -505,9 +515,17 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 				}
 				embedPath := "/embed/" + strconv.FormatUint(node.ID, 10)
 				if node.ID == 0 {
-					iframeSeq++
-					embedPath = "/embed/item-" + strconv.Itoa(iframeSeq)
+					for {
+						iframeSeq++
+						embedPath = "/embed/item-" + strconv.Itoa(iframeSeq)
+						if !framePaths[embedPath] {
+							break
+						}
+					}
+				} else if framePaths[embedPath] {
+					conflict = fmt.Errorf("menu: duplicate iframe path %s", embedPath)
 				}
+				framePaths[embedPath] = true
 				entry["type"], entry["path"], entry["iframe"] = "iframe", embedPath, node.URL
 			default:
 				continue
@@ -520,8 +538,15 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 					label = node.AnyTitle()
 				}
 			}
+			if name == "" {
+				unnamed = append(unnamed, entry)
+			} else if usedNames[name] {
+				conflict = fmt.Errorf("menu: duplicate navigation name %s", name)
+			} else {
+				usedNames[name] = true
+			}
 			if label == "" {
-				label = node.Name()
+				label = name
 			}
 			entry["label"] = label
 			if labelKey != "" {
@@ -535,6 +560,25 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 		return navigation
 	}
 	navigation := build(nodes)
+	if conflict != nil {
+		return nil, conflict
+	}
+	// Reserve every emitted stable name first, including later route and preset
+	// names that happen to use the generated naming convention.
+	seq := 0
+	for _, entry := range unnamed {
+		for {
+			seq++
+			name := "menu.item-" + strconv.Itoa(seq)
+			if !usedNames[name] {
+				entry["name"] = name
+				if entry["label"] == "" {
+					entry["label"] = name
+				}
+				break
+			}
+		}
+	}
 	// The home page leads the routes, wherever its module registered it.
 	hasHome := false
 	for index, item := range routes {
@@ -548,7 +592,8 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 		if home == "" {
 			for _, item := range routes {
 				pathValue, _ := item["path"].(string)
-				if pathValue != "" && !strings.Contains(pathValue, "{") && !strings.Contains(pathValue, ":") {
+				name, _ := item["name"].(string)
+				if pathValue != "" && !pages[name].HasParams() {
 					home = pathValue
 					break
 				}

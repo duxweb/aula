@@ -168,7 +168,7 @@ func TestManifestRoutesDoNotDependOnTheStoredMenu(t *testing.T) {
 
 	// Without a stored tree the navigation is the preset declared in code.
 	routes, navigation := manifest(nil, nil)
-	if len(routes) != 3 || routes[0]["redirect"] != "/reports" || routes[1]["path"] != "/reports" || routes[2]["path"] != "/reports/{id}/edit" {
+	if len(routes) != 3 || routes[0]["redirect"] != "/reports" || routes[1]["path"] != "/reports" || routes[2]["path"] != "/reports/:id/edit" {
 		t.Fatalf("routes = %#v", routes)
 	}
 	group := navigation[0]
@@ -211,7 +211,7 @@ func TestManifestRoutesDoNotDependOnTheStoredMenu(t *testing.T) {
 	// Without the permission, the page and its menu both disappear, and no
 	// parameterized fallback route becomes the root redirect.
 	routes, navigation = manifest(nil, func(string) bool { return false })
-	if len(navigation) != 0 || len(routes) != 1 || routes[0]["path"] != "/reports/{id}/edit" {
+	if len(navigation) != 0 || len(routes) != 1 || routes[0]["path"] != "/reports/:id/edit" {
 		t.Fatalf("withheld page: routes = %#v, navigation = %#v", routes, navigation)
 	}
 }

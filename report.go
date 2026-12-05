@@ -2,6 +2,7 @@ package aula
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -231,8 +232,9 @@ func cloneReportDataset(spec ReportDataset) ReportDataset {
 type reportDatasetsKey struct{}
 
 type reportDatasetsMemo struct {
-	info  *auth.Info
-	items []ReportDataset
+	info      *auth.Info
+	authority string
+	items     []ReportDataset
 }
 
 // WithReportDatasets collects the datasets the current administrator may
@@ -246,17 +248,35 @@ func (kit *Kit) WithReportDatasets(ctx context.Context) (context.Context, error)
 	if _, ok := cachedReportDatasets(ctx); ok {
 		return ctx, nil
 	}
+	authority := reportCacheAuthority(ctx)
 	items, err := kit.collectReportDatasets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return context.WithValue(ctx, reportDatasetsKey{}, &reportDatasetsMemo{info: auth.InfoFromContext(ctx), items: items}), nil
+	return context.WithValue(ctx, reportDatasetsKey{}, &reportDatasetsMemo{info: auth.InfoFromContext(ctx), authority: authority, items: items}), nil
 }
 
-// cachedReportDatasets only answers for the administrator they were collected for.
+// Snapshot both the underlying identity and the delegation at collection time.
+// Caller.Permissions has omitempty in its public JSON form, so key it separately:
+// nil means no additional restriction, whereas an empty slice denies everything.
+func reportCacheAuthority(ctx context.Context) string {
+	caller, present := CallerFrom(ctx)
+	key, err := json.Marshal(struct {
+		Auth        *auth.Info
+		Caller      Caller
+		Present     bool
+		Permissions []string
+	}{auth.InfoFromContext(ctx), caller, present, caller.Permissions})
+	if err != nil {
+		return "" // Non-serializable context: collect normally, never reuse.
+	}
+	return string(key)
+}
+
+// cachedReportDatasets only answers for the effective authority at collection.
 func cachedReportDatasets(ctx context.Context) ([]ReportDataset, bool) {
 	memo, ok := ctx.Value(reportDatasetsKey{}).(*reportDatasetsMemo)
-	if !ok || memo.info != auth.InfoFromContext(ctx) {
+	if !ok || memo.info != auth.InfoFromContext(ctx) || memo.authority == "" || memo.authority != reportCacheAuthority(ctx) {
 		return nil, false
 	}
 	return memo.items, true

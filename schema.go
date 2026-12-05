@@ -27,11 +27,13 @@ type moduleData struct {
 }
 
 type schemaRegistry struct {
-	db      *oro.DB
-	modules map[string]*moduleData
-	order   []string
-	mu      sync.Mutex
-	locker  lock.Locker
+	preview       bool // Command-scoped: distinct from the deployment auto-sync policy.
+	checkSnapshot func() error
+	db            *oro.DB
+	modules       map[string]*moduleData
+	order         []string
+	mu            sync.Mutex
+	locker        lock.Locker
 }
 
 type moduleVersion struct {
@@ -113,13 +115,23 @@ func (app *App) SyncPlan(ctx context.Context) ([]oro.SchemaChange, error) {
 	if app.kit.schema.db == nil {
 		return nil, fmt.Errorf("aula: database is not configured")
 	}
-	return app.kit.schema.db.SyncPlan(ctx)
+	changes, err := app.kit.schema.db.SyncPlan(ctx)
+	if err == nil && app.kit.schema.checkSnapshot != nil {
+		err = app.kit.schema.checkSnapshot()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return changes, err
 }
 
 // Sync applies safe schema changes and runs each module's seed or data upgrades.
 func (app *App) Sync(ctx context.Context) error { return app.kit.schema.sync(ctx) }
 
 func (registry *schemaRegistry) sync(ctx context.Context) error {
+	if registry.preview {
+		return fmt.Errorf("aula: cannot apply schema changes after preview-only initialization")
+	}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	if registry.db == nil {
@@ -218,6 +230,9 @@ func (syncCommand) Flags(flags *command.FlagSet) {
 }
 func (cmd syncCommand) Run(ctx context.Context, output *command.Context) error {
 	if output.Get[bool]("plan") {
+		if !cmd.app.kit.schema.preview {
+			return fmt.Errorf("aula: app was not initialized for schema preview; use a fresh app and WithCommandArgs with native Runa Execute")
+		}
 		changes, err := cmd.app.SyncPlan(ctx)
 		if err != nil {
 			return err

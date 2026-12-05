@@ -15,16 +15,17 @@ import (
 )
 
 type BootConfig struct {
-	PlanOnly     bool                 `json:"plan_only"`
-	Name         string               `json:"name"`
-	BrokerID     uint32               `json:"broker_id"`
-	Database     setup.DatabaseConfig `json:"database"`
-	SocketDir    string               `json:"socket_dir"`
-	MaxOpenConns int                  `json:"max_open_conns"`
-	ContextKeys  []string             `json:"context_keys"`
-	Config       map[string]any       `json:"config"`
-	Disks        []storage.Info       `json:"disks"`
-	Caches       []cache.Info         `json:"caches"`
+	BoundDelegation bool                 `json:"bound_delegation,omitempty"`
+	PlanOnly        bool                 `json:"plan_only"`
+	Name            string               `json:"name"`
+	BrokerID        uint32               `json:"broker_id"`
+	Database        setup.DatabaseConfig `json:"database"`
+	SocketDir       string               `json:"socket_dir"`
+	MaxOpenConns    int                  `json:"max_open_conns"`
+	ContextKeys     []string             `json:"context_keys"`
+	Config          map[string]any       `json:"config"`
+	Disks           []storage.Info       `json:"disks"`
+	Caches          []cache.Info         `json:"caches"`
 }
 
 type Route struct {
@@ -41,19 +42,20 @@ type Route struct {
 }
 
 type Registration struct {
-	Name       string            `json:"name"`
-	Network    string            `json:"network"`
-	Address    string            `json:"address"`
-	HTTPToken  string            `json:"http_token"`
-	Routes     []Route           `json:"routes"`
-	Menus      []*menu.Item      `json:"menus"`
-	Pages      []menu.PageRoute  `json:"pages"`
-	DataScopes []DataScope       `json:"data_scopes,omitempty"`
-	Resources  []Resource        `json:"resources"`
-	Tools      []tool.Info       `json:"tools"`
-	ToolMeta   []ToolMeta        `json:"tool_meta,omitempty"`
-	Listeners  []event.Info      `json:"listeners"`
-	Assets     map[string][]byte `json:"assets"`
+	BoundDelegation bool              `json:"bound_delegation,omitempty"`
+	Name            string            `json:"name"`
+	Network         string            `json:"network"`
+	Address         string            `json:"address"`
+	HTTPToken       string            `json:"http_token"`
+	Routes          []Route           `json:"routes"`
+	Menus           []*menu.Item      `json:"menus"`
+	Pages           []menu.PageRoute  `json:"pages"`
+	DataScopes      []DataScope       `json:"data_scopes,omitempty"`
+	Resources       []Resource        `json:"resources"`
+	Tools           []tool.Info       `json:"tools"`
+	ToolMeta        []ToolMeta        `json:"tool_meta,omitempty"`
+	Listeners       []event.Info      `json:"listeners"`
+	Assets          map[string][]byte `json:"assets"`
 }
 
 // ToolMeta mirrors aula.ToolMeta across the plugin wire boundary without a reverse import.

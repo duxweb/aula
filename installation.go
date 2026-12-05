@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/duxweb/aula/internal/sqlitedsn"
 	"github.com/duxweb/aula/setup"
 	"github.com/duxweb/oro"
 	"github.com/duxweb/oro/driver/mysql"
@@ -19,7 +20,7 @@ import (
 	"github.com/duxweb/runa/lock"
 	"github.com/duxweb/runa/route"
 	"github.com/duxweb/runa/storage"
-	_ "github.com/go-sql-driver/mysql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
@@ -108,8 +109,14 @@ func (app *App) prepareDatabase(ctx context.Context) error {
 	config.Extensions = collected.Entries
 	app.kit.dbExtensions = config.Extensions
 	open := app.setupConfig.OpenDatabase
+	if app.kit.schema.preview && open != nil {
+		return fmt.Errorf("aula: cannot safely preview a custom database opener; supply an already-open database")
+	}
 	if open == nil {
 		open = func(ctx context.Context, config setup.DatabaseConfig) (*oro.DB, error) {
+			if app.kit.schema.preview {
+				return openDatabase(ctx, app.kit.setup.Root(), config, app.kit.schema.previewSQLiteDSN)
+			}
 			return OpenDatabase(ctx, app.kit.setup.Root(), config)
 		}
 	}
@@ -124,6 +131,10 @@ func (app *App) prepareDatabase(ctx context.Context) error {
 
 // OpenDatabase opens and tests a supported installation database.
 func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig) (*oro.DB, error) {
+	return openDatabase(ctx, root, config, nil)
+}
+
+func openDatabase(ctx context.Context, root string, config setup.DatabaseConfig, previewSQLiteDSN func(string, string) (string, error)) (*oro.DB, error) {
 	extensions, err := databaseExtensions(config.Extensions)
 	if err != nil {
 		return nil, err
@@ -135,11 +146,19 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 		if dsn == "" {
 			return nil, fmt.Errorf("aula: SQLite DSN is required")
 		}
-		dsn, err = sqlitePath(root, dsn)
+		if previewSQLiteDSN != nil {
+			dsn, err = previewSQLiteDSN(root, dsn)
+		} else {
+			dsn, err = sqlitePath(root, dsn)
+			if err == nil {
+				dsn = sqliteDSN(dsn)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
-		driver = sqlite.Open(sqliteDSN(dsn))
+		config.DSN = dsn
+		driver = sqlite.Open(dsn)
 	case "mysql":
 		driver = mysql.Open(mysqlDSN(config.DSN))
 	case "postgres", "pgsql":
@@ -156,7 +175,7 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 	if err != nil {
 		return nil, err
 	}
-	if config.Driver == "sqlite" && isSQLiteMemoryDSN(config.DSN) {
+	if config.Driver == "sqlite" && sqlitedsn.Memory(config.DSN) {
 		sqlDB, err := db.SQLDB()
 		if err != nil {
 			_ = db.Close(ctx)
@@ -172,22 +191,13 @@ func OpenDatabase(ctx context.Context, root string, config setup.DatabaseConfig)
 	return db, nil
 }
 
-func isSQLiteMemoryDSN(dsn string) bool {
-	name, query, _ := strings.Cut(dsn, "?")
-	params, err := url.ParseQuery(query)
-	if err != nil {
-		return name == ":memory:" || name == "file::memory:"
-	}
-	return name == ":memory:" || name == "file::memory:" || params.Get("mode") == "memory"
-}
-
 func sqlitePath(root, dsn string) (string, error) {
 	name, query, hasQuery := strings.Cut(dsn, "?")
-	params, err := url.ParseQuery(query)
+	_, err := url.ParseQuery(query)
 	if err != nil {
 		return "", err
 	}
-	if isSQLiteMemoryDSN(dsn) || params.Get("mode") == "memory" {
+	if sqlitedsn.Memory(dsn) {
 		return dsn, nil
 	}
 	uri := strings.HasPrefix(name, "file:")
@@ -256,18 +266,20 @@ func (cmd eventListCommand) Run(_ context.Context, output *command.Context) erro
 // mysqlDSN ensures clientFoundRows=true so UPDATE RowsAffected counts matched
 // rows consistently with SQLite and PostgreSQL even when column values are unchanged.
 func mysqlDSN(dsn string) string {
-	base, query, hasQuery := strings.Cut(dsn, "?")
-	if !hasQuery {
-		return base + "?clientFoundRows=true"
-	}
-	values, err := url.ParseQuery(query)
+	config, err := mysqldriver.ParseDSN(dsn)
 	if err != nil {
-		return dsn
+		return dsn // let the driver report the original parse error
 	}
-	if !values.Has("clientFoundRows") {
-		values.Set("clientFoundRows", "true")
+	// ParseDSN represents both an absent option and an explicit false as false.
+	// Only the suffix after the driver's database separator can contain options.
+	_, query, _ := strings.Cut(dsn[strings.LastIndexByte(dsn, '/')+1:], "?")
+	for option := range strings.SplitSeq(query, "&") {
+		if strings.HasPrefix(option, "clientFoundRows=") {
+			return dsn
+		}
 	}
-	return base + "?" + values.Encode()
+	config.ClientFoundRows = true
+	return config.FormatDSN()
 }
 
 // sqliteDSN configures each pooled connection, including checkpoint writers.

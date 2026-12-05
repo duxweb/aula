@@ -101,6 +101,21 @@ go run . db:sync
 go run . event:list
 ```
 
+`db:sync --plan` collects registered models without applying schema changes or
+running seeds, upgrades, module lifecycle hooks or installed plugins. Keep module
+`Register` methods declarative; custom registration code and other Runa providers
+are not sandboxed. For SQLite, use a stable database or backup: preview rejects
+a pending WAL or journal rather than printing a stale plan. When testing a
+starter that includes the knowledge module, run from an isolated working directory
+and set `AULA_KNOWLEDGE_INDEX=:memory:`. Its `Register` opens the search index;
+setting only `AULA_ROOT` does not isolate that module's default index.
+
+Aula's `App.Execute` and native Runa `App.Run` recognize the preview automatically.
+When calling a native Runa app's `Execute` with arguments different from
+`os.Args[1:]`, pass them before the first freeze:
+`app.Execute(aula.WithCommandArgs(ctx, args), args)`. Passing only `args` to
+native `Execute` is too late to prevent startup synchronization.
+
 Use `SetupConfig.DisableAutoSync` for deployment-controlled synchronization.
 The event list includes process listeners and the preferred request handler.
 Equal-priority request handlers produce a warning.

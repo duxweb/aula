@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 
 	"github.com/duxweb/runa/event"
 	runalog "github.com/duxweb/runa/log"
@@ -49,7 +50,7 @@ func (events *Events) On[T any](name string, listener event.Listener[T], options
 	if events == nil || events.registry == nil {
 		return
 	}
-	events.registry.On(name, listener, append([]event.ListenerOption{event.Isolate()}, options...)...)
+	events.registry.On(name, listener, listenerOptions(name, options)...)
 }
 
 // OnRaw registers a listener that receives JSON event payloads.
@@ -57,7 +58,16 @@ func (events *Events) OnRaw(name string, listener event.RawListener, options ...
 	if events == nil || events.registry == nil {
 		return
 	}
-	events.registry.OnRaw(name, listener, append([]event.ListenerOption{event.Isolate()}, options...)...)
+	events.registry.OnRaw(name, listener, listenerOptions(name, options)...)
+}
+
+func listenerOptions(name string, options []event.ListenerOption) []event.ListenerOption {
+	if strings.HasPrefix(name, ScheduleExecuteEventPrefix) {
+		// The scheduler owns queueing and records the handler's result. Apply these
+		// options last, including when a process plugin exports its listener info.
+		return append(options[:len(options):len(options)], event.Queue(""), event.Isolate(false))
+	}
+	return append([]event.ListenerOption{event.Isolate()}, options...)
 }
 
 // Off removes a listener by event and listener name.

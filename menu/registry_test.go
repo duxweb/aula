@@ -150,6 +150,45 @@ func TestPageRegistryValidatesRoutes(t *testing.T) {
 	}
 }
 
+func TestFrontendPathAndRegistryConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		path, want string
+		params     bool
+	}{
+		{"/teams/{team}/items/{id}/edit", "/teams/:team/items/:id/edit", true},
+		{"/teams/:team/items/:id/edit", "/teams/:team/items/:id/edit", true},
+		{"/docs/*", "/docs/*", true},
+		{"/docs/version:1", "/docs/version:1", false},
+		{"/literal{x}", "/literal{x}", false},
+	} {
+		page := PageRoute{Path: tc.path}
+		if got := page.FrontendPath(); got != tc.want || page.HasParams() != tc.params {
+			t.Errorf("%q: frontend path = %q, params = %t", tc.path, got, page.HasParams())
+		}
+	}
+	reg := NewPageRegistry()
+	base := PageRoute{Name: "show", Path: "/items/{id}", Page: "show.json"}
+	static := PageRoute{Name: "new", Path: "/items/new", Page: "new.json"}
+	if err := reg.Add(base, static); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/items/:id", "/items/{slug}", "/ITEMS/:other/"} {
+		if err := reg.Add(PageRoute{Name: "another", Path: "/another", Page: "a.json"}, PageRoute{Name: "conflict", Path: path, Page: "b.json"}); err == nil || len(reg.List()) != 2 {
+			t.Fatalf("non-atomic or missing conflict for %s: %v, %v", path, err, reg.List())
+		}
+	}
+	if err := reg.Add(PageRoute{Name: "setup", Path: "/items/:id", Page: "i.json", Owner: "install"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := reg.Get(base.Name); got != base {
+		t.Fatalf("modified declaration: %+v", got)
+	}
+	reg.Remove(base)
+	if _, ok := reg.Get(base.Name); ok {
+		t.Fatal("exact removal failed")
+	}
+}
+
 func TestMenuIndexSurvivesFailedAddAndSubtreeRemoval(t *testing.T) {
 	var r Registry
 	root := Dir("root", "Root")

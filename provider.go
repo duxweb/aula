@@ -3,6 +3,7 @@ package aula
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/duxweb/oro"
 	"github.com/duxweb/runa/auth"
@@ -118,7 +119,7 @@ func (*aulaProvider) Name() string { return "aula" }
 // Priority places Aula after Runa's core infrastructure providers (config -1000, route -900, others 0).
 func (*aulaProvider) Priority() int { return 100 }
 
-func (p *aulaProvider) Init(_ context.Context, ctx runaprovider.Context) error {
+func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context) error {
 	runaApp, ok := ctx.App().(*runtime.App)
 	if !ok {
 		return fmt.Errorf("aula: provider requires a Runa runtime.App")
@@ -201,6 +202,13 @@ func (p *aulaProvider) Init(_ context.Context, ctx runaprovider.Context) error {
 		if !kit.loggerCustom {
 			kit.logger = logReg.Get(runalog.DefaultName)
 		}
+	}
+	if preview, ok := commandCtx.Value(schemaCommandKey{}).(bool); ok {
+		app.kit.schema.preview = preview
+	} else if p.cfg.app == nil {
+		// Native Runa Run freezes providers before parsing os.Args. Direct
+		// Execute with different arguments must pass WithCommandArgs explicitly.
+		app.kit.schema.preview = schemaPreviewArgs(os.Args[1:])
 	}
 	p.app = app
 	app.kit.runa = runaApp

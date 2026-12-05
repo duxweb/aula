@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/duxweb/aula/internal/sqlitedsn"
 	"github.com/gofrs/flock"
 )
 
@@ -104,7 +104,7 @@ func (manager *Manager) Configure(ctx context.Context, config DatabaseConfig, te
 	if !tablePrefixPattern.MatchString(config.TablePrefix) {
 		return fmt.Errorf("setup: invalid table prefix %q", config.TablePrefix)
 	}
-	if config.Driver == "sqlite" && (config.DSN == ":memory:" || strings.HasPrefix(config.DSN, "file::memory:") || strings.Contains(config.DSN, "mode=memory")) {
+	if config.Driver == "sqlite" && sqlitedsn.Memory(config.DSN) {
 		return errors.New("setup: installation requires a persistent SQLite file")
 	}
 	if err := test(ctx, config); err != nil {
