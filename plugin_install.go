@@ -65,6 +65,12 @@ func (manager *pluginManager) installExpected(ctx context.Context, reader io.Rea
 	if depErr != nil {
 		return manifest, depErr
 	}
+	if manager.app.kit.DB() == nil {
+		return manifest, errors.New("aula: database is not configured")
+	}
+	if err := manager.checkRemoving(ctx, manifest.Name); err != nil {
+		return manifest, err
+	}
 	preview, _, err := manager.start(ctx, stage, manifest, true)
 	if err != nil {
 		return manifest, err

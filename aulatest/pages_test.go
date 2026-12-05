@@ -1,6 +1,7 @@
 package aulatest
 
 import (
+	"encoding/json"
 	"testing"
 	"testing/fstest"
 )
@@ -157,5 +158,62 @@ func TestDrawerSourcesRetainValidationWithNamedDrawers(t *testing.T) {
 				t.Fatalf("invalid drawer source passed or changed diagnostics: %#v", issues)
 			}
 		})
+	}
+}
+
+func TestModalWithMultilineField(t *testing.T) {
+	for _, tc := range []struct {
+		mode, widget    string
+		reachable, want bool
+	}{
+		{"modal", "Textarea", true, true}, {"drawer", "Textarea", true, false}, {"modal", "Textarea", false, false}, {"modal", "Input", true, false},
+	} {
+		files := pageFixture(t, func(doc map[string]any) {
+			object(doc["elements"])["open"] = map[string]any{"on": map[string]any{"press": map[string]any{"action": "openDrawer", "params": map[string]any{"mode": tc.mode, "src": "pages/edit.json"}}}}
+		})
+		children := []string{"form"}
+		if tc.reachable {
+			children = append(children, "field")
+		}
+		page := map[string]any{"root": "form", "elements": map[string]any{"form": map[string]any{"type": "Stack", "slots": map[string]any{"default": children}}, "field": map[string]any{"type": "FormField", "props": map[string]any{"widget": tc.widget}}}}
+		data, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["pages/edit.json"] = &fstest.MapFile{Data: data}
+		found := false
+		for _, issue := range InspectPages(files, nil, Options{}) {
+			if issue.Code == "drawer_mode" && issue.Path == "/elements/open/on/press/params/mode" {
+				found = true
+			}
+		}
+		if found != tc.want {
+			t.Errorf("%+v: drawer_mode=%t", tc, found)
+		}
+	}
+}
+
+func TestEditDrawerChecksStateAndBoundFields(t *testing.T) {
+	for _, tc := range []struct {
+		id                  string
+		bound               bool
+		wantID, wantBinding bool
+	}{
+		{"/drawer/id", true, false, false}, {"/$drawer/id", true, true, false}, {"/drawer/id", false, false, true},
+	} {
+		files := pageFixture(t, func(doc map[string]any) {
+			object(doc["elements"])["open"] = map[string]any{"on": map[string]any{"press": map[string]any{"action": "openDrawer", "params": map[string]any{"src": "pages/edit.json"}}}}
+		})
+		target := pageFixture(t, func(doc map[string]any) {
+			object(pageRoot(doc)["props"])["id"] = map[string]any{"$state": tc.id}
+			if tc.bound {
+				object(object(object(doc["elements"])["name"])["props"])["value"] = map[string]any{"$bindState": "/values/name"}
+			}
+		})
+		files["pages/edit.json"] = target["pages/roles.json"]
+		issues := InspectPages(files, nil, Options{})
+		if hasIssue(issues, "drawer_id") != tc.wantID || hasIssue(issues, "form_binding") != tc.wantBinding {
+			t.Errorf("id=%s bound=%t: %v", tc.id, tc.bound, issues)
+		}
 	}
 }

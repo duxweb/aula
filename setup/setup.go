@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/gofrs/flock"
 )
 
 var tablePrefixPattern = regexp.MustCompile(`^[a-zA-Z0-9_]{0,32}$`)
@@ -116,47 +117,63 @@ func (manager *Manager) Configure(ctx context.Context, config DatabaseConfig, te
 	return writeNewFile(filepath.Join(manager.root, "config", "database.toml"), content.Bytes())
 }
 
-// Complete creates the first administrator once, then writes the installation lock.
+// Complete records a successful administrator creation before publishing the installation lock.
+// A crash between an external commit and its receipt can repeat createAdmin, so that callback
+// must recognize an already committed creation.
 func (manager *Manager) Complete(ctx context.Context, createAdmin func(context.Context) error) error {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
+	dir := filepath.Join(manager.root, "storage")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// Keep the inode stable. The OS releases the lock when its owning process exits.
+	guard := flock.New(filepath.Join(dir, "install.guard"))
+	held, err := guard.TryLock()
+	if err != nil {
+		return err
+	}
+	if !held {
+		return errors.New("setup: another installation is in progress")
+	}
+	defer guard.Close()
 	state, err := manager.State()
 	if err != nil {
 		return err
 	}
 	if state != Installing {
-		return fmt.Errorf("setup: installation is not awaiting an administrator")
+		return errors.New("setup: installation is not awaiting an administrator")
 	}
-	if createAdmin == nil {
-		return fmt.Errorf("setup: administrator creation handler is required")
-	}
-	guardPath := filepath.Join(manager.root, "storage", "install.pending")
-	if err := os.MkdirAll(filepath.Dir(guardPath), 0o755); err != nil {
+	// Older installers used a timestamped marker. New attempts use only the OS lock.
+	legacy := filepath.Join(dir, "install.pending")
+	if info, err := os.Stat(legacy); err == nil {
+		if time.Since(info.ModTime()) <= 10*time.Minute {
+			return errors.New("setup: another installation is in progress")
+		}
+		if err := os.Remove(legacy); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	guard, err := openInstallGuard(guardPath, 10*time.Minute)
-	if err != nil {
-		return fmt.Errorf("setup: another installation is in progress: %w", err)
-	}
-	_, _ = fmt.Fprintf(guard, "%d\n%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
-	_ = guard.Close()
-	defer os.Remove(guardPath)
-	if err := createAdmin(ctx); err != nil {
-		return err
-	}
-	return writeNewFile(filepath.Join(manager.root, "storage", "install.lock"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"))
-}
 
-func openInstallGuard(path string, staleAfter time.Duration) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if !errors.Is(err, os.ErrExist) {
-		return file, err
+	receipt := filepath.Join(dir, "install.created")
+	created, err := exists(receipt)
+	if err != nil {
+		return err
 	}
-	if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > staleAfter {
-		_ = os.Remove(path)
-		return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if !created {
+		if createAdmin == nil {
+			return errors.New("setup: administrator creation handler is required")
+		}
+		if err := createAdmin(ctx); err != nil {
+			return err
+		}
+		if err := writeNewFile(receipt, []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
+			return err
+		}
 	}
-	return nil, err
+	return os.Rename(receipt, filepath.Join(dir, "install.lock"))
 }
 
 func exists(path string) (bool, error) {

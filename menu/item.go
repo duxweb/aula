@@ -67,9 +67,6 @@ func (item *Item) Clone() *Item {
 		return nil
 	}
 	clone := *item
-	clone.ChildItems = make([]*Item, 0, len(item.ChildItems))
-	for _, child := range item.ChildItems {
-		clone.ChildItems = append(clone.ChildItems, child.Clone())
-	}
+	clone.ChildItems = cloneItems(item.ChildItems)
 	return &clone
 }

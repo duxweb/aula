@@ -149,3 +149,42 @@ func TestPageRegistryValidatesRoutes(t *testing.T) {
 		t.Fatal("a removed module left page routes behind")
 	}
 }
+
+func TestMenuIndexSurvivesFailedAddAndSubtreeRemoval(t *testing.T) {
+	var r Registry
+	root := Dir("root", "Root")
+	if err := r.AddModuleTo("host", "", root); err != nil {
+		t.Fatal(err)
+	}
+	cycle := Dir("cycle", "Cycle")
+	cycle.Children(cycle)
+	if err := r.AddModuleTo("plugin", "root", Preset("first"), cycle); err == nil {
+		t.Fatal("accepted cyclic declaration")
+	}
+	for _, alias := range []string{"first", "cycle"} {
+		if _, ok := r.Lookup(alias); ok {
+			t.Fatalf("partially registered %q", alias)
+		}
+	}
+	for _, remove := range []func(){func() { r.Remove("root") }, func() { r.RemoveModule("host") }} {
+		if _, ok := r.Lookup("root"); !ok {
+			if err := r.AddModuleTo("host", "", root); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.AddModuleTo("plugin", "root", Dir("child", "Child").Children(Preset("leaf"))); err != nil {
+			t.Fatal(err)
+		}
+		trail := r.Trail("leaf")
+		if len(trail) != 3 || trail[2].ModuleName != "plugin" || len(trail[0].ChildItems) != 0 {
+			t.Fatalf("trail = %v", trail)
+		}
+		trail[0].Alias = "edited"
+		remove()
+		for _, alias := range []string{"root", "child", "leaf"} {
+			if r.Trail(alias) != nil {
+				t.Fatalf("removed alias %q remained indexed", alias)
+			}
+		}
+	}
+}

@@ -1,6 +1,9 @@
 package assets
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +11,7 @@ import (
 	"maps"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -54,7 +57,7 @@ type Registry struct {
 	// three; new overrides drop merged only.
 	locales    []string
 	base       map[string]map[string]string
-	merged     map[string]map[string]string
+	merged     map[string]*localeTable
 	languages  languages
 	generation uint64
 }
@@ -140,87 +143,56 @@ func (registry *Registry) Open(module, name string) (fs.File, error) {
 	if !validModule(module) || name == "." || !fs.ValidPath(name) {
 		return nil, fs.ErrInvalid
 	}
-	registry.mu.RLock()
-	filesystem, exists := registry.modules[module]
-	registry.mu.RUnlock()
-	if !exists {
-		return nil, fs.ErrNotExist
+	filesystem, err := registry.FS(module)
+	if err != nil {
+		return nil, err
 	}
-	return filesystem.Open(path.Clean(name))
+	return filesystem.Open(name)
 }
 
 // Modules returns the registered module names in stable order.
 func (registry *Registry) Modules() []string {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
-	modules := make([]string, 0, len(registry.modules))
-	for module := range registry.modules {
-		modules = append(modules, module)
-	}
-	sort.Strings(modules)
+	modules := slices.AppendSeq(make([]string, 0, len(registry.modules)), maps.Keys(registry.modules))
+	slices.Sort(modules)
 	return modules
 }
 
 // Locales returns the locales on offer: those of registered modules and
 // those added by the host, without the disabled ones.
 func (registry *Registry) Locales() []string {
-	all := registry.AllLocales()
-	registry.mu.RLock()
-	defer registry.mu.RUnlock()
-	result := make([]string, 0, len(all))
-	for _, locale := range all {
-		if !registry.languages.disabled[locale] {
-			result = append(result, locale)
-		}
-	}
-	return result
+	return registry.localesFor(false)
 }
 
 // AllLocales returns every known locale in name order, disabled ones included.
-func (registry *Registry) AllLocales() []string {
-	builtin := registry.moduleLocales()
+func (registry *Registry) AllLocales() []string { return registry.localesFor(true) }
+
+func (registry *Registry) localesFor(includeDisabled bool) []string {
+	result := slices.Clone(registry.moduleLocales())
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
-	seen := make(map[string]struct{}, len(builtin))
-	result := make([]string, 0, len(builtin))
-	add := func(locale string) {
-		if _, exists := seen[locale]; !exists {
-			seen[locale] = struct{}{}
-			result = append(result, locale)
-		}
+	result = slices.AppendSeq(result, maps.Keys(registry.languages.added))
+	result = slices.AppendSeq(result, maps.Keys(registry.languages.overrides))
+	if !includeDisabled {
+		result = slices.DeleteFunc(result, func(locale string) bool { return registry.languages.disabled[locale] })
 	}
-	for _, locale := range builtin {
-		add(locale)
-	}
-	for locale := range registry.languages.added {
-		add(locale)
-	}
-	for locale := range registry.languages.overrides {
-		add(locale)
-	}
-	sort.Strings(result)
-	return result
+	slices.Sort(result)
+	return slices.Compact(result)
 }
 
-// BuiltinLocale reports whether at least one module ships a file for the
-// locale. A locale that is not built in exists only through SetLanguages.
+// BuiltinLocale reports whether a module ships a file for locale.
 func (registry *Registry) BuiltinLocale(locale string) bool {
-	for _, name := range registry.moduleLocales() {
-		if name == locale {
-			return true
-		}
-	}
-	return false
+	_, ok := slices.BinarySearch(registry.moduleLocales(), locale)
+	return ok
 }
 
 // LocaleEnabled reports whether a known locale is on offer.
 func (registry *Registry) LocaleEnabled(locale string) bool {
-	for _, name := range registry.Locales() {
-		if name == locale {
-			return true
-		}
-	}
-	return false
+	builtin := registry.BuiltinLocale(locale)
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	return !registry.languages.disabled[locale] && (builtin || registry.languages.added[locale] || len(registry.languages.overrides[locale]) != 0)
 }
 
 // LocaleName returns the display name set for a locale, or "" when the host
@@ -244,7 +216,7 @@ func (registry *Registry) moduleLocales() []string {
 	}
 	locales := make(map[string]struct{})
 	for _, module := range registry.Modules() {
-		filesystem, err := registry.moduleFS(module)
+		filesystem, err := registry.FS(module)
 		if err != nil {
 			continue
 		}
@@ -263,11 +235,10 @@ func (registry *Registry) moduleLocales() []string {
 			}
 		}
 	}
-	result := make([]string, 0, len(locales))
-	for locale := range locales {
-		result = append(result, locale)
+	result := slices.Sorted(maps.Keys(locales))
+	if result == nil {
+		result = []string{}
 	}
-	sort.Strings(result)
 	if cacheable {
 		registry.mu.Lock()
 		if registry.generation == generation {
@@ -278,7 +249,8 @@ func (registry *Registry) moduleLocales() []string {
 	return result
 }
 
-func (registry *Registry) moduleFS(module string) (fs.FS, error) {
+// FS returns one module's read-only asset filesystem.
+func (registry *Registry) FS(module string) (fs.FS, error) {
 	registry.mu.RLock()
 	filesystem, exists := registry.modules[module]
 	registry.mu.RUnlock()
@@ -287,9 +259,6 @@ func (registry *Registry) moduleFS(module string) (fs.FS, error) {
 	}
 	return filesystem, nil
 }
-
-// FS returns one module's read-only asset filesystem.
-func (registry *Registry) FS(module string) (fs.FS, error) { return registry.moduleFS(module) }
 
 // Messages returns a locale's texts: the namespaced module translations
 // merged into one table, with the overrides applied. A locale that exists
@@ -300,7 +269,7 @@ func (registry *Registry) Messages(locale string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return maps.Clone(messages), nil
+	return maps.Clone(messages.texts), nil
 }
 
 // ModuleMessages returns a locale's texts as the module files define them,
@@ -322,7 +291,7 @@ func (registry *Registry) Translate(locale, key string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	text, ok := messages[key]
+	text, ok := messages.texts[key]
 	return text, ok && text != ""
 }
 
@@ -339,9 +308,30 @@ func (registry *Registry) ModuleText(locale, key string) (string, bool) {
 	return text, ok && text != ""
 }
 
+type localeTable struct {
+	texts map[string]string
+	once  sync.Once
+	body  []byte
+	tag   string
+}
+
+// LocaleDocument opens an independent reader over the encoded JSON and returns its strong ETag.
+func (registry *Registry) LocaleDocument(locale string) (*bytes.Reader, string, error) {
+	table, err := registry.messagesFor(locale)
+	if err != nil {
+		return nil, "", err
+	}
+	table.once.Do(func() {
+		data, _ := json.Marshal(table.texts) // A map[string]string is always JSON encodable.
+		sum := sha256.Sum256(data)
+		table.body, table.tag = data, `"`+hex.EncodeToString(sum[:16])+`"`
+	})
+	return bytes.NewReader(table.body), table.tag, nil
+}
+
 // messagesFor returns the shared, read-only table for a locale with the
 // overrides applied.
-func (registry *Registry) messagesFor(locale string) (map[string]string, error) {
+func (registry *Registry) messagesFor(locale string) (*localeTable, error) {
 	if !validLocale(locale) {
 		return nil, fmt.Errorf("assets: invalid locale %q", locale)
 	}
@@ -361,18 +351,23 @@ func (registry *Registry) messagesFor(locale string) (map[string]string, error) 
 		result = maps.Clone(result)
 		maps.Copy(result, overrides)
 	}
+	table := &localeTable{texts: result}
 	if cacheable {
 		registry.mu.Lock()
 		// Modules or overrides that changed meanwhile make this table stale.
 		if registry.generation == generation {
 			if registry.merged == nil {
-				registry.merged = map[string]map[string]string{}
+				registry.merged = map[string]*localeTable{}
 			}
-			registry.merged[locale] = result
+			if existing := registry.merged[locale]; existing != nil {
+				table = existing
+			} else {
+				registry.merged[locale] = table
+			}
 		}
 		registry.mu.Unlock()
 	}
-	return result, nil
+	return table, nil
 }
 
 // moduleMessagesFor returns the shared, read-only table of a locale's module

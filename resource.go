@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -154,7 +155,7 @@ func (kit *Kit) ResourceOptions(ctx context.Context, locale string) []ResourceOp
 			Icon:       def.Icon,
 			LabelField: labelField,
 			ValueField: "id",
-			Fields:     append([]string(nil), def.Fields...),
+			Fields:     def.Fields,
 		})
 	}
 	return options
@@ -362,7 +363,7 @@ func (builder *ResourceBuilder[Model]) Register() error {
 		preset.ModuleName = definition.Module
 		// Checked first, so an unknown directory leaves no page route behind.
 		if builder.parent != "" {
-			if trail := builder.kit.menus.Trail(builder.parent); len(trail) == 0 || trail[len(trail)-1].Kind != menu.Directory {
+			if parent, ok := builder.kit.menus.Lookup(builder.parent); !ok || parent.Kind != menu.Directory {
 				return fmt.Errorf("menu: parent %q is not a registered directory", builder.parent)
 			}
 		}
@@ -386,14 +387,7 @@ func (builder *ResourceBuilder[Model]) Register() error {
 	fields, defaultLabel := modelResourceFields[Model]()
 	if builder.labelField != "" {
 		defaultLabel = builder.labelField
-		found := false
-		for _, field := range fields {
-			if field == defaultLabel {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(fields, defaultLabel) {
 			fields = append([]string{defaultLabel}, fields...)
 		}
 	}

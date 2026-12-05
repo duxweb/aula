@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,7 +26,33 @@ import (
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/scope"
 	"github.com/duxweb/runa/storage"
+	goplugin "github.com/hashicorp/go-plugin"
 )
+
+func TestModulePluginRuntimeAndLoadedCallback(t *testing.T) {
+	app := New().Plugins(PluginConfig{Database: setup.DatabaseConfig{Driver: "postgres"}})
+	rt := app.Kit().forModule("extensions").Plugins()
+	if rt == nil || rt.manager != app.plugins {
+		t.Fatal("module lost configured plugin runtime")
+	}
+	if rows, supported, err := rt.List(t.Context()); err != nil || supported || len(rows) != 0 {
+		t.Fatalf("pre-install list: %v, %t, %v", rows, supported, err)
+	}
+	manager := rt.manager
+	manager.running["sample"] = &pluginProcess{client: goplugin.NewClient(&goplugin.ClientConfig{})}
+	called := false
+	app.Kit().Events().On(ModuleLoadedEvent, func(context.Context, *event.EventOf[string]) error {
+		called = true
+		if !manager.opMu.TryLock() {
+			return errors.New("lifecycle lock held during notification")
+		}
+		manager.opMu.Unlock()
+		return nil
+	})
+	if err := manager.Enable(t.Context(), "sample"); err != nil || !called {
+		t.Fatalf("enable callback: called=%t, err=%v", called, err)
+	}
+}
 
 func TestPluginRejectsSQLiteBeforeStartingProcess(t *testing.T) {
 	app := New().Plugins(PluginConfig{Database: setup.DatabaseConfig{Driver: "sqlite", DSN: ":memory:"}})
@@ -372,5 +399,168 @@ func TestSignedPluginLifecycleAcrossProcesses(t *testing.T) {
 	}
 	if response := serve("/api/admin/sample/echo", "valid"); response.Code != http.StatusOK {
 		t.Fatal("plugin did not recover")
+	}
+	rt := app.Kit().Plugins()
+	failNotification := true
+	app.Kit().Events().On(ModuleUninstalledEvent, func(context.Context, *event.EventOf[string]) error {
+		if failNotification {
+			return errors.New("listener unavailable")
+		}
+		return nil
+	}, event.Isolate(false))
+	if result, err := rt.Remove(ctx, "sample"); err != nil || !result.OK || !result.Pending {
+		t.Fatalf("pending removal: %+v, %v", result, err)
+	}
+	if _, err := rt.Install(ctx, bytes.NewReader(archive)); err == nil || !strings.Contains(err.Error(), "removal") {
+		t.Fatalf("reinstall while removal pending: %v", err)
+	}
+	failNotification = false
+	if result, err := rt.Remove(ctx, "sample"); err != nil || !result.OK || result.Pending {
+		t.Fatalf("retried removal: %+v, %v", result, err)
+	}
+	if _, err := rt.Install(ctx, bytes.NewReader(archive)); err != nil {
+		t.Fatal(err)
+	}
+	if response := serve("/api/admin/sample/echo", "valid"); response.Code != http.StatusOK {
+		t.Fatalf("reinstalled route: %d", response.Code)
+	}
+}
+
+func TestPluginRemovalSurvivesHostExit(t *testing.T) {
+	const rootKey = "AULA_TEST_REMOVAL_ROOT"
+	const phaseKey = "AULA_TEST_REMOVAL_PHASE"
+	const name = "sample"
+	open := func(t *testing.T, root string) *App {
+		db, err := OpenDatabase(t.Context(), root, setup.DatabaseConfig{Driver: "sqlite", DSN: filepath.Join(root, "host.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close(context.Background()) })
+		app := New().Database(db).Plugins(PluginConfig{Dir: filepath.Join(root, "plugins")})
+		t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+		return app
+	}
+	if root := os.Getenv(rootKey); root != "" {
+		phase := os.Getenv(phaseKey)
+		app := open(t, root)
+		if err := app.Freeze(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(app.plugins.directory(), name)
+		if err := os.Mkdir(target, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if phase == removeFiles {
+			// Interrupt the checkpoint after package deletion.
+			raw, err := app.Kit().DB().SQLDB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := raw.ExecContext(t.Context(), "CREATE TRIGGER interrupt_checkpoint BEFORE UPDATE ON aula_plugins WHEN NEW.removal = 'unloaded' BEGIN SELECT RAISE(ABORT, 'checkpoint interrupted'); END"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			eventName := ModuleUnloadedEvent
+			if phase == notifyUninstall {
+				eventName = ModuleUninstalledEvent
+			}
+			app.Kit().Events().On(eventName, func(context.Context, *event.EventOf[string]) error { os.Exit(23); return nil })
+		}
+		_, err := app.Kit().Plugins().Remove(t.Context(), name)
+		if phase != removeFiles || err == nil || !strings.Contains(err.Error(), "checkpoint interrupted") {
+			t.Fatalf("missed interruption: %s, %v", phase, err)
+		}
+		os.Exit(23)
+	}
+	for _, phase := range []string{removeFiles, notifyUnload, notifyUninstall} {
+		t.Run(phase, func(t *testing.T) {
+			root := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPluginRemovalSurvivesHostExit$")
+			child.Env = append(os.Environ(), rootKey+"="+root, phaseKey+"="+phase)
+			out, err := child.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 23 {
+				t.Fatalf("child exit: %v\n%s", err, out)
+			}
+			app := open(t, root)
+			db := app.Kit().DB()
+			if phase == removeFiles {
+				raw, err := db.SQLDB()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := raw.ExecContext(ctx, "DROP TRIGGER interrupt_checkpoint"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(app.plugins.directory(), name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("package still present: %v", err)
+			}
+			var unloaded, uninstalled int
+			rt := app.Kit().Plugins()
+			app.Kit().Events().On(ModuleUnloadedEvent, func(context.Context, *event.EventOf[string]) error { unloaded++; return nil })
+			app.Kit().Events().On(ModuleUninstalledEvent, func(ctx context.Context, _ *event.EventOf[string]) error {
+				uninstalled++
+				if _, err := rt.Remove(ctx, name); err == nil {
+					t.Error("same-name removal reentered")
+				}
+				if _, err := rt.Disable(ctx, name); err == nil {
+					t.Error("pending plugin could be disabled")
+				}
+				return nil
+			})
+			if err := app.Freeze(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := rt.Remove(ctx, name); err != nil || !result.OK || result.Pending {
+				t.Fatalf("repeat remove: %+v, %v", result, err)
+			}
+			wantUnload := 1
+			if phase == notifyUninstall {
+				wantUnload = 0
+			}
+			if unloaded != wantUnload || uninstalled != 1 {
+				t.Fatalf("events after restart: unload=%d, uninstall=%d", unloaded, uninstalled)
+			}
+			if record, err := db.Use[pluginRecord]().Where("Name", name).First(ctx); err != nil || record != nil {
+				t.Fatalf("remaining record: %+v, %v", record, err)
+			}
+		})
+	}
+}
+
+func TestLegacyPluginRecordsSurviveRemovalMigration(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDatabase(ctx, t.TempDir(), setup.DatabaseConfig{Driver: "sqlite", DSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	if err := db.Register(pluginRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Use[pluginRecord]().Create(ctx, &pluginRecord{Name: "legacy", Version: "v1", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.SQLDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "ALTER TABLE aula_plugins DROP COLUMN removal"); err != nil {
+		t.Fatal(err)
+	}
+	app := New().Database(db).Plugins(PluginConfig{Dir: t.TempDir()})
+	if err := app.Freeze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+	record, err := db.Use[pluginRecord]().Where("Name", "legacy").First(ctx)
+	if err != nil || record == nil || record.Removal != "" || record.Version != "v1" || !record.Enabled {
+		t.Fatalf("migrated record: %+v, %v", record, err)
 	}
 }

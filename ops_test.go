@@ -3,12 +3,14 @@ package aula
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/host"
 	"github.com/duxweb/runa/queue"
 )
 
@@ -178,5 +180,110 @@ func TestEventOnlyScheduledTaskQueuesForWorker(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not execute the queued event-only task")
+	}
+}
+
+type blockingWorkerDriver struct {
+	queue.Driver
+	queue.WorkerState
+	inspecting, resume    chan struct{}
+	unregistering, finish chan struct{}
+}
+
+func (driver *blockingWorkerDriver) Instances(ctx context.Context, name string) ([]queue.WorkerInstance, error) {
+	if driver.inspecting != nil {
+		select {
+		case driver.inspecting <- struct{}{}:
+			select {
+			case <-driver.resume:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		default:
+		}
+	}
+	return driver.WorkerState.Instances(ctx, name)
+}
+
+func (driver *blockingWorkerDriver) Unregister(ctx context.Context, id string) error {
+	if driver.unregistering != nil {
+		select {
+		case driver.unregistering <- struct{}{}:
+			<-driver.finish
+		default:
+		}
+	}
+	return driver.WorkerState.Unregister(ctx, id)
+}
+
+func TestQueueHostSerializesStartAndStop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	memory := queue.MemoryDriver()
+	driver := &blockingWorkerDriver{Driver: memory, WorkerState: memory.(queue.WorkerState), inspecting: make(chan struct{}, 1), resume: make(chan struct{})}
+	registry := queue.New()
+	registry.RegisterDriver(queue.DefaultDriver, driver)
+	h := newQueueHost(&Kit{queues: registry})
+	started := make(chan error, 1)
+	go func() { started <- h.Start(ctx) }()
+	select {
+	case <-driver.inspecting:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if h.Status() != host.Starting {
+		t.Fatalf("status during inspection: %s", h.Status())
+	}
+	wait, done := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer done()
+	if err := h.Drain(wait); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("drain waiting for start: %v", err)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(ctx) }()
+	close(driver.resume)
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	workers, err := driver.WorkerState.Instances(ctx, queue.DefaultWorker)
+	if err != nil || len(workers) != 0 || len(h.units) != 0 || h.Status() != host.Stopped {
+		t.Fatalf("after stop: workers=%v units=%d status=%s err=%v", workers, len(h.units), h.Status(), err)
+	}
+}
+
+func TestQueueHostRetainsWorkerAfterStopTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	memory := queue.MemoryDriver()
+	driver := &blockingWorkerDriver{Driver: memory, WorkerState: memory.(queue.WorkerState), unregistering: make(chan struct{}, 1), finish: make(chan struct{})}
+	registry := queue.New()
+	registry.RegisterDriver(queue.DefaultDriver, driver)
+	h := newQueueHost(&Kit{queues: registry})
+	defer func() { close(driver.finish); _ = h.Stop(context.Background()) }()
+	if err := h.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	original := h.units[0]
+	wait, done := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer done()
+	if err := h.Stop(wait); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked worker stop: %v", err)
+	}
+	select {
+	case <-driver.unregistering:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	wait, done = context.WithTimeout(ctx, 25*time.Millisecond)
+	defer done()
+	if err := h.Start(wait); !errors.Is(err, context.DeadlineExceeded) || len(h.units) != 1 || h.units[0] != original || h.Status() != host.Failed {
+		t.Fatalf("replaced blocked worker: status=%s, err=%v", h.Status(), err)
+	}
+	driver.finish <- struct{}{}
+	if err := h.Start(ctx); err != nil || len(h.units) != 1 || h.units[0] == original || original.Status() != host.Stopped {
+		t.Fatalf("could not restart: old=%s err=%v", original.Status(), err)
 	}
 }

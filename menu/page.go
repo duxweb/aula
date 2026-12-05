@@ -43,6 +43,9 @@ func NewPageRegistry() *PageRegistry { return &PageRegistry{} }
 func (registry *PageRegistry) Add(pages ...PageRoute) error {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
+	if len(pages) == 0 {
+		return nil
+	}
 	names, paths := map[string]bool{}, map[string]bool{}
 	// The installer's pages are served alone, before installation completes,
 	// so its addresses never meet the application's.
@@ -83,15 +86,7 @@ func (registry *PageRegistry) Add(pages ...PageRoute) error {
 
 // RemoveModule removes every page route owned by a module.
 func (registry *PageRegistry) RemoveModule(module string) {
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
-	kept := make([]PageRoute, 0, len(registry.items))
-	for _, page := range registry.items {
-		if page.Owner != module {
-			kept = append(kept, page)
-		}
-	}
-	registry.items = kept
+	registry.remove(func(page PageRoute) bool { return page.Owner == module })
 }
 
 // Remove withdraws only exact matches for the given page routes.
@@ -99,26 +94,22 @@ func (registry *PageRegistry) Remove(pages ...PageRoute) {
 	if len(pages) == 0 {
 		return
 	}
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
 	removed := make(map[PageRoute]bool, len(pages))
 	for _, page := range pages {
 		removed[page] = true
 	}
-	registry.items = slices.DeleteFunc(registry.items, func(page PageRoute) bool { return removed[page] })
+	registry.remove(func(page PageRoute) bool { return removed[page] })
 }
 
 // RemoveNames removes the page routes of one resource, named "<resource>.<action>".
 func (registry *PageRegistry) RemoveNames(resource string) {
+	registry.remove(func(page PageRoute) bool { return strings.HasPrefix(page.Name, resource+".") })
+}
+
+func (registry *PageRegistry) remove(matches func(PageRoute) bool) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
-	kept := make([]PageRoute, 0, len(registry.items))
-	for _, page := range registry.items {
-		if !strings.HasPrefix(page.Name, resource+".") {
-			kept = append(kept, page)
-		}
-	}
-	registry.items = kept
+	registry.items = slices.DeleteFunc(registry.items, matches)
 }
 
 // List returns the registered page routes in registration order.

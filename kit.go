@@ -146,42 +146,9 @@ func newKit() *Kit {
 }
 
 func (kit *Kit) forModule(name string) *Kit {
-	return &Kit{
-		events:             kit.events,
-		routes:             kit.routes,
-		admin:              kit.admin,
-		menus:              kit.menus,
-		pages:              kit.pages,
-		permissions:        kit.permissions,
-		assets:             kit.assets,
-		auth:               kit.auth,
-		tools:              kit.tools,
-		toolMeta:           kit.toolMeta,
-		storage:            kit.storage,
-		cache:              kit.cache,
-		tasks:              kit.tasks,
-		queues:             kit.queues,
-		config:             kit.config,
-		logger:             kit.logger,
-		propagation:        kit.propagation,
-		definitions:        kit.definitions,
-		resources:          kit.resources,
-		dataScopes:         kit.dataScopes,
-		branding:           kit.branding,
-		dbExtensions:       kit.dbExtensions,
-		restart:            kit.restart,
-		schema:             kit.schema,
-		setup:              kit.setup,
-		module:             name,
-		eventTransport:     kit.eventTransport,
-		frontendExtensions: kit.frontendExtensions,
-		realtime:           kit.realtime,
-		runa:               kit.runa,
-		routesConfigured:   kit.routesConfigured,
-		coreRegistered:     kit.coreRegistered,
-		loggerCustom:       kit.loggerCustom,
-		lockerCustom:       kit.lockerCustom,
-	}
+	scoped := *kit
+	scoped.module = name
+	return &scoped
 }
 
 // ModuleName returns the module currently using this Kit.
@@ -309,28 +276,7 @@ func (menus *ModuleMenus) Add(items ...*menu.Item) error {
 
 // AddTo adds entries to a preset directory at any depth.
 func (menus *ModuleMenus) AddTo(parent string, items ...*menu.Item) error {
-	clones := make([]*menu.Item, 0, len(items))
-	for _, item := range items {
-		if item == nil {
-			return menu.ErrInvalidItem
-		}
-		clone := item.Clone()
-		setMenuModule(clone, menus.module)
-		clones = append(clones, clone)
-	}
-	return menus.registry.AddTo(parent, clones...)
-}
-
-func setMenuModule(item *menu.Item, module string) {
-	if item == nil {
-		return
-	}
-	if module != "" {
-		item.ModuleName = module
-	}
-	for _, child := range item.ChildItems {
-		setMenuModule(child, module)
-	}
+	return menus.registry.AddModuleTo(menus.module, parent, items...)
 }
 
 // HTTPServer installs Runa's route provider with the Aula route registry.

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,7 @@ type pluginRecord struct {
 	Version   string `json:"version"`
 	Enabled   bool   `json:"enabled"`
 	LastError string `json:"last_error"`
+	Removal   string `json:"-"`
 }
 
 func (pluginRecord) Define(schema *oro.SchemaBuilder) {
@@ -60,6 +62,7 @@ func (pluginRecord) Define(schema *oro.SchemaBuilder) {
 	schema.Field("Version").String().Size(64)
 	schema.Field("Enabled").Bool().Default(true)
 	schema.Field("LastError").Text()
+	schema.Field("Removal").String().Size(32).Default("")
 }
 
 // Plugins enables signed process modules and administrator lifecycle endpoints.
@@ -173,7 +176,7 @@ func (manager *pluginManager) load(ctx context.Context) error {
 			if _, err := manager.app.kit.DB().Use[pluginRecord]().Create(ctx, &pluginRecord{Name: manifest.Name, Version: manifest.Version, Enabled: true}); err != nil {
 				return err
 			}
-		} else if !current.Enabled {
+		} else if !current.Enabled || current.Removal != "" {
 			continue
 		}
 		pending = append(pending, manifest)
@@ -203,7 +206,7 @@ func (manager *pluginManager) load(ctx context.Context) error {
 		pending = next
 	}
 
-	return nil
+	return manager.resumeRemovals(ctx)
 }
 
 func (manager *pluginManager) database() (setup.DatabaseConfig, error) {
@@ -223,11 +226,11 @@ func (manager *pluginManager) database() (setup.DatabaseConfig, error) {
 
 func (manager *pluginManager) Enable(ctx context.Context, name string) error {
 	manager.opMu.Lock()
-	defer manager.opMu.Unlock()
 	err := manager.enable(ctx, name)
 	if err != nil && manager.app.kit.DB() != nil && wire.NamePattern.MatchString(name) {
 		_, _ = manager.app.kit.DB().Use[pluginRecord]().Where("Name", name).Update(ctx, oro.Map{"LastError": err.Error()})
 	}
+	manager.opMu.Unlock()
 	if err == nil {
 		return manager.app.kit.Events().Emit(ctx, ModuleLoadedEvent, name)
 	}
@@ -239,6 +242,9 @@ func (manager *pluginManager) enable(ctx context.Context, name string) error {
 		return errors.New("aula: invalid plugin name")
 	}
 	if _, err := manager.database(); err != nil {
+		return err
+	}
+	if err := manager.checkRemoving(ctx, name); err != nil {
 		return err
 	}
 	manager.mu.Lock()
@@ -271,6 +277,9 @@ func (manager *pluginManager) enable(ctx context.Context, name string) error {
 	manager.mu.Unlock()
 	if depErr != nil {
 		return depErr
+	}
+	if manager.app.kit.DB() == nil {
+		return errors.New("aula: database is not configured")
 	}
 	process, registration, err := manager.start(ctx, dir, manifest, false)
 	if err != nil {
@@ -384,11 +393,12 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 			return err
 		}
 	}
-	for _, page := range registration.Pages {
-		page.Owner = name
-		if err := scoped.Pages().Add(page); err != nil {
-			return err
-		}
+	pages := slices.Clone(registration.Pages)
+	for i := range pages {
+		pages[i].Owner = name
+	}
+	if err := scoped.pages.Add(pages...); err != nil {
+		return err
 	}
 	for _, resource := range registration.Resources {
 		if err := scoped.Permissions().Resource(resource.Name, resource.Label, resource.LabelKey); err != nil {
@@ -519,6 +529,10 @@ func (manager *pluginManager) unregister(name string, process *pluginProcess) {
 
 func (manager *pluginManager) Disable(ctx context.Context, name string) error {
 	manager.opMu.Lock()
+	if err := manager.checkRemoving(ctx, name); err != nil {
+		manager.opMu.Unlock()
+		return err
+	}
 	manager.mu.Lock()
 	err := manager.canDisable(name)
 	manager.mu.Unlock()
@@ -535,6 +549,9 @@ func (manager *pluginManager) Disable(ctx context.Context, name string) error {
 }
 
 func (manager *pluginManager) disable(ctx context.Context, name string) error {
+	if manager.app.kit.DB() == nil {
+		return errors.New("aula: database is not configured")
+	}
 	manager.mu.Lock()
 	process := manager.running[name]
 	delete(manager.running, name)

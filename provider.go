@@ -278,7 +278,7 @@ func (p *aulaProvider) Register(ctx runaprovider.Context) error {
 	if !app.servicesAdded {
 		app.servicesAdded = true
 		runaApp.Service(&kitService{kit: kit, app: app})
-		runaApp.Host(&queueHost{kit: kit})
+		runaApp.Host(newQueueHost(kit))
 		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
 	}
 	return nil

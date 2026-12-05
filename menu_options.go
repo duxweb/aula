@@ -3,6 +3,7 @@ package aula
 import (
 	"context"
 	"errors"
+
 	"github.com/duxweb/aula/menu"
 )
 
@@ -22,16 +23,6 @@ func (kit *Kit) MenuParentOptions(ctx context.Context, locale string) ([]MenuPar
 	if nodes == nil {
 		nodes = menu.FromItems(kit.MenuRegistry().Items())
 	}
-	type label struct{ key, text string }
-	labels := map[string]label{}
-	var presets func([]*menu.Item)
-	presets = func(entries []*menu.Item) {
-		for _, i := range entries {
-			labels[i.Alias] = label{i.TitleKey, i.Title}
-			presets(i.ChildItems)
-		}
-	}
-	presets(kit.MenuRegistry().Items())
 	t := kit.TranslatorFor(locale)
 	var walk func([]*menu.Node) []MenuParentOption
 	walk = func(entries []*menu.Node) []MenuParentOption {
@@ -46,8 +37,8 @@ func (kit *Kit) MenuParentOptions(ctx context.Context, locale string) ([]MenuPar
 				name = n.AnyTitle()
 			}
 			if name == "" {
-				l := labels[n.PresetKey]
-				name = t(l.key, l.text)
+				preset, _ := kit.menus.Lookup(n.PresetKey)
+				name = t(preset.TitleKey, preset.Title)
 			}
 			if name == "" {
 				name = v

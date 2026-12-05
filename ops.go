@@ -15,6 +15,7 @@ import (
 	"github.com/duxweb/runa/host"
 	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/task"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -503,10 +504,15 @@ func (kit *Kit) wireTaskQueueFallback() {
 
 // queueHost starts one runa/queue.Unit per registered worker group during serve.
 type queueHost struct {
-	kit    *Kit
-	mu     sync.Mutex
-	status host.Status
-	units  []*queue.Unit
+	kit       *Kit
+	lifecycle *semaphore.Weighted // owns units throughout Start, Drain, and Stop
+	mu        sync.Mutex          // status remains observable while workers drain
+	status    host.Status
+	units     []*queue.Unit
+}
+
+func newQueueHost(kit *Kit) *queueHost {
+	return &queueHost{kit: kit, lifecycle: semaphore.NewWeighted(1)}
 }
 
 func (h *queueHost) Name() string { return "queue" }
@@ -520,70 +526,81 @@ func (h *queueHost) Status() host.Status {
 	return h.status
 }
 
-func (h *queueHost) Start(ctx context.Context) error {
+func (h *queueHost) setStatus(status host.Status) {
 	h.mu.Lock()
-	if h.status == host.Running || h.status == host.Starting {
-		h.mu.Unlock()
-		return nil
-	}
-	h.status = host.Starting
+	h.status = status
 	h.mu.Unlock()
+}
 
-	if h.kit == nil || h.kit.queues == nil {
-		h.mu.Lock()
-		h.status = host.Running
-		h.mu.Unlock()
+func (h *queueHost) Start(ctx context.Context) error {
+	if err := h.lifecycle.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer h.lifecycle.Release(1)
+	if h.Status() == host.Running {
 		return nil
 	}
-	workers := h.kit.queues.WorkerInfo(ctx)
-	units := make([]*queue.Unit, 0, len(workers))
-	for _, info := range workers {
-		unit := queue.NewUnit(h.kit.queues, info.Name)
-		if err := unit.Start(ctx); err != nil {
-			for _, started := range units {
-				_ = started.Stop(context.Background())
-			}
-			h.mu.Lock()
-			h.status = host.Failed
-			h.mu.Unlock()
+	// A timed-out Stop retains its workers. Finish stopping before replacing them.
+	if len(h.units) > 0 {
+		if err := h.stop(ctx); err != nil {
 			return err
 		}
-		units = append(units, unit)
 	}
-	h.mu.Lock()
-	h.units = units
-	h.status = host.Running
-	h.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.setStatus(host.Starting)
+	if h.kit != nil && h.kit.queues != nil {
+		for _, info := range h.kit.queues.WorkerInfo(ctx) {
+			unit := queue.NewUnit(h.kit.queues, info.Name)
+			if err := ctx.Err(); err != nil {
+				stopErr := h.stop(ctx)
+				return errors.Join(err, stopErr)
+			}
+			if err := unit.Start(ctx); err != nil {
+				stopErr := h.stop(ctx)
+				h.setStatus(host.Failed)
+				return errors.Join(err, stopErr)
+			}
+			h.units = append(h.units, unit)
+		}
+	}
+	h.setStatus(host.Running)
 	return nil
 }
 
 func (h *queueHost) Drain(ctx context.Context) error {
-	h.mu.Lock()
-	units := append([]*queue.Unit(nil), h.units...)
-	h.mu.Unlock()
+	if err := h.lifecycle.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer h.lifecycle.Release(1)
 	var err error
-	for _, unit := range units {
+	for _, unit := range h.units {
 		err = errors.Join(err, unit.Drain(ctx))
 	}
 	return err
 }
 
 func (h *queueHost) Stop(ctx context.Context) error {
-	h.mu.Lock()
-	units := append([]*queue.Unit(nil), h.units...)
-	h.units = nil
-	h.status = host.Stopping
-	h.mu.Unlock()
-	var err error
-	for _, unit := range units {
-		err = errors.Join(err, unit.Stop(ctx))
+	if err := h.lifecycle.Acquire(ctx, 1); err != nil {
+		return err
 	}
-	h.mu.Lock()
-	if err != nil {
-		h.status = host.Failed
+	defer h.lifecycle.Release(1)
+	return h.stop(ctx)
+}
+
+func (h *queueHost) stop(ctx context.Context) error {
+	h.setStatus(host.Stopping)
+	var failures error
+	h.units = slices.DeleteFunc(h.units, func(unit *queue.Unit) bool {
+		err := unit.Stop(ctx)
+		failures = errors.Join(failures, err)
+		return err == nil
+	})
+	if failures != nil {
+		h.setStatus(host.Failed)
 	} else {
-		h.status = host.Stopped
+		h.setStatus(host.Stopped)
 	}
-	h.mu.Unlock()
-	return err
+	return failures
 }

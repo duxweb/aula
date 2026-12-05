@@ -319,6 +319,36 @@ func TestAssetsServeWithoutDefaultAuthenticatorAndDegradeInvalidTokens(t *testin
 	}
 }
 
+func TestModuleAssetRangeAndDirectory(t *testing.T) {
+	app := aula.New().Frontend(aula.FrontendConfig{})
+	if err := app.Kit().AssetRegistry().Register("sample", fstest.MapFS{
+		"files/list.txt": {Data: []byte("0123456789")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Freeze(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+	handler := app.Kit().RouteRegistry().Handler()
+	for _, test := range []struct {
+		path    string
+		status  int
+		content string
+	}{
+		{"files/list.txt", http.StatusPartialContent, "345"},
+		{"files", http.StatusNotFound, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/assets/sample/"+test.path, nil)
+		req.Header.Set("Range", "bytes=3-5")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != test.status || test.content != "" && (res.Body.String() != test.content || res.Header().Get("Content-Range") != "bytes 3-5/10") {
+			t.Fatalf("%s: %d %q", test.path, res.Code, res.Body)
+		}
+	}
+}
+
 func TestUploadsStreamLargeFilesWithout10MiBLimit(t *testing.T) {
 	app := aula.New().Frontend(aula.FrontendConfig{ID: "test", Title: "Test"})
 	diskDir := t.TempDir()

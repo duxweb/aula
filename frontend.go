@@ -3,9 +3,6 @@ package aula
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
@@ -13,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,25 +137,17 @@ func (app *App) Frontend(config FrontendConfig) *App {
 		if !app.kit.assets.LocaleEnabled(locale) {
 			return ctx.Error(http.StatusNotFound, "Locale not found")
 		}
-		messages, err := app.kit.assets.Messages(locale)
+		body, tag, err := app.kit.assets.LocaleDocument(locale)
 		if err != nil {
 			return ctx.Error(http.StatusNotFound, "Locale not found")
 		}
-		body, err := json.Marshal(messages)
-		if err != nil {
-			return err
-		}
-		// An administrator can change a text at any time, so the browser asks
-		// on every load and is told when its copy is still current.
-		sum := sha256.Sum256(body)
-		tag := `"` + hex.EncodeToString(sum[:16]) + `"`
 		header := ctx.Response().Header()
 		header.Set("Cache-Control", "no-cache")
 		header.Set("ETag", tag)
 		if matchesETag(ctx.Request().Header.Get("If-None-Match"), tag) {
 			return ctx.SendStatus(http.StatusNotModified)
 		}
-		return ctx.Blob("application/json; charset=utf-8", body)
+		return ctx.SendStream(body, "application/json; charset=utf-8")
 	}).SkipDoc().SkipAuth().SkipPermission()
 	group.Get("/uploads/{file...}", func(ctx *route.Context) error {
 		name := ctx.Param[string]("file")
@@ -208,9 +198,9 @@ func (app *App) Frontend(config FrontendConfig) *App {
 			return nil
 		}
 		var data []byte
-		if config.Public != nil {
-			if overridden, ok := readPublicAsset(config.Public, publicPath); ok {
-				data = overridden
+		if config.Public != nil && transform != nil {
+			if override, err := fs.ReadFile(config.Public, publicPath); err == nil {
+				data = override
 			}
 		}
 		if data == nil {
@@ -218,11 +208,18 @@ func (app *App) Frontend(config FrontendConfig) *App {
 			if err != nil {
 				return ctx.Error(http.StatusNotFound, "Asset not found")
 			}
-			var readErr error
-			data, readErr = io.ReadAll(file)
-			_ = file.Close()
-			if readErr != nil {
-				return readErr
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || info.IsDir() {
+				return ctx.Error(http.StatusNotFound, "Asset not found")
+			}
+			if seeker, ok := file.(io.ReadSeeker); ok && transform == nil {
+				http.ServeContent(ctx.Response(), ctx.Request(), path.Base(name), time.Time{}, seeker)
+				return nil
+			}
+			data, err = io.ReadAll(file)
+			if err != nil {
+				return err
 			}
 		}
 		if transform != nil {
@@ -412,7 +409,8 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 	allowed := func(name string) bool { return !permissioned[name] || can == nil || can(name) }
 	pages := map[string]menu.PageRoute{}
 	routes := make([]map[string]any, 0)
-	for _, page := range kit.pages.List() {
+	pageList := kit.pages.List()
+	for _, page := range pageList {
 		// The installer is the whole admin until installation completes, and
 		// is absent afterwards.
 		if (page.Owner == "install") != installing || !allowed(page.Name) {
@@ -439,7 +437,7 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 	if installing {
 		// Nothing is stored yet: the installer's pages are the navigation.
 		nodes = nil
-		for _, page := range kit.pages.List() {
+		for _, page := range pageList {
 			if page.Owner == "install" {
 				nodes = append(nodes, &menu.Node{Kind: menu.Route, Route: page.Name, Source: page.Owner})
 			}
@@ -451,28 +449,14 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 	if !installing && kit.ReportAllowed(ctx, "") {
 		nodes, routes = kit.manifestPublished(ctx, nodes, routes, pages, publishedPermissions, can)
 	}
-	// Every declared entry by alias: a directory by its own, a page preset by
-	// its route, so a stored row without an icon falls back to the module's.
-	presets := map[string]*menu.Item{}
-	var index func([]*menu.Item)
-	index = func(items []*menu.Item) {
-		for _, item := range items {
-			presets[item.Alias] = item
-			index(item.ChildItems)
-		}
-	}
-	index(kit.menus.Items())
 	home := ""
 	iframeSeq := 0
 	var build func([]*menu.Node) []map[string]any
 	build = func(nodes []*menu.Node) []map[string]any {
-		nodes = append([]*menu.Node(nil), nodes...)
+		nodes = slices.DeleteFunc(slices.Clone(nodes), func(n *menu.Node) bool { return n == nil || n.Hidden })
 		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Sort < nodes[j].Sort })
 		navigation := make([]map[string]any, 0, len(nodes))
 		for _, node := range nodes {
-			if node == nil || node.Hidden {
-				continue
-			}
 			entry := map[string]any{"name": node.Name(), "type": "page", "order": node.Sort}
 			label, labelKey, icon := "", "", node.Icon
 			switch node.Kind {
@@ -482,7 +466,7 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 					continue
 				}
 				entry["type"], entry["children"] = "directory", children
-				if preset := presets[node.PresetKey]; preset != nil {
+				if preset, ok := kit.menus.Lookup(node.PresetKey); ok {
 					label, labelKey = preset.Title, preset.TitleKey
 					if icon == "" {
 						icon = preset.IconName
@@ -497,7 +481,8 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 				if icon == "" {
 					icon = page.Icon
 				}
-				if preset := presets[node.Route]; icon == "" && preset != nil {
+				if icon == "" {
+					preset, _ := kit.menus.Lookup(node.Route)
 					icon = preset.IconName
 				}
 				entry["path"] = page.Path
@@ -681,21 +666,6 @@ func serveAsset(ctx *route.Context, filesystem fs.FS, name string) bool {
 	}
 	http.ServeFileFS(ctx.Response(), ctx.Request(), filesystem, name)
 	return true
-}
-
-func readPublicAsset(filesystem fs.FS, name string) ([]byte, bool) {
-	if filesystem == nil || !fs.ValidPath(name) || name == "." {
-		return nil, false
-	}
-	info, err := fs.Stat(filesystem, name)
-	if err != nil || info.IsDir() {
-		return nil, false
-	}
-	data, err := fs.ReadFile(filesystem, name)
-	if err != nil {
-		return nil, false
-	}
-	return data, true
 }
 
 var adminTemplate = template.Must(template.New("admin").Parse(`<!doctype html>

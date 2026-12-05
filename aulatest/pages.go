@@ -250,6 +250,22 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 				}
 				var target map[string]any
 				if json.Unmarshal(data, &target) == nil {
+					inspectDrawerTarget(target, func(id string, node map[string]any, inEditForm bool) {
+						props := object(node["props"])
+						if node["type"] == "FormPage" && object(props["id"])["$state"] == "/$drawer/id" {
+							add("drawer_id", name, location+"/params/src", "The edit page reads /$drawer/id; the host provides /drawer/id")
+						}
+						if node["type"] == "FormField" && inEditForm && props["value"] == nil && props["disabled"] != true && props["readOnly"] != true && props["fieldType"] != "custom" {
+							children, _ := node["children"].([]any)
+							if len(children) == 0 && len(object(node["slots"])) == 0 {
+								add("form_binding", name, location+"/params/src", "The edit field "+id+" in "+source+" needs a value binding")
+							}
+						}
+						multiline := node["type"] == "Textarea" || node["type"] == "FormField" && (props["widget"] == "Textarea" || props["widget"] == nil && props["fieldType"] == "text")
+						if params["mode"] == "modal" && multiline {
+							add("drawer_mode", name, location+"/params/mode", "Open the multiline field "+id+" in a drawer")
+						}
+					})
 					expected := pageResource(document)
 					actual := pageResource(target)
 					if expected != "" && actual != "" && expected != actual {
@@ -278,6 +294,48 @@ func object(value any) map[string]any {
 func pageRoot(document map[string]any) map[string]any {
 	name, _ := document["root"].(string)
 	return object(object(document["elements"])[name])
+}
+
+// Follow rendered descendants, including slots. Unused definitions and cyclic
+// references must not turn a short form into a multiline form.
+func inspectDrawerTarget(document map[string]any, visit func(string, map[string]any, bool)) {
+	type element struct {
+		id   string
+		edit bool
+	}
+	elements := object(document["elements"])
+	root, _ := document["root"].(string)
+	pending := []element{{id: root}}
+	seen := map[element]bool{}
+	for len(pending) > 0 {
+		current := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[current] {
+			continue
+		}
+		seen[current] = true
+		node := object(elements[current.id])
+		if node == nil {
+			continue
+		}
+		props := object(node["props"])
+		if node["type"] == "FormPage" {
+			current.edit = props["id"] != nil && props["valuesPath"] != nil
+		}
+		visit(current.id, node, current.edit)
+		appendChildren := func(value any) {
+			children, _ := value.([]any)
+			for _, child := range children {
+				if id, ok := child.(string); ok {
+					pending = append(pending, element{id, current.edit})
+				}
+			}
+		}
+		appendChildren(node["children"])
+		for _, slot := range object(node["slots"]) {
+			appendChildren(slot)
+		}
+	}
 }
 
 // A Page may wrap its FormPage to keep a one-time result in the same layer.

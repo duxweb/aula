@@ -229,3 +229,37 @@ func TestAddedLocalesAreListedAndDisabledOnesHiddenExceptTheFallback(t *testing.
 		t.Fatalf("locales after clearing languages = %v", got)
 	}
 }
+
+func TestLocaleDocumentTracksRegistrationAndDevelopmentEdits(t *testing.T) {
+	t.Setenv("AULA_DEV", "false")
+	r := NewRegistry()
+	asset := &fstest.MapFile{Data: []byte(`{"sample":"one"}`)}
+	if err := r.Register("sample", fstest.MapFS{"locales/en.json": asset}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (string, string) {
+		reader, tag, err := r.LocaleDocument("en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data), tag
+	}
+	body, tag := read()
+	if body != string(asset.Data) {
+		t.Fatalf("initial document %q", body)
+	}
+	t.Setenv("AULA_DEV", "true")
+	asset.Data = []byte(`{"sample":"two"}`)
+	if next, changed := read(); changed == tag || next != string(asset.Data) {
+		t.Fatalf("development edit %q", next)
+	}
+	t.Setenv("AULA_DEV", "false")
+	r.Unregister("sample")
+	if next, changed := read(); changed == tag || next != "{}" {
+		t.Fatalf("document after unregister %q", next)
+	}
+}
