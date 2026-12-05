@@ -6,6 +6,11 @@ A module embeds its pages and locales. A page route gives the frontend an addres
 
 Register resources with `aula.Resource`. A JSON `ListPage` uses the API path relative to `/api/admin`. Use a separate page route for work that needs its own address. A small edit can stay on the list.
 
+Every list or search page (both JSON `ListPage` and JS `admin.LumiListPage`) must use **one of two layouts only**:
+
+1. **Top `FilterBar` + results (default):** `LumiListPage` with `filters` (two-tier `LumiFilterBar`: `primary: true` controls in the toolbar, secondary fields in the expandable panel where ≤6-option enums use `chips` rather than `select`) or `panel`, paired with `grid` (table) or `results` (card grid or divided search list). Never hand-roll custom top search/filter boxes.
+2. **Left sidebar filter + right list:** `LumiListPage` with `aside` (fixed-width `TreeFilter` or persistent multi-condition filter form that stacks on narrow screens) paired with `grid` or `results`. Never invent custom CSS Grid split layouts.
+
 ## Create and edit
 
 A list page has one page route. Create and edit are not routes: the list opens them with `openDrawer`.
