@@ -1,0 +1,87 @@
+{
+  "action": {
+    "action": "openDrawer",
+    "params": {
+      "id": {
+        "$state": "/$item/id"
+      },
+      "mode": "drawer",
+      "size": "md",
+      "src": "/admin/assets/sample/pages/notes-edit.json"
+    }
+  },
+  "page": {
+    "elements": {
+      "bodyField": {
+        "children": [
+          "bodyInput"
+        ],
+        "props": {
+          "label": {
+            "$t": "sample.notes.body"
+          },
+          "name": "body"
+        },
+        "type": "FormField"
+      },
+      "bodyInput": {
+        "children": [],
+        "props": {
+          "className": "w-full",
+          "value": {
+            "$bindState": "/values/body"
+          }
+        },
+        "type": "Textarea"
+      },
+      "nameField": {
+        "children": [
+          "nameInput"
+        ],
+        "props": {
+          "label": {
+            "$t": "sample.notes.name"
+          },
+          "name": "name"
+        },
+        "type": "FormField"
+      },
+      "nameInput": {
+        "children": [],
+        "props": {
+          "className": "w-full",
+          "value": {
+            "$bindState": "/values/name"
+          }
+        },
+        "type": "Input"
+      },
+      "page": {
+        "children": [
+          "nameField",
+          "bodyField"
+        ],
+        "on": {
+          "saved": {
+            "action": "closeDrawer"
+          }
+        },
+        "props": {
+          "id": {
+            "$state": "/drawer/id"
+          },
+          "resource": "notes",
+          "title": {
+            "$t": "sample.notes.edit.title"
+          },
+          "valuesPath": "/values"
+        },
+        "type": "FormPage"
+      }
+    },
+    "root": "page",
+    "state": {
+      "values": {}
+    }
+  }
+}

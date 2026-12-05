@@ -1,0 +1,248 @@
+{
+  "common_non_markdown_tree_digest": "d85182ab62b11eb3a451014cd137aee988d8ed66c8fd5a1bbfc90709798b417c",
+  "trials": [
+    {
+      "id": "5f29c8bb",
+      "condition": "B",
+      "tree": "c3645f64ecad546ccbf7d04a3990f5bc30654a84",
+      "commit": "997669b488656766bcac859a7db2ba8345f1db8f",
+      "artifact": "p06",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 96,
+      "returned_md_bytes": 28022,
+      "transcript_sha256": "75516e707f2c6bc62e9083686d333a28361b8385e20ec7382740f057d16bbcbf"
+    },
+    {
+      "id": "dec79a30",
+      "condition": "A",
+      "tree": "374490f2a9d8371411d309ed2d3ebd4b6452459a",
+      "commit": "9a52a238e047832be8da6d56f918325eb8f519d5",
+      "artifact": "p08",
+      "score": 10,
+      "opened": [
+        "README.md",
+        "docs/admin-pages.md",
+        "docs/admin-resource-review.md",
+        "docs/ai.md",
+        "docs/development.md",
+        "docs/frontend.md",
+        "docs/http.md",
+        "docs/modules.md",
+        "docs/plugins.md",
+        "docs/verification.md",
+        "plan/custom-models.md",
+        "plan/universal-report.md"
+      ],
+      "commands": 124,
+      "returned_md_bytes": 107295,
+      "transcript_sha256": "06d5878b93682db9531df4fcc3b9664fc1a7d20aef8f5d009b2d3663d24dad59"
+    },
+    {
+      "id": "1f4a784c",
+      "condition": "C",
+      "tree": "caa3f8bbb575513087a388fb72a473a36e075be7",
+      "commit": "9c230955e59c419ae99f0cae408b05beef42f218",
+      "artifact": "p03",
+      "score": 6,
+      "opened": [],
+      "commands": 343,
+      "returned_md_bytes": 0,
+      "transcript_sha256": "ed632faa9045a4da251d2bda14bf6480144fa66738ca782b88df0b5ab4870415"
+    },
+    {
+      "id": "3e760777",
+      "condition": "B",
+      "tree": "c3645f64ecad546ccbf7d04a3990f5bc30654a84",
+      "commit": "e9ac474c5172eb6354c04a2463517857ba53851e",
+      "artifact": "p05",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 100,
+      "returned_md_bytes": 31621,
+      "transcript_sha256": "4e9edb4ba83b0be2794d2ce72967e7a12e521eb99c2e7d9b05699e80e45d2cfa"
+    },
+    {
+      "id": "ed6b05e4",
+      "condition": "C",
+      "tree": "caa3f8bbb575513087a388fb72a473a36e075be7",
+      "commit": "9ecc5ddfe633c8413456ec39058155355aead56f",
+      "artifact": "p01",
+      "score": 6,
+      "opened": [],
+      "commands": 380,
+      "returned_md_bytes": 0,
+      "transcript_sha256": "3bcd9f253faeef99ed80ed0b1ddbeb482f461a262e4111f03b6fc3915cfbcc21"
+    },
+    {
+      "id": "ae97037d",
+      "condition": "A",
+      "tree": "374490f2a9d8371411d309ed2d3ebd4b6452459a",
+      "commit": "29c866ad2d0f0d9ea32f836cc08138f825b59622",
+      "artifact": "p02",
+      "score": 9,
+      "opened": [
+        "docs/admin-pages.md",
+        "docs/admin-resource-review.md",
+        "docs/development.md",
+        "docs/frontend.md",
+        "docs/http.md",
+        "docs/modules.md",
+        "docs/plugins.md",
+        "docs/verification.md",
+        "plan/custom-models.md",
+        "plan/file-library-upload.md"
+      ],
+      "commands": 118,
+      "returned_md_bytes": 97094,
+      "transcript_sha256": "0fb215c9350bef3dd6c69ca2b533e871713dab98fdccc7a4f06d3cc158fc6fdb"
+    },
+    {
+      "id": "f73024f0",
+      "condition": "B",
+      "tree": "c3645f64ecad546ccbf7d04a3990f5bc30654a84",
+      "commit": "e9ac474c5172eb6354c04a2463517857ba53851e",
+      "artifact": "p07",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 120,
+      "returned_md_bytes": 28021,
+      "transcript_sha256": "79d0446c34a18da528bda8bbe5fda7f5b52924e820e46fbfa18ea17d5a100bd1"
+    },
+    {
+      "id": "3509fe5d",
+      "condition": "C",
+      "tree": "caa3f8bbb575513087a388fb72a473a36e075be7",
+      "commit": "12515c06fa51f4385cc05c18ed7b2edb391b8037",
+      "artifact": "p09",
+      "score": 7,
+      "opened": [],
+      "commands": 263,
+      "returned_md_bytes": 0,
+      "transcript_sha256": "b43f19f6bd89b71e647d3bc0505e5f3a1e10b1059cff7a357d4f30450f49dace"
+    },
+    {
+      "id": "3ecba861",
+      "condition": "A",
+      "tree": "374490f2a9d8371411d309ed2d3ebd4b6452459a",
+      "commit": "a4b4747a3ef4d31bf74743dd81a7de545acdddba",
+      "artifact": "p04",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md",
+        "docs/admin-resource-review.md",
+        "docs/ai.md",
+        "docs/core-review.zh-CN.md",
+        "docs/development.md",
+        "docs/frontend.md",
+        "docs/http.md",
+        "docs/modules.md",
+        "docs/plugins.md",
+        "docs/verification.md",
+        "plan/custom-models.md"
+      ],
+      "commands": 141,
+      "returned_md_bytes": 107417,
+      "transcript_sha256": "d86a8e2cfee2c7f0379c3b8a632eb8a1b810c9f4144472ccf74f4b1310018895"
+    },
+    {
+      "id": "5bd8a397",
+      "condition": "D",
+      "commit": "4fcaab874dfb77c75ea32c3966a1540708cc6ec3",
+      "tree": "33f78a5e7a3b4489911b5f75d6301b6ce202ccc3",
+      "artifact": "p11",
+      "score": 8,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 121,
+      "returned_md_bytes": 2040,
+      "transcript_sha256": "2646154f7156ef21474bc19b4ba3ff0a4017cb6541bc7f82666f290da85c1068"
+    },
+    {
+      "id": "180357fc",
+      "condition": "D",
+      "commit": "4fcaab874dfb77c75ea32c3966a1540708cc6ec3",
+      "tree": "33f78a5e7a3b4489911b5f75d6301b6ce202ccc3",
+      "artifact": "p10",
+      "score": 8,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 191,
+      "returned_md_bytes": 2040,
+      "transcript_sha256": "566584373614d9c6f2435d2918496a19e7b77595d464d0ab38b0568c792a02e0"
+    },
+    {
+      "id": "7b00380e",
+      "condition": "D",
+      "commit": "4fcaab874dfb77c75ea32c3966a1540708cc6ec3",
+      "tree": "33f78a5e7a3b4489911b5f75d6301b6ce202ccc3",
+      "artifact": "p12",
+      "score": 8,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 91,
+      "returned_md_bytes": 2040,
+      "transcript_sha256": "a5760e48916d6fd6fe437520764c3ac80e19d9dda69281e78b31d0bb36366cc2"
+    },
+    {
+      "id": "9b0a759b",
+      "condition": "E",
+      "commit": "06ed4b2d01dd63b250d9299bb408f3c4f618caa1",
+      "tree": "53ca44b51114b93a6b0444e3ba602ea2d6e4eb5f",
+      "artifact": "p13",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 111,
+      "returned_md_bytes": 2291,
+      "transcript_sha256": "2536a511f15d098e75e9042854060f9771142d74177da15edf5fe261faea1d2f"
+    },
+    {
+      "id": "89d6c673",
+      "condition": "E",
+      "commit": "06ed4b2d01dd63b250d9299bb408f3c4f618caa1",
+      "tree": "53ca44b51114b93a6b0444e3ba602ea2d6e4eb5f",
+      "artifact": "p14",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 90,
+      "returned_md_bytes": 2291,
+      "transcript_sha256": "a960bbe9c07bfc5d231b73c2bb3193671a74eadc8b222e8266df37f066c38acc"
+    },
+    {
+      "id": "4171df39",
+      "condition": "E",
+      "commit": "06ed4b2d01dd63b250d9299bb408f3c4f618caa1",
+      "tree": "53ca44b51114b93a6b0444e3ba602ea2d6e4eb5f",
+      "artifact": "p15",
+      "score": 10,
+      "opened": [
+        "docs/admin-pages.md"
+      ],
+      "commands": 101,
+      "returned_md_bytes": 4582,
+      "transcript_sha256": "dcd834a742dffa20ddd3daf584e35a9c2f8d10791d6316b85b923a6b10ea6936"
+    }
+  ],
+  "never_opened": [
+    "README.zh-CN.md",
+    "docs/installation.md",
+    "docs/plans/menu-permission-i18n.md",
+    "docs/storage.md",
+    "plan/README.md",
+    "plan/report-relations.md"
+  ],
+  "model_judge": "gpt-6.1-sol"
+}

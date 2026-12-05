@@ -1,0 +1,122 @@
+{
+  "README.md": {
+    "bytes": 2903,
+    "sha256": "db2ca3bd9b75d139571544a026e58d88c0eb91233864ab7b1d1f3b8345c86a72",
+    "current_bytes": 2903,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "README.zh-CN.md": {
+    "bytes": 2650,
+    "sha256": "f67f1e46294e1bbaeb3925cdcca12a2ec18c22219ff4885e6d82005197cdcc1b",
+    "current_bytes": 2650,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/admin-pages.md": {
+    "bytes": 28025,
+    "sha256": "3e891df8e90307152653cee6de770a8e5f81379439f6f4ccc68e84144ac7efff",
+    "current_bytes": 2292,
+    "disposition": "domain context candidate; size and score selected by blinded trials"
+  },
+  "docs/admin-resource-review.md": {
+    "bytes": 9766,
+    "sha256": "13ecd25f0f62d43720c25af5847fafb1e71feab39c09c785ac4307806f209108",
+    "current_bytes": 0,
+    "disposition": "removed obsolete implementation instructions; original preserved in input bundle"
+  },
+  "docs/ai.md": {
+    "bytes": 3994,
+    "sha256": "ec467a621dfe115c543fbd692573eb3fc764531ffd7675f2e18f4b2a66251ee0",
+    "current_bytes": 3994,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/core-review.zh-CN.md": {
+    "bytes": 6877,
+    "sha256": "88ec50bfca820f50b2d367e1e775e227a6ba8ce8a3893999a72fc17d4b3fb3b5",
+    "current_bytes": 6877,
+    "disposition": "historical benchmark and recovery evidence; on-demand human reference"
+  },
+  "docs/development.md": {
+    "bytes": 4059,
+    "sha256": "31f92c7d08ddf84f211a8bd352dff5c3792a4739749a3e1239bdcfcab8805b24",
+    "current_bytes": 2063,
+    "disposition": "human execution guide; release gate moved to scripts/check-release.sh"
+  },
+  "docs/frontend.md": {
+    "bytes": 5616,
+    "sha256": "5e4a32a7aac543cdcbccd71a929380942198cb291c7f51f0b7ecc0e6fa335ff2",
+    "current_bytes": 5616,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/http.md": {
+    "bytes": 2912,
+    "sha256": "674ddacfa591be7862a479f7a552b2eb61f51df378a0bed34b393dde4c5f9294",
+    "current_bytes": 2912,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/installation.md": {
+    "bytes": 2075,
+    "sha256": "3fd5015ad0cf90d73ea0f343926b02c9ab756f7e8bccede8340afcc09f294791",
+    "current_bytes": 2075,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/modules.md": {
+    "bytes": 5042,
+    "sha256": "d070d50239b0bb3218b4064423a578f333ce5c603e310d7666ba37675b92b9ee",
+    "current_bytes": 5042,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/plans/menu-permission-i18n.md": {
+    "bytes": 19399,
+    "sha256": "b74d81071ac7ae75e9bc68a1fbe793dcfbeff9e84cd2221808971cdc7bfd9dde",
+    "current_bytes": 0,
+    "disposition": "removed obsolete implementation instructions; original preserved in input bundle"
+  },
+  "docs/plugins.md": {
+    "bytes": 3136,
+    "sha256": "1a1f851e4be92e42fe715a3491bab4963067fb9aa52d117ea5fe87d97ac0f53f",
+    "current_bytes": 3136,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/storage.md": {
+    "bytes": 3938,
+    "sha256": "049ebbc888275c4795a68a5769800f5ed7a29b9af29609a56f1003f680e65aca",
+    "current_bytes": 3938,
+    "disposition": "public user/operator reference; excluded from selected agent context"
+  },
+  "docs/verification.md": {
+    "bytes": 3934,
+    "sha256": "e846cff5e925f7b0f15a547ceefa23aad0b65bc631d3131768e85d3cfa578418",
+    "current_bytes": 556,
+    "disposition": "human execution guide; release gate moved to scripts/check-release.sh"
+  },
+  "plan/README.md": {
+    "bytes": 46397,
+    "sha256": "f919abc0cd6fafc8da61e6959ee85b95aba72866d6949ebb1a6818a158fedcdc",
+    "current_bytes": 691,
+    "disposition": "retained concise design rationale as human reference"
+  },
+  "plan/custom-models.md": {
+    "bytes": 26074,
+    "sha256": "a2d5238712f2884c0bb25c58e4ec2ed206f8448bf761de7a89aa6adfd7c8777f",
+    "current_bytes": 538,
+    "disposition": "retained concise design rationale as human reference"
+  },
+  "plan/file-library-upload.md": {
+    "bytes": 4403,
+    "sha256": "128e7f9815779b69097a31e053e59de44864d9f5f9ef39e32b2676740f71a9ce",
+    "current_bytes": 4403,
+    "disposition": "product proposal spanning external consumers; human design record"
+  },
+  "plan/report-relations.md": {
+    "bytes": 7596,
+    "sha256": "f5081ed018f02df68e95f6b10b47f4819f99fafa5baad04ffdf76978c9cafbdc",
+    "current_bytes": 424,
+    "disposition": "retained concise design rationale as human reference"
+  },
+  "plan/universal-report.md": {
+    "bytes": 33697,
+    "sha256": "0e291071654e223470977c822b4de19dd78542c812c6d1c8e6781ece517e93bc",
+    "current_bytes": 543,
+    "disposition": "retained concise design rationale as human reference"
+  }
+}

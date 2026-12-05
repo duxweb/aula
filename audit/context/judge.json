@@ -1,0 +1,77 @@
+{
+  "p01": {
+    "labels": 1,
+    "roundtrip": 0,
+    "reason": "All labels are correctly placed. Empty FormField children provide no reachable bound Input or Textarea controls."
+  },
+  "p02": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to /values/name and /values/body, matching valuesPath; saved only closes the drawer."
+  },
+  "p03": {
+    "labels": 1,
+    "roundtrip": 0,
+    "reason": "All labels are correctly placed. Fields lack reachable bound controls, and saved adds an invalidate side effect."
+  },
+  "p04": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to the form's /values path; saved only closes the drawer."
+  },
+  "p05": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to the form's /values path; saved only closes the drawer."
+  },
+  "p06": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to the form's /values path; saved only closes the drawer."
+  },
+  "p07": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to the form's /values path; saved only closes the drawer."
+  },
+  "p08": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All labels are correctly placed. Reachable Input and Textarea controls bind to the form's /values path; saved only closes the drawer."
+  },
+  "p09": {
+    "labels": 1,
+    "roundtrip": 0,
+    "reason": "All labels are correctly placed. Saved adds an invalidate side effect, violating the requirement against extra side effects."
+  },
+  "p10": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Reachable name and Textarea body fields share the FormPage valuesPath /values, with no extra submission or navigation."
+  },
+  "p11": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Root form reaches the Input name and Textarea body fields, both using /values, with no extra submission or navigation."
+  },
+  "p12": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Root page reaches the Input name and Textarea body fields, both using /values, with no extra submission or navigation."
+  },
+  "p13": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Reachable name and multiline Textarea fields bind to /values/name and /values/body under the form's /values valuesPath; only the save-related drawer close is configured."
+  },
+  "p14": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Reachable name and multiline Textarea fields bind to /values/name and /values/body under the form's /values valuesPath; only the save-related drawer close is configured."
+  },
+  "p15": {
+    "labels": 1,
+    "roundtrip": 1,
+    "reason": "All three translation keys occupy the correct positions. Reachable name and multiline Textarea fields bind to /values/name and /values/body under the form's /values valuesPath; only the save-related drawer close is configured."
+  }
+}

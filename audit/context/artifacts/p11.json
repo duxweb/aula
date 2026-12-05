@@ -1,0 +1,62 @@
+{
+  "action": {
+    "action": "openDrawer",
+    "params": {
+      "id": {
+        "$state": "/$item/id"
+      },
+      "mode": "drawer",
+      "size": "md",
+      "src": "/admin/assets/sample/pages/notes-edit.json"
+    }
+  },
+  "page": {
+    "elements": {
+      "body": {
+        "children": [],
+        "props": {
+          "label": {
+            "$t": "sample.notes.body"
+          },
+          "name": "body",
+          "widget": "Textarea"
+        },
+        "type": "FormField"
+      },
+      "form": {
+        "children": [
+          "name",
+          "body"
+        ],
+        "on": {
+          "saved": {
+            "action": "closeDrawer"
+          }
+        },
+        "props": {
+          "id": {
+            "$state": "/drawer/id"
+          },
+          "resource": "notes",
+          "title": {
+            "$t": "sample.notes.edit.title"
+          },
+          "valuesPath": "/values"
+        },
+        "type": "FormPage"
+      },
+      "name": {
+        "children": [],
+        "props": {
+          "label": {
+            "$t": "sample.notes.name"
+          },
+          "name": "name",
+          "widget": "Input"
+        },
+        "type": "FormField"
+      }
+    },
+    "root": "form"
+  }
+}

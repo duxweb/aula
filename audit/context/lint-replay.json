@@ -1,0 +1,37 @@
+{
+  "p01.json": [
+    "drawer_id",
+    "form_binding",
+    "form_binding"
+  ],
+  "p02.json": [],
+  "p03.json": [
+    "drawer_id",
+    "form_binding",
+    "form_binding"
+  ],
+  "p04.json": [],
+  "p05.json": [],
+  "p06.json": [],
+  "p07.json": [],
+  "p08.json": [],
+  "p09.json": [
+    "drawer_id",
+    "drawer_mode"
+  ],
+  "p10.json": [
+    "form_binding",
+    "form_binding"
+  ],
+  "p11.json": [
+    "form_binding",
+    "form_binding"
+  ],
+  "p12.json": [
+    "form_binding",
+    "form_binding"
+  ],
+  "p13.json": [],
+  "p14.json": [],
+  "p15.json": []
+}

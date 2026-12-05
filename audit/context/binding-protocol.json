@@ -1,0 +1,9 @@
+{
+  "condition": "E",
+  "document": "docs/admin-pages.md",
+  "bytes": 2292,
+  "sha256": "900a4d6b29af8056fe73b88390ca5d814209ca74c192e26a45667314b2a732ab",
+  "repetitions": 3,
+  "task_and_scoring": "protocol.json, unchanged",
+  "decision": "Apply the +2 median rule in increasing byte size C,D,E,B,A. This last candidate adds the form binding example after seeing D outcomes. Freeze this wording and stop after this test. This adaptive follow-up is specific to this task."
+}

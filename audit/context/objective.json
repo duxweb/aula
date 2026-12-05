@@ -1,0 +1,257 @@
+{
+  "p01": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p02": {
+    "checks": [
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": false,
+      "issues": [
+        {
+          "code": "unrecognized_keys",
+          "path": "/elements/bodyInput/props",
+          "message": "Unrecognized key: \"width\"",
+          "hint": "Check the application catalog and the reported value.",
+          "severity": "error"
+        },
+        {
+          "code": "unrecognized_keys",
+          "path": "/elements/nameInput/props",
+          "message": "Unrecognized key: \"width\"",
+          "hint": "Check the application catalog and the reported value.",
+          "severity": "error"
+        }
+      ]
+    }
+  },
+  "p03": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p04": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p05": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p06": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p07": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p08": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p09": {
+    "checks": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p10": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p11": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p12": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p13": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p14": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  },
+  "p15": {
+    "checks": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "catalog": {
+      "valid": true,
+      "issues": []
+    }
+  }
+}

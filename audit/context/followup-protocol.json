@@ -1,0 +1,9 @@
+{
+  "condition": "D",
+  "document": "docs/admin-pages.md",
+  "bytes": 2041,
+  "sha256": "f3bfdd2579b9af1e156741b1e7c0ec44777f9ca254f9d580b30e97e8db19867f",
+  "repetitions": 3,
+  "task_and_scoring": "protocol.json, unchanged",
+  "decision": "Compare D to C using the original +2 median threshold. Compare original B to D using the same threshold. Post-primary confirmatory rerun on the same task. No new task generalization."
+}
