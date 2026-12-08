@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/duxweb/runa/ai/tool"
@@ -259,6 +260,74 @@ type adminRouteApproval bool
 
 func (adminRouteApproval) ServeHTTP(http.ResponseWriter, *http.Request) {}
 
+type approvalMuxCache struct {
+	mu       sync.RWMutex
+	built    bool
+	count    int
+	first    *route.Route
+	last     *route.Route
+	mux      *http.ServeMux
+	fallback *http.ServeMux
+}
+
+func (kit *Kit) approvalMatchMux() (*http.ServeMux, *http.ServeMux) {
+	routes := kit.routes.Routes()
+	n := len(routes)
+	var first, last *route.Route
+	if n > 0 {
+		first = routes[0]
+		last = routes[n-1]
+	}
+	cache := kit.approvalMux
+	if cache != nil {
+		cache.mu.RLock()
+		if cache.built && cache.count == n && cache.first == first && cache.last == last {
+			mux, fallback := cache.mux, cache.fallback
+			cache.mu.RUnlock()
+			return mux, fallback
+		}
+		cache.mu.RUnlock()
+	}
+
+	mux, fallback := http.NewServeMux(), http.NewServeMux()
+	seenMux := make(map[string]struct{}, n)
+	seenFallback := make(map[string]struct{}, 8)
+	for _, r := range routes {
+		if r == nil || !strings.HasPrefix(r.Path, adminAPIPrefix) {
+			continue
+		}
+		pattern := r.Path
+		if r.Method != "ANY" {
+			pattern = r.Method + " " + r.Path
+		}
+		if r.FallbackRoute {
+			if _, dup := seenFallback[pattern]; dup {
+				continue
+			}
+			seenFallback[pattern] = struct{}{}
+			fallback.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+			continue
+		}
+		if _, dup := seenMux[pattern]; dup {
+			continue
+		}
+		seenMux[pattern] = struct{}{}
+		mux.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+	}
+
+	if cache != nil {
+		cache.mu.Lock()
+		cache.built = true
+		cache.count = n
+		cache.first = first
+		cache.last = last
+		cache.mux = mux
+		cache.fallback = fallback
+		cache.mu.Unlock()
+	}
+	return mux, fallback
+}
+
 // ToolRequiresApproval checks the module's declaration for a tool call, including
 // the target HTTP route when the model uses the generic back-office API tool.
 func (kit *Kit) ToolRequiresApproval(name string, arguments json.RawMessage) bool {
@@ -285,21 +354,7 @@ func (kit *Kit) ToolRequiresApproval(name string, arguments json.RawMessage) boo
 	}
 	// Runa routes use net/http patterns. Use the same matcher for wildcard IDs
 	// and escaped paths as the HTTP dispatch that follows approval.
-	mux, fallback := http.NewServeMux(), http.NewServeMux()
-	for _, r := range kit.routes.Routes() {
-		if !strings.HasPrefix(r.Path, adminAPIPrefix) || (r.Method != req.Method && r.Method != "ANY") {
-			continue
-		}
-		router := mux
-		if r.FallbackRoute {
-			router = fallback
-		}
-		pattern := r.Path
-		if r.Method != "ANY" {
-			pattern = r.Method + " " + r.Path
-		}
-		router.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
-	}
+	mux, fallback := kit.approvalMatchMux()
 	handler, pattern := mux.Handler(req)
 	if pattern == "" {
 		handler, _ = fallback.Handler(req)

@@ -60,6 +60,7 @@ type Kit struct {
 	resources      *resourceRegistry
 	dataScopes     *dataScopeRegistry
 	branding       *brandingCache
+	approvalMux    *approvalMuxCache
 	dbExtensions   []setup.DatabaseExtension
 	restart        *restartSignal
 	schema         *schemaRegistry
@@ -113,6 +114,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		resources:          &resourceRegistry{items: map[string]ResourceDefinition{}},
 		dataScopes:         &dataScopeRegistry{items: map[string]dataScopeResource{}},
 		branding:           &brandingCache{},
+		approvalMux:        &approvalMuxCache{},
 		restart:            &restartSignal{requests: make(chan struct{}, 1)},
 		schema:             &schemaRegistry{locker: locker},
 		realtime:           newRealtimeHub(),
