@@ -1,7 +1,10 @@
 name: CI
 
 on:
-  # Enable push/pull_request triggers once duxweb/runa and duxweb/oro tags are published and go.sum is tidied.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
