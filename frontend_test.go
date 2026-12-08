@@ -515,3 +515,54 @@ func TestManifestCustomHomeConfigAndSiteSettingOverride(t *testing.T) {
 		t.Fatalf("fallback app.home = %v, want /system/files", doc["app"].(map[string]any)["home"])
 	}
 }
+
+func TestPageRouteExplicitPermissionGating(t *testing.T) {
+	app := aula.New()
+	if err := app.Kit().PageRegistry().Add(aula.PageRoute{
+		Name:       "ai.usage.logs",
+		Permission: "ai.usage.list",
+		Path:       "/ai/usage-logs",
+		Module:     "pages/usage-logs.js",
+		Title:      "Call logs",
+		Owner:      "ai",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Kit().MenuRegistry().Add(menu.Preset("ai.usage.logs").Icon("activity-01").Sort(10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	denied, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routes := denied["routes"].([]map[string]any); len(routes) != 0 {
+		t.Fatalf("expected page with explicit Permission to be hidden when denied, got %#v", routes)
+	}
+	if nav := denied["menu"].([]map[string]any); len(nav) != 0 {
+		t.Fatalf("expected menu with explicit Permission to be hidden when denied, got %#v", nav)
+	}
+
+	allowed, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(p string) bool { return p == "ai.usage.list" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := allowed["routes"].([]map[string]any)
+	// First route is the root redirect to /ai/usage-logs, second is ai.usage.logs itself.
+	var found map[string]any
+	for _, r := range routes {
+		if r["name"] == "ai.usage.logs" {
+			found = r
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected ai.usage.logs route when ai.usage.list granted, got %#v", routes)
+	}
+	if got, _ := found["access"].(map[string]string); got["resource"] != "ai.usage" || got["action"] != "list" {
+		t.Fatalf("unexpected access metadata: %#v", found["access"])
+	}
+}

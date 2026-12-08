@@ -22,6 +22,9 @@ type PageRoute struct {
 	Title    string `json:"title,omitempty"`
 	TitleKey string `json:"title_key,omitempty"`
 	Icon     string `json:"icon,omitempty"`
+	// Permission overrides Name as the permission ID gating this page in the
+	// frontend manifest when the page has no matching API route of the same name.
+	Permission string `json:"permission,omitempty"`
 	// Owner is the module whose assets hold the source.
 	Owner string `json:"owner,omitempty"`
 }

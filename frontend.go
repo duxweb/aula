@@ -415,14 +415,19 @@ func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, node
 		}
 		installing = state != setup.Ready
 	}
-	allowed := func(name string) bool { return !permissioned[name] || can == nil || can(name) }
 	pages := map[string]menu.PageRoute{}
 	routes := make([]map[string]any, 0)
 	pageList := kit.pages.List()
 	for _, page := range pageList {
 		// The installer is the whole admin until installation completes, and
 		// is absent afterwards.
-		if (page.Owner == "install") != installing || !allowed(page.Name) {
+		permName := strings.TrimSpace(page.Permission)
+		explicitPerm := permName != ""
+		if !explicitPerm {
+			permName = page.Name
+		}
+		requiresPerm := explicitPerm || permissioned[permName]
+		if (page.Owner == "install") != installing || (requiresPerm && can != nil && !can(permName)) {
 			continue
 		}
 		page.Path = page.FrontendPath()
@@ -439,8 +444,8 @@ func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, node
 		if installing {
 			item["public"] = true
 		}
-		if permissioned[page.Name] {
-			item["access"] = splitPermission(page.Name)
+		if requiresPerm {
+			item["access"] = splitPermission(permName)
 		}
 		routes = append(routes, item)
 	}
