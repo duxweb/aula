@@ -14,7 +14,8 @@ Install the full chain in one command via `npx skills add duxweb/aula`. Route sp
 | Task | Skill |
 | :--- | :--- |
 | Module architecture, `Kit` wiring, permissions, menus, i18n, `aula` CLI, `aulatest` | **`aula`** (this skill) |
-| Admin list/search/form/modal/drawer pages (JSON Specs & JS modules) + `lumi-check` | **`aula-ui`** |
+| Aula Admin UI layout, FilterBar, overlays, typography, components, JS module pages | **`aula-ui`** |
+| Native json-render JSON Specs (`$state`/`Query`/`submitForm`), Catalog/Registry, `lumi-check` | **`lumi`** |
 | Database models, generic queries, relations, pagination, streaming, transactions, encryption | **`oro`** |
 | HTTP router, middleware, queues, schedules, auth/RBAC, AI, capability drivers | **`runa`** |
 

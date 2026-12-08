@@ -7,22 +7,16 @@ description: Design, build, validate, and review Aula / Lumi Admin pages (JSON s
 
 Follow these rules strictly whenever creating, editing, or reviewing any Aula / Lumi Admin page (JSON Spec or JS module page).
 
-## 1. Look Up & Validate with `lumi-check` (Never Guess Props)
+## 1. Look Up & Validate with `lumi-check`
 
-Before authoring or editing any JSON Spec (`pages/*.json` or `settings/*.json`), look up real Catalog components and actions with `@duxweb/lumi-check`:
+Use the companion **`lumi`** skill for native json-render Spec syntax (`$state`, `$bindState`, `Query`, `submitForm`) and custom Catalog/Registry authoring. Before writing or editing any JSON page (`pages/*.json` or `settings/*.json`), look up real Catalog props and validate with `@duxweb/lumi-check`:
 
 ```sh
-# List all components and actions in the default Lumi Admin Catalog
-npx -y @duxweb/lumi-check catalog
-# Inspect one component's JSON Schema props, slots, and events
-npx -y @duxweb/lumi-check describe Table
-# Inspect one action (including built-ins like setState / submitForm) with params schema
-npx -y @duxweb/lumi-check catalog --kind actions --name submitForm
-# Validate a JSON Spec, manifest, theme, or base config
+npx -y @duxweb/lumi-check describe <Component>
 npx -y @duxweb/lumi-check pages/<page>.json --kind spec --json
 ```
 
-Tip: In a local workspace with `dux-js` checked out, set `AULA_LUMI_CHECK=/path/to/dux-js/packages/check/dist/cli.js` (or `aulatest.CheckModule` auto-discovers `dux-js/packages/check/dist/cli.js`).
+In a local workspace with `dux-js` checked out, `aulatest.CheckModule` auto-discovers `dux-js/packages/check/dist/cli.js` (or set `AULA_LUMI_CHECK`).
 
 ## 2. List & Search Pages — Strictly Two Layouts Only
 

@@ -132,7 +132,7 @@ go run . serve
 
 ### AI Agent Skills
 
-一键安装完整的 Aula 全栈 Skills 链路（`aula`、`aula-ui`、`oro`、`runa`）：
+一键安装完整的 Aula 全栈 Skills 链路（`aula`、`aula-ui`、`lumi`、`oro`、`runa`）：
 
 ```sh
 npx skills add duxweb/aula

@@ -132,7 +132,7 @@ go run . serve
 
 ### AI Agent Skills
 
-Install the complete Aula full-stack skills chain (`aula`, `aula-ui`, `oro`, `runa`) in one command:
+Install the complete Aula full-stack skills chain (`aula`, `aula-ui`, `lumi`, `oro`, `runa`) in one command:
 
 ```sh
 npx skills add duxweb/aula
