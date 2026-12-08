@@ -33,7 +33,7 @@
 1. **开箱即用 · 全栈整合** — 集成标准化管理后台与高性能 **[Runa](https://github.com/duxweb/runa)** Go 微内核、**[Oro](https://github.com/duxweb/oro)** 泛型 ORM 以及免编译 **[Lumi](https://github.com/duxweb/lumi)** React 管理端（`4.8 MB`），无需前端构建链即可直接运行。
 2. **现代化 AI Agent 后台** — AI Agent 深度融合在管理后台中，内置受 RBAC 权限管控的 MCP 工具目录、UI 桥接与敏感操作审批流——后台的查询、筛选、表单与运维**全部都可以让 AI 帮你安全操作**。
 3. **路由即文档 · 全自动化** — 写好 Go 路由（`kit.Admin()` / `kit.API()`）即自动生成管理端与对外 API 两套 OpenAPI 3.1 交互文档（`/api/admin/docs`、`/api/docs`），并自动驱动后台 RBAC 权限树与对外 API 路由授权树（`kit.APIRoutes()`）。
-4. **JSON 写页面 · 无需编译** — 基于 Lumi **141 个原生组件与 24 个动作引擎**，用声明式 JSON 编排表格、筛选栏、弹窗、抽屉、图表与设置页，零 Vite/Webpack 配置；复杂交互也可按需挂接自定义 JS。
+4. **JSON 写页面 · 无需编译** — 基于 Lumi **141 个原生组件与 24 个动作引擎**的标准化 Schema 声明式编排页面，免前端编译构建，AI 生成界面统一不漂移并大幅节省开发 Token；复杂交互可按需扩展自定义 JS。
 5. **高内聚模块化架构** — 按依赖拓扑排序的 Go 业务模块体系，自包含路由、菜单、RBAC 权限、多语言、静态资源、通用多域统计（`kit.Stats()`）与 Ed25519 签名进程插件。
 6. **AI 帮你开发 · 官方 Skills 全链路** — 一键安装 `npx skills add duxweb/aula`，把全栈开发规范、141 个组件目录与 `lumi-check` 校验直接装进 AI 编程助手，让 AI 从建表、写接口到画 JSON 页面一次写对。
 
