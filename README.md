@@ -47,10 +47,10 @@ Requires **Go 1.27+**. Zero Node.js build setup needed.
 
 ```bash
 git clone https://github.com/duxweb/aula-starter.git && cd aula-starter
-AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .
+go run .
 ```
 
-Open `http://localhost:8080/install` (or `/admin`), enter your `AULA_INSTALL_TOKEN` to complete the visual database & admin setup wizard, then enter `/admin`, `/api/admin/docs`, and the built-in AI Agent.
+Open `http://localhost:8080/install` (or `/admin`) to complete the visual database & admin setup wizard, then enter `/admin`, `/api/admin/docs`, and the built-in AI Agent.
 
 ### Option 2 — Embed Aula in Any Go Project
 

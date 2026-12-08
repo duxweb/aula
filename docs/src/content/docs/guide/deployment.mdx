@@ -7,13 +7,7 @@ Aula ships as a single self-contained Go binary with an embedded Lumi Admin UI a
 
 ## First-Run Setup Wizard
 
-When `aula.WithSetup(aula.SetupConfig{Root: root})` is paired with the `aula-modules/install` module (wired by default in `aula-starter`) and `storage/install.lock` does not exist yet, `/install` serves the visual wizard to configure the database and initial administrator account.
-
-Set `AULA_INSTALL_TOKEN` before first boot to protect `/install` against unauthorized initialization:
-
-```bash
-AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" ./dist/aula serve
-```
+When `aula.WithSetup(aula.SetupConfig{Root: root})` is paired with the `aula-modules/install` module (wired by default in `aula-starter`) and `storage/install.lock` does not exist yet, `/install` serves the visual wizard to configure the database and initial administrator account. Once `config/database.toml` and `storage/install.lock` are written, `/install` redirects to `/admin` and all installer write endpoints return `404`.
 
 ### Database Preparation
 

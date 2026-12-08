@@ -7,13 +7,7 @@ Aula 以内嵌 Lumi Admin 界面的单一 Go 二进制文件交付，并自带�
 
 ## 首次安装向导
 
-当 `aula.WithSetup(aula.SetupConfig{Root: root})` 与 `aula-modules/install` 模块配合启用（`aula-starter` 已默认装配）且 `storage/install.lock` 尚不存在时，`/install` 会开放可视化安装向导，用于配置数据库与初始管理员账号。
-
-首次启动前请设置 `AULA_INSTALL_TOKEN`，防止 `/install` 被未授权访问：
-
-```bash
-AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" ./dist/aula serve
-```
+当 `aula.WithSetup(aula.SetupConfig{Root: root})` 与 `aula-modules/install` 模块配合启用（`aula-starter` 已默认装配）且 `storage/install.lock` 尚不存在时，`/install` 会开放可视化安装向导，用于配置数据库与初始管理员账号。完成初始化并生成 `config/database.toml` 与 `storage/install.lock` 后，`/install` 会自动跳转 `/admin`，所有安装写入接口均返回 `404`。
 
 ### 数据库自动准备
 

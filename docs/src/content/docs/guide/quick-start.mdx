@@ -18,10 +18,10 @@ For production applications, clone `aula-starter`. It wires Runa providers, the 
 ```bash
 git clone https://github.com/duxweb/aula-starter.git my-app
 cd my-app
-AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .
+go run .
 ```
 
-Open `http://127.0.0.1:8080/install` and enter the `AULA_INSTALL_TOKEN` value to finish first-run database and admin account setup.
+Open `http://127.0.0.1:8080/install` to finish first-run database and admin account setup.
 
 ### Project Layout
 
@@ -116,7 +116,6 @@ The `aula` runtime reads a small set of core variables; `aula-starter` wires add
 | `AULA_LUMI_CHECK` | `aula` runtime | *(auto)* | Explicit path to the `lumi-check` CLI binary |
 | `AULA_ADDR` | `aula-starter` | `:8080` | HTTP listen address (`host:port`) |
 | `AULA_ROOT` | `aula-starter` | `.` | Project root for `config/`, `storage/`, and `plugins/` |
-| `AULA_INSTALL_TOKEN` | `aula-starter` | *(empty)* | Required one-time token protecting `/install` before `storage/install.lock` exists |
 | `AULA_FRONTEND_DIR` | `aula-starter` | *(empty)* | Override embedded Lumi shell with a local build directory |
 | `AULA_FRONTEND_URL` | `aula-starter` | *(empty)* | Proxy `/admin` to a running frontend dev server |
 

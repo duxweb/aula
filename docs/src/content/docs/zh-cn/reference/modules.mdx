@@ -39,7 +39,7 @@ func modules() []aula.Module {
 | 模块 | Go 导入路径 | 核心职责与管理端页面 | 公开契约 |
 | :--- | :--- | :--- | :--- |
 | **`system`** | `github.com/duxweb/aula-modules/system` | 仪表盘、RBAC（`administrators`、`roles`、`departments`）、API 授权（`/system/api-apps`，AES-256-GCM 凭据加密与 `system_stats`）、双栏文件库（`files.js`）、菜单、字典、多语言、通知、队列、定时任务、存储、日志与系统设置 | `system/contract` |
-| **`install`** | `github.com/duxweb/aula-modules/install` | 独立 `/install` 安装向导（`POST /api/admin/install/{database,complete}`），受高熵 `AULA_INSTALL_TOKEN` Bearer 防护（默认拒绝 `403`，安装完成后持久化锁定） | — |
+| **`install`** | `github.com/duxweb/aula-modules/install` | 独立 `/install` 安装向导（`POST /api/admin/install/{database,complete}`），安装完成生成 `storage/install.lock` 后持久化锁定 | — |
 | **`ai`** | `github.com/duxweb/aula-modules/ai` | 服务商、对话/嵌入模型、助手、服务端权威会话、技能、出站 MCP 服务器（`/ai/mcp-servers`）、搜索引擎、外部 API 密钥（`/ai/api-keys`、`/api/v1/*`、`/api/ai/v1/*`）、SQL 优先 `UsageStats`、工具审计日志与原子 `used_tokens` 配额 | `ai/contract` |
 | **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | 知识库（`index.js`）、文档（`documents.js`）、分块抽屉（`chunks-drawer.js`）、检索与日志（`search.js`）；Bleve + GSE 混合索引、`ReconcileDocumentIndex` 对账、异步 `knowledge` 队列（`?async=1`）、SHA-256 去重与定时 URL 同步 | `knowledge/contract` |
 | **`data`** | `github.com/duxweb/aula-modules/data` | 自定义内容集合（`/data/collections`、`/data/collections/builder`）与公开表单、通用报表（`/data/reports`、`/data/reports/v/:slug`，16 槽位 LRU 快照缓存）、游标导出任务（`/data/exports`） | — |

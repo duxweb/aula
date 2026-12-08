@@ -18,10 +18,10 @@ Aula 将 **Runa**（微内核 HTTP/DI 框架）、**Oro**（Go 1.27+ 泛型 ORM�
 ```bash
 git clone https://github.com/duxweb/aula-starter.git my-app
 cd my-app
-AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .
+go run .
 ```
 
-打开浏览器访问 `http://127.0.0.1:8080/install`，输入 `AULA_INSTALL_TOKEN` 即可完成首次数据库与管理员账号初始化。
+打开浏览器访问 `http://127.0.0.1:8080/install` 即可完成首次数据库与管理员账号初始化。
 
 ### 目录结构
 
@@ -116,7 +116,6 @@ table_prefix = ""
 | `AULA_LUMI_CHECK` | `aula` 运行时 | *（自动）* | 手动指定 `lumi-check` 可执行文件路径 |
 | `AULA_ADDR` | `aula-starter` | `:8080` | HTTP 监听地址（`host:port`） |
 | `AULA_ROOT` | `aula-starter` | `.` | 项目根目录，用于定位 `config/`、`storage/` 与 `plugins/` |
-| `AULA_INSTALL_TOKEN` | `aula-starter` | *（空）* | 首次安装向导 `/install` 的保护令牌（生成 `install.lock` 前必需） |
 | `AULA_FRONTEND_DIR` | `aula-starter` | *（空）* | 使用本地前端构建目录覆盖内嵌 Lumi 外壳 |
 | `AULA_FRONTEND_URL` | `aula-starter` | *（空）* | 将 `/admin` 反向代理到本地前端开发服务器 |
 
