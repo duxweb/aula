@@ -1,0 +1,98 @@
+---
+const { entry, route } = Astro.props;
+const lang = route?.lang ?? 'en';
+const hero = entry.data.hero ?? {};
+const home = entry.data.home ?? {};
+const isZh = (lang || '').toLowerCase().startsWith('zh');
+
+const eyebrow = home.eyebrow ?? 'Aula';
+const badge = home.badge ?? 'Go 1.27+';
+const title = hero?.title ?? entry.data.title;
+const tagline = hero?.tagline ?? '';
+const actions = hero?.actions ?? [];
+const pills = home.pills ?? [];
+
+const demoUrl = 'https://duxweb.github.io/lumi/demo/';
+const ui = isZh
+  ? {
+      open: '新窗口全屏打开 ↗',
+      iframeTitle: 'Aula / Lumi 真实管理后台在线演示',
+      caption: '内置 Lumi 免编译管理端实时演示，无需登录，可直接体验菜单、表格、明暗主题与 AI 助手。',
+    }
+  : {
+      open: 'Open Fullscreen ↗',
+      iframeTitle: 'Aula / Lumi Live Admin Demo',
+      caption: 'Live embedded Lumi zero-build admin — no login required, explore menus, CRUD tables, themes, and AI assistant directly.',
+    };
+---
+
+<div class="oro-home-hero not-content">
+  <div class="oro-hero__content">
+    <div class="oro-hero__eyebrow-row">
+      {eyebrow && <p class="oro-hero__eyebrow">{eyebrow}</p>}
+      {badge && <span class="oro-hero__badge">{badge}</span>}
+    </div>
+
+    <h1 class="oro-hero__title" set:html={title} />
+    {tagline && <p class="oro-hero__tagline" set:html={tagline} />}
+
+    {actions.length > 0 && (
+      <div class="oro-hero__actions">
+        {actions.map((action) => (
+          <a
+            href={action.link}
+            class={`dux-btn ${action.variant === 'primary' ? 'dux-btn--primary' : 'dux-btn--ghost'}`}
+            {...action.attrs}
+          >
+            <span>{action.text}</span>
+            {action.variant === 'primary' && <span aria-hidden="true" class="dux-btn__arrow">→</span>}
+          </a>
+        ))}
+      </div>
+    )}
+
+    {pills.length > 0 && (
+      <ul class="oro-hero__pills">
+        {pills.map((pill) => (
+          <li class="oro-hero__pill">
+            <span class="oro-hero__pill-mark" aria-hidden="true">✓</span>
+            {pill}
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
+
+  <div class="aula-preview-wrap">
+    <div class="aula-preview">
+      <div class="aula-preview__chrome">
+        <span class="aula-preview__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <a class="aula-preview__url" href={demoUrl} target="_blank" rel="noopener noreferrer">{demoUrl}</a>
+        <a class="aula-preview__open" href={demoUrl} target="_blank" rel="noopener noreferrer">{ui.open}</a>
+      </div>
+      <iframe
+        class="aula-preview__frame"
+        src={demoUrl}
+        title={ui.iframeTitle}
+        loading="eager"
+        referrerpolicy="no-referrer-when-downgrade"
+      />
+    </div>
+    <p class="aula-preview__caption">{ui.caption}</p>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('.dux-copy').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.dataset.copy ?? '';
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        return;
+      }
+      btn.classList.add('is-copied');
+      window.setTimeout(() => btn.classList.remove('is-copied'), 1500);
+    });
+  });
+</script>

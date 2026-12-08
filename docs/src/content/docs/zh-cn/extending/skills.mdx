@@ -1,0 +1,107 @@
+---
+title: AI Agent Skills 与 Lumi 校验
+description: 一键安装 5 技能全栈 Aula Agent Skills 链路，遵循 141 组件与 24 动作 Lumi Catalog 规范，并通过 @duxweb/lumi-check 自动校验 JSON 页面。
+---
+
+Aula 提供官方全栈 **Agent Skills** 技能链，让 AI 编程助手（Claude Code、Cursor、Codex、Antigravity 及其他 Agent Skills 客户端）开箱即遵循 Aula 的模块边界、ORM 约定、HTTP/RBAC 契约与 Lumi 后台设计规范。
+
+## 一键安装
+
+单条命令即可安装完整 5 技能链：
+
+```sh
+npx skills add duxweb/aula
+```
+
+### 5 技能全栈分工
+
+| 技能 | 负责领域与规则 |
+| --- | --- |
+| **`aula`** | 模块架构、`Kit` 装配（`Admin`、`API`、`Web`、`Stats`、`Assets`）、权限、菜单、国际化、`aula` CLI 与 `aulatest.CheckModule` |
+| **`aula-ui`** | Aula 后台布局规范、两级 `FilterBar`、弹窗/抽屉容器、单色排版守则、公共 Tailwind 白名单与 JS 模块页规范 |
+| **`lumi`** | 原生 `json-render` JSON Spec（`$state`、`$bindState`、`Query`、`submitForm`）、141 组件与 24 动作 Catalog 及 `@duxweb/lumi-check` |
+| **`oro`** | Go 1.27+ 泛型 ORM 模型（`oro.Model`、`Define`）、查询、关联、分页、流式读取、事务与字段加密 |
+| **`runa`** | 微内核 HTTP 路由、中间件、CRUD 资源、队列、定时任务、认证/RBAC、AI/RAG 与能力驱动 |
+
+## JSON 优先决策阶梯
+
+编写后台页面时，`aula-ui` 与 `lumi` 强制遵循三层阶梯：
+
+1. **优先纯 JSON Spec（`pages/*.json`）**：优先使用 Lumi 类型化 Catalog 组件构建列表、表单、详情、仪表盘与设置页；只要存在原生专用组件，**绝不退回到普通文本 `Input`**。
+2. **其次 JS 模块页（`pages/*.js`）**：仅在 JSON Spec 无法表达复杂交互编排（如拖拽画布、实时流式交互、多步骤可视化构建器）时，才使用 `@duxweb/lumi-admin` / `@duxweb/lumi-ui` 编写 JS 模块页。
+3. **最后自定义 React 组件**：仅当 141 个内置组件与 JS 模块页均无法覆盖时，再注册自定义 React Catalog/Registry 组件。Zod 定义必须放在无 React 依赖的 `/catalog` 子路径中，以便 `@duxweb/lumi-check` 直接校验。
+
+## 强制原生字段 → 组件映射
+
+以下字段类型必须使用对应的原生 Lumi Catalog 组件，禁止使用普通文本输入框或原始 JSON 文本域替代：
+
+| 数据 / 字段类型 | 强制使用的 JSON 组件 | 说明 |
+| --- | --- | --- |
+| 日期（`YYYY-MM-DD`） | `DatePicker`（`clearable: true`） | 禁止使用带 `"YYYY-MM-DD"` 占位符的普通文本输入框 |
+| 日期时间 / 时间 / 区间 | `DateTimePicker` / `TimePicker` / `DateRangePicker` | 使用原生日历与时间选择器 |
+| 数字 / 配额 / 排序 | `NumberInput`（`min`、`max`、`step`） | 禁止使用普通文本输入框 |
+| 布尔开关 | `Switch`（绑定 `value`，**不是** `checked`） | 外层包裹 `FormField`（说明文字属性为 `help`，**不是** `description`） |
+| 字符串数组（Origin、IP、标签） | `TagsInput`（绑定 `string[]`） | 回车新增标签、退格删除，禁止手输逗号分隔文本 |
+| 路由 / 权限 / 树形多选 | `TreeSelect`（`multiple`、`checkable`、`checkStrategy: "leaf"`、`source`） | 直接复用后端路由/权限树数据源 |
+| 单层级选择（部门、分类） | `Cascader` | 禁止用 `" / "` 扁平拼接后放进 `Select` |
+| 结构化对象数组 | `Repeater` | 禁止使用原始 JSON `Textarea` |
+| 小枚举（≤ 6 项） | `Segmented` / `RadioGroup` / `TagSelect` | 超过 6 项或远程拉取选项使用 `Select` / `MultiSelect` |
+| 图标 / 颜色 / 头像 / 文件 | `IconPicker` / `ColorPicker` / `ColorSwatches` / `AvatarPicker` / `Upload` | `IconPicker` 与 `ColorSwatches` 各自独占整行 |
+| 富文本 / Markdown / 代码 | `RichText` / `Markdown` / `CodeEditor` | 使用专用编辑器组件 |
+
+## 141 组件与 24 动作 Lumi Catalog 总览
+
+JSON Catalog 中所有组件类型均省略 `Lumi` 前缀（例如 `DatePicker`、`TreeSelect`、`ListPage`）：
+
+- **页面壳与布局（20）**：`Page`、`PageHeader`、`PageFrame`、`ListPage`、`FormPage`、`DetailPage`、`DashboardPage`、`SettingsPage`、`SettingsForm`、`AgentWorkspace`、`Card`、`Stack`、`Grid`、`Tabs`、`Accordion`、`ScrollArea`、`Separator`、`Fragment`、`Include`、`Example`
+- **表单输入与选择器（44）**：
+  - *文本 / 代码 / 富文本*：`Input`、`Textarea`、`RichText`、`Markdown`、`CodeEditor`、`InputOTP`、`InlineEdit`、`AutoComplete`、`Mention`
+  - *数值与刻度*：`NumberInput`、`Slider`、`Rating`
+  - *日期与时间*：`DatePicker`、`TimePicker`、`DateTimePicker`、`DateRangePicker`、`Calendar`、`ScheduleCalendar`
+  - *选项与标签*：`Select`、`MultiSelect`、`Switch`、`Checkbox`、`CheckboxGroup`、`CheckboxCards`、`RadioGroup`、`RadioCards`、`Segmented`、`Listbox`、`TagSelect`、`TagsInput`、`Transfer`、`RecordPicker`
+  - *树与层级*：`Tree`、`TreeSelect`、`TreeFilter`、`Cascader`、`CascaderPanel`
+  - *媒体与视觉*：`Upload`、`AvatarPicker`、`IconPicker`、`ColorPicker`、`ColorSwatches`、`SignaturePad`
+  - *表单容器与筛选*：`Form`、`FormField`、`Repeater`、`RepeaterRow`、`SkuEditor`、`Filters`、`FilterBar`
+- **数据展示、媒体与图表（38）**：`Table`、`DataGrid`、`DescriptionList`、`Pagination`、`RecordList`、`Article`、`Kanban`、`Timeline`、`ActivityFeed`、`AuditLog`、`Pipeline`、`MetricCard`、`StatStrip`、`DashboardCard`、`Chart`、`BarChart`、`MatrixChart`、`Heatmap`、`ProportionList`、`FunnelChart`、`Badge`、`Tag`、`TagGroup`、`Avatar`、`AvatarGroup`、`Progress`、`Heading`、`Text`、`Prose`、`Html`、`CodeBlock`、`Kbd`、`Icon`、`Image`、`ImageGrid`、`Lightbox`、`Carousel`、`Iframe`、`Frame`
+- **浮层、导航与反馈（15）**：`Button`、`Dialog`、`Drawer`、`Popover`、`Popconfirm`、`Tooltip`、`Menu`、`Alert`、`Empty`、`EmptyState`、`Skeleton`、`Spinner`、`Loading`、`Breadcrumb`、`Stepper`
+- **数据、权限与 AI 智能体（16）**：`Query`、`CanAccess`、`AgentSession`、`ChatThread`、`PromptInput`、`ChatMessage`、`MessageActions`、`Thinking`、`ToolCall`、`Approval`、`AgentQuestion`、`AgentPlan`、`ChangeDiff`、`ContextChips`、`AgentMentionPicker`、`AgentSessionList`、`AssistantContext`
+- **Catalog 动作（20）**：`login`、`logout`、`request`、`create`、`update`、`delete`、`invalidate`、`toast`、`notify`、`closeNotice`、`exportList`、`importList`、`submitForm`、`agentSend`、`agentStop`、`agentRetry`、`agentEvent`、`navigate`、`openDrawer`、`closeDrawer`
+- **内置状态动作（4）**：`setState`、`pushState`、`removeState`、`validateForm`
+
+### 核心 UI 守则
+
+- **仅允许两种列表布局**：统一使用 `ListPage` / `LumiListPage`——顶部两级 `FilterBar`（常用筛选项设 `primary: true`，高级面板内 ≤ 6 项枚举用 `chips`），或原生 `aside` 左侧树/工作台栏；禁止手写自定义双栏 CSS Grid。
+- **表单浮层规范**：约 5 个以内短字段用弹窗（`mode: "modal"`），更大表单或含多行文本框用抽屉（`mode: "drawer"`），长内容使用独立页面路由（`Resource.Route`）。弹窗/抽屉内控件一律使用默认 `md` 尺寸与 `100%` 宽度。
+- **单色壳体与排版**：色彩仅表达状态；单视图只保留一个实心主按钮；导航、标签、按钮、表头等非正文元素保持 `font-normal`（400）；禁止使用 `.text-body`（正文用 `text-sm text-foreground`，弱化信息用 `text-caption text-muted-foreground`）；标签页不放计数；所有界面文案使用 `{ "$t": "key" }` 或 `t('key', 'fallback')` 并保持 `en-US.json` / `zh-CN.json` 100% 键对齐。
+
+## 使用 `@duxweb/lumi-check` 校验
+
+编写前查询组件精确 Schema，提交前执行严格校验：
+
+```sh
+# 列出所有内置组件或动作
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+
+# 查看单个组件的精确属性、插槽与事件 Schema
+npx -y @duxweb/lumi-check describe DatePicker
+
+# 查看单个动作的参数 Schema
+npx -y @duxweb/lumi-check catalog --kind actions --name invalidate
+
+# 校验 JSON Spec、清单、主题与配置文件
+npx -y @duxweb/lumi-check pages/<page>.json --kind spec --json
+npx -y @duxweb/lumi-check manifest.json --kind manifest --json
+npx -y @duxweb/lumi-check theme.json --kind theme --json
+npx -y @duxweb/lumi-check config.json --kind config --json
+```
+
+退出码含义：`0` = 校验通过，`1` = Schema 或契约违规，`2` = 文件或 Catalog 加载错误。
+
+在 Go 测试中，`aulatest.CheckModule` 会自动对模块内所有 `pages/*.json` 与 `settings/*.json` 执行 `@duxweb/lumi-check`，按顺序探测 `AULA_LUMI_CHECK` 环境变量、`PATH` 中的 `lumi-check`、本地 `dux-js/packages/check/dist/cli.js` 或 `npx --yes @duxweb/lumi-check`。
+
+## 相关文档
+
+- [开发与验证指南](/aula/zh-cn/reference/development/)
+- [官方模块与 Starter](/aula/zh-cn/ecosystem/modules/)
+- [AI、知识库与 MCP](/aula/zh-cn/extending/ai/)

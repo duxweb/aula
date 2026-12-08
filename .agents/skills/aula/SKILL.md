@@ -46,13 +46,29 @@ Every Aula module lives in its own Go module directory with strict boundaries:
 - **No handler logic in `module.go`**: Register HTTP endpoints and CRUD resources inside `admin/`, `api/`, or `web/`.
 - **Clean boundaries**: `internal/service/` must not import `runa/route`; `admin/`/`api/` must not import the module root package; `contract/` must not depend on its own module implementation.
 
-## 3. Core `Kit` APIs & Unified i18n
+## 3. Core `Kit` APIs, Routes, Stats & Unified i18n
 
-- **Routes & Resources**: `kit.Admin()`, `kit.Web()`, `kit.RouteRegistry()`, `kit.Permissions().Resource(...)`, `kit.Menus()`, `kit.Pages().Add(...)`.
+- **Three Route Groups (strict separation)**:
+  - **`kit.Admin()`** (`/api/admin`): Back-office APIs protected by administrator auth + RBAC route-name permissions + Admin OpenAPI (`aula.OpenAPIConfig()` -> `/api/admin/openapi.json` & `/api/admin/docs`).
+    - Every admin route **MUST** declare `.Summary(...)` and `.Schema(route.TypedSchema[In, Out]())` (enforced by OpenAPI schema tests).
+    - Every custom non-CRUD action (anything besides `list`/`show`/`create`/`edit`/`delete`) **MUST** declare `.Meta("labelKey", "<module>.action.<name>")` (or `.SkipPermission()` if helper lookup like `/routes`).
+  - **`kit.API()`** (`/api`): Universal public/client APIs for Web, MiniProgram, mobile App, and server clients (`docs/src/content/docs/core/api-and-stats.mdx`).
+    - Independent OpenAPI via `aula.APIOpenAPIConfig()` (`/api/openapi.json` & `/api/docs`), with CORS preflight pre-configured for `X-App-*` headers and `X-RateLimit-*` exposed headers.
+    - Unified HMAC-SHA256 signing (`X-App-Key`, `X-Timestamp`, `X-Nonce`, `X-Signature`; canonical string `METHOD\nPATH\nSORTED_QUERY\nTIMESTAMP\nNONCE\nSHA256_HEX(RAW_BODY)`), anti-replay nonce cache, IP/CIDR & Origin allowlists, and per-app RPM rate limiting (`429`).
+    - **No manual scope registry**: `kit.APIRoutes()` automatically discovers every authenticated `/api` route grouped by module for Admin `TreeSelect` (`/system/api-apps`); empty selection allows all `/api` routes.
+    - Use `aula.APIAppFrom(ctx)` to read the authenticated app, `aula.SkipAPIAuth(r)` for webhook opt-outs, and Runa's shared `kit.Auth().Auth("member", ...)` + `authmiddleware.Use("member")` when adding end-user login guards on top of `kit.API()`.
+  - **`kit.Web()`** (`/`): Public web pages & SSR routes.
+- **Universal Multi-Domain, Multi-Dimensional Stats (`kit.Stats()`)**:
+  - Backed by `system_stats` (`aula-modules/system`): atomic in-memory merge + periodic/shutdown async flush + 30-day automatic hourly bucket pruning + UV deduplication via `kit.Cache()`.
+  - Record orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device` — never Cartesian products!), set `Hourly: true` for trend charts (high-cardinality `"target"` skips hourly by default), and attach an optional offline GeoIP resolver via `kit.Stats().SetRegionResolver(fn)` for map charts.
+- **Oro Models & Hidden Secrets**:
+  - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, and mark sensitive columns `.Hidden()` in `Define` whenever querying with `SelectHidden(...)`. Encrypt stored secrets with AES-256-GCM.
 - **Unified i18n & Runtime Overrides**:
   - Register module assets via `kit.Assets(assetsFS)`. Core shared keys (`aula.action.*`, `aula.welcome.*`) live in `aula/ui/locales/{en-US,zh-CN}.json`.
-  - Always read enabled locales, display names, and merged overrides via `kit.Locales()`, `kit.LocaleLabel(locale)`, `kit.Locale(acceptLanguage)`, `kit.Translator(ctx)`, and `kit.AssetRegistry().Messages(locale)` — never hardcode `en-US`/`zh-CN` lists in pages or handlers so Admin **Languages** (`/system/languages`) additions and overrides take effect everywhere (Welcome, Install, Admin, API).
+  - Every UI string in JSON pages (including `placeholder` and `help`) **MUST** use `{ "$t": "key" }` with 100% `en-US.json` / `zh-CN.json` parity.
+  - Always read enabled locales, display names, and merged overrides via `kit.Locales()`, `kit.LocaleLabel(locale)`, `kit.Locale(acceptLanguage)`, `kit.Translator(ctx)`, and `kit.AssetRegistry().Messages(locale)`.
 - **Welcome & Setup**: `App.Welcome()` registers an exact-root fallback `/` that yields to any module route; `kit.Setup()` manages `unconfigured` → `installing` → `ready` transitions.
+- **Docs & Skills Sync**: Whenever adding or changing public `Kit` APIs, modules, or Catalog rules, update `README*.md`, `docs/src/content/docs/**/*.mdx` (EN + `zh-cn/`), and `.agents/skills/*/SKILL.md` together so `npx skills add duxweb/aula` always stays in sync.
 
 ## 4. `aula` CLI Commands
 

@@ -7,3 +7,11 @@ go.local.sum
 /.aula-plugin-*/
 
 /config/*.key
+
+# Node / Astro docs
+node_modules/
+dist/
+.astro/
+docs/node_modules/
+docs/dist/
+docs/.astro/

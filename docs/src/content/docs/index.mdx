@@ -1,0 +1,168 @@
+---
+title: Aula
+description: Modern AI-native modular Go admin platform combining Runa, Oro, and zero-build Lumi JSON UI.
+template: splash
+prev: false
+next: false
+hero:
+  title: Modern AI-native modular Go admin platform
+  tagline: "Out-of-the-box admin built on Runa, Oro, and zero-build Lumi JSON UI — automated API docs, an embedded AI Agent that operates your admin, and official Skills so AI builds features for you."
+  actions:
+    - text: Quick Start
+      link: guide/quick-start/
+      variant: primary
+    - text: Live Demo
+      link: https://duxweb.github.io/lumi/demo/
+      variant: minimal
+      attrs:
+        target: _blank
+        rel: noopener noreferrer
+    - text: GitHub
+      link: https://github.com/duxweb/aula
+      variant: minimal
+home:
+  eyebrow: Aula
+  badge: Go 1.27+
+  pills:
+    - Out-of-the-box
+    - AI Agent Admin
+    - Zero-build JSON UI
+    - AI Skills Dev
+---
+
+import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
+
+<LanguageRedirect />
+
+<div class="aula-home not-content">
+
+<section class="aula-sec aula-sec--flush">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">Core Capabilities</span>
+    <h2>Six reasons teams build admin platforms on Aula</h2>
+    <p>Everything needed to ship a modern Go admin — without frontend build pipelines or boilerplate glue code.</p>
+  </div>
+  <div class="aula-grid6">
+    <div class="aula-cell">
+      <span class="aula-cell__num">01</span>
+      <h3>Out-of-the-Box Full Stack</h3>
+      <p>Standardized admin workspace integrating the high-performance Runa Go micro-kernel, Oro generic ORM, and embedded zero-build Lumi React frontend in a single binary.</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">02</span>
+      <h3>Modern AI Agent Workspace</h3>
+      <p>AI Agent is deeply fused into the admin UI with RBAC-scoped MCP tools and approval workflows — delegate queries, filters, forms, and admin operations directly to AI.</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">03</span>
+      <h3>Automated Route Docs &amp; ACLs</h3>
+      <p>Define Go routes once to auto-generate OpenAPI 3.1 interactive docs, admin RBAC permission trees, and visual public API route-tree authorization.</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">04</span>
+      <h3>Zero-Build JSON Pages</h3>
+      <p>Compose tables, drawers, charts, and settings with declarative JSON across 141 native Lumi components and 24 actions — zero Vite/Webpack setup, custom JS when needed.</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">05</span>
+      <h3>Modular &amp; Pluggable</h3>
+      <p>Dependency-ordered Go modules with self-contained routes, menus, permissions, and i18n, extensible with Ed25519-signed out-of-process gRPC plugins.</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">06</span>
+      <h3>AI Develops for You (Skills)</h3>
+      <p>Install official full-stack Agent Skills so AI assistants generate Oro models, Aula routes, and lumi-check-validated JSON pages cleanly on the first pass.</p>
+    </div>
+  </div>
+</section>
+
+<section class="aula-sec" id="skills">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">Quick Start &amp; AI Skills</span>
+    <h2>Launch in seconds, let AI build with you</h2>
+    <p>Run the starter with one Go command, or install official Agent Skills for Claude Code, Cursor, Codex, and Antigravity.</p>
+  </div>
+  <div class="aula-cmp">
+    <div class="aula-card">
+      <h3>Quick Start (No Node Build)</h3>
+      <p class="aula-card__sub">Start and visit http://localhost:8080 for the visual setup wizard</p>
+      <div class="aula-cmd">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run . serve</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run . serve" aria-label="Copy">
+          <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+      </div>
+      <div class="aula-deps">
+        <span>Visual install wizard for SQLite / MySQL / PostgreSQL</span>
+        <span>Instant /admin UI, /api/admin/docs &amp; built-in AI assistant</span>
+      </div>
+    </div>
+    <div class="aula-card aula-card--accent">
+      <h3>AI Builds for You (Official Skills)</h3>
+      <p class="aula-card__sub">Installs aula · aula-ui · lumi · oro · runa full-stack skills</p>
+      <div class="aula-cmd">
+        <code>npx skills add duxweb/aula</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="npx skills add duxweb/aula" aria-label="Copy">
+          <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+      </div>
+      <div class="aula-deps">
+        <span>Full 141-component Lumi Catalog &amp; native widget rules</span>
+        <span>Auto-verified via lumi-check &amp; aulatest.CheckModule</span>
+      </div>
+    </div>
+  </div>
+  <div class="aula-steps">
+    <span class="aula-step">Install Skills</span><em>→</em>
+    <span class="aula-step">Describe Feature</span><em>→</em>
+    <span class="aula-step">Generate Module &amp; JSON UI</span><em>→</em>
+    <span class="aula-step">lumi-check &amp; aulatest</span><em>→</em>
+    <span class="aula-step">Single-Binary Ship</span>
+  </div>
+</section>
+
+<section class="aula-sec">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">Official Modules</span>
+    <h2>Ready-to-use business modules</h2>
+    <p>Enable only what your product needs from <code>duxweb/aula-modules</code> — every module follows the same RBAC, OpenAPI, and Lumi JSON conventions.</p>
+  </div>
+  <div class="aula-mods">
+    <div class="aula-mod-row"><strong>system</strong><span>Admins, roles, menus, settings, unified HMAC API authorization &amp; multi-domain stats.</span></div>
+    <div class="aula-mod-row"><strong>install</strong><span>First-run visual web wizard for database connection, migration &amp; admin setup.</span></div>
+    <div class="aula-mod-row"><strong>ai</strong><span>Multi-provider LLM management, embedded admin Agent, MCP tools &amp; approvals.</span></div>
+    <div class="aula-mod-row"><strong>knowledge</strong><span>Document ingestion, chunking &amp; vector RAG across pgvector, SQLite, and MySQL.</span></div>
+    <div class="aula-mod-row"><strong>data</strong><span>Dynamic content models and custom schemas without recompiling the binary.</span></div>
+    <div class="aula-mod-row"><strong>extensions</strong><span>Ed25519-signed out-of-process gRPC plugin market with safe rollback.</span></div>
+  </div>
+</section>
+
+<div class="aula-cta">
+  <h2>Start building with Aula</h2>
+  <p>Explore the Quick Start guide, install AI Skills, or review cross-framework benchmarks.</p>
+  <div class="aula-cta__row">
+    <a class="aula-btn aula-btn--primary" href="guide/quick-start/">Quick Start <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="extending/skills/">AI Skills Guide</a>
+    <a class="aula-btn aula-btn--ghost" href="performance/">Benchmarks</a>
+  </div>
+</div>
+
+<footer class="dux-footer not-content">
+  <div class="dux-footer__brand">
+    <span class="dux-footer__logo">Aula</span>
+    <span class="dux-footer__tagline">Modern AI-native modular Go admin platform</span>
+  </div>
+  <div class="dux-footer__meta">
+    <nav class="dux-footer__nav" aria-label="Footer">
+      <a href="guide/quick-start/">Guide</a>
+      <a href="ecosystem/modules/">Modules</a>
+      <a href="performance/">Benchmarks</a>
+      <a href="https://github.com/duxweb/aula">GitHub</a>
+    </nav>
+    <p class="dux-footer__copy">© 2026 Aula · MIT License</p>
+  </div>
+</footer>
+
+</div>

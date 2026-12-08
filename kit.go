@@ -28,7 +28,9 @@ import (
 	"github.com/duxweb/runa/host"
 	"github.com/duxweb/runa/lock"
 	runalog "github.com/duxweb/runa/log"
+	"github.com/duxweb/runa/middleware/cors"
 	httplogger "github.com/duxweb/runa/middleware/logger"
+	"github.com/duxweb/runa/middleware/realip"
 	recovermw "github.com/duxweb/runa/middleware/recover"
 	"github.com/duxweb/runa/middleware/requestid"
 	"github.com/duxweb/runa/provider"
@@ -44,6 +46,9 @@ type Kit struct {
 	events         *event.Registry
 	routes         *route.Registry
 	admin          *route.Group
+	api            *route.Group
+	apiState       *apiState
+	stats          *Stats
 	menus          *menu.Registry
 	pages          *menu.PageRegistry
 	permissions    *permissionRegistry
@@ -79,6 +84,8 @@ type Kit struct {
 	coreRegistered     bool
 	loggerCustom       bool
 	lockerCustom       bool
+	skipAccessLog      bool
+	skipRequestID      bool
 }
 
 func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event.Registry, cacheReg *cache.Registry, storageReg *storage.Registry, lockReg *lock.Registry, logReg *runalog.Registry, cfgStore *config.Store) *Kit {
@@ -98,6 +105,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 	kit := &Kit{
 		events:             eventReg,
 		routes:             routes,
+		apiState:           newAPIState(),
 		menus:              menu.NewRegistry(),
 		pages:              menu.NewPageRegistry(),
 		permissions:        &permissionRegistry{resources: map[string]PermissionResource{}},
@@ -122,6 +130,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		realtime:           newRealtimeHub(),
 		frontendExtensions: &frontendExtensions{transforms: map[string]PageTransform{}},
 	}
+	kit.stats = newStats(kit)
 	if eventReg != nil {
 		eventReg.ContextPropagation(func(c context.Context) json.RawMessage {
 			data, _ := json.Marshal(wire.CaptureContext(c, kit.PropagatedKeys()))
@@ -140,11 +149,17 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 func newKit() *Kit {
 	routes := route.New()
 	routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
-	routes.Use(requestid.New(), httplogger.New(), recovermw.New())
 	registry := auth.New()
 	routes.Service(registry)
 	kit := newKitShell(routes, registry, event.New(), cache.New(), storage.New(storage.Root("storage")), lock.New(), nil, config.New("", nil))
+	routes.Use(
+		requestid.New(requestid.Config{Next: func(*route.Context) bool { return kit.skipRequestID }}),
+		httplogger.New(httplogger.Config{Next: func(*route.Context) bool { return kit.skipAccessLog }}),
+		recovermw.New(),
+	)
 	kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
+	kit.api = routes.Group("/api").Doc("api").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), kit.apiMiddleware())
+	kit.registerAPIPreflight()
 	kit.routesConfigured = true
 	return kit
 }
@@ -232,6 +247,34 @@ func (kit *Kit) RouteRegistry() *route.Registry { return kit.routes }
 // Admin returns the route group mounted below /api/admin.
 func (kit *Kit) Admin() *AdminGroup {
 	return &AdminGroup{Group: kit.admin, module: kit.module}
+}
+
+// API returns the universal public/client API route group mounted below /api.
+// Routes registered here are protected by unified HMAC-SHA256 app signing,
+// per-app rate limiting, and automatic stats recording.
+func (kit *Kit) API() *APIGroup {
+	group := kit.api
+	if kit.module != "" {
+		group = kit.api.Group("").Meta("module", kit.module)
+	}
+	return &APIGroup{Group: group, module: kit.module}
+}
+
+// SetAPIAppResolver registers the lookup callback used by kit.API() to verify X-App-Key requests.
+func (kit *Kit) SetAPIAppResolver(resolver APIAppResolver) {
+	if kit != nil && kit.apiState != nil {
+		kit.apiState.setResolver(resolver)
+	}
+}
+
+// Stats returns the shared multi-domain, multi-dimensional statistics engine.
+func (kit *Kit) Stats() *Stats { return kit.stats }
+
+// SetStatsStore attaches the persistence store used by kit.Stats().
+func (kit *Kit) SetStatsStore(store StatsStore) {
+	if kit != nil && kit.stats != nil {
+		kit.stats.SetStore(store)
+	}
 }
 
 // Web returns a public route group at the site root, scoped to this module.
@@ -448,6 +491,9 @@ func (service *kitService) Name() string { return "aula.core" }
 func (service *kitService) Init(_ context.Context, ctx provider.Context) error {
 	provider.ProvideValueOnce(ctx, service.kit.tools)
 	service.kit.registerScheduledEventTask()
+	if service.kit.stats != nil {
+		service.kit.Host(service.kit.stats.hostUnit())
+	}
 	if service.kit.schema.db != nil {
 		if err := service.kit.schema.db.Register(moduleVersion{}); err != nil {
 			return err
@@ -494,6 +540,11 @@ func (service *kitService) Boot(ctx context.Context, _ provider.Context) error {
 
 func (service *kitService) Shutdown(ctx context.Context, _ provider.Context) error {
 	var err error
+	if service.kit.stats != nil {
+		if flushErr := service.kit.stats.Flush(ctx); flushErr != nil {
+			err = errors.Join(err, flushErr)
+		}
+	}
 	if service.app.plugins != nil {
 		service.app.plugins.close(ctx)
 	}

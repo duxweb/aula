@@ -24,6 +24,11 @@ type itemRow struct {
 	CreatedAt string `json:"created_at"`
 }
 
+type pingResp struct {
+	OK        bool   `json:"ok"`
+	Framework string `json:"framework"`
+}
+
 type createReq struct {
 	Name   string `json:"name"`
 	Price  int64  `json:"price"`
@@ -55,7 +60,7 @@ func main() {
 	r.Use(gin.Recovery())
 
 	r.GET("/api/ping", func(c *gin.Context) {
-		c.Data(http.StatusOK, "application/json", []byte(`{"ok":true,"framework":"gin"}`))
+		c.JSON(http.StatusOK, pingResp{OK: true, Framework: "gin"})
 	})
 
 	r.GET("/api/items", func(c *gin.Context) {

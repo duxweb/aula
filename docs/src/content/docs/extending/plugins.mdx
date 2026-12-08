@@ -1,0 +1,60 @@
+---
+title: Signed Process Plugins
+description: Build, sign, verify, and run isolated process-based Aula plugins with Ed25519 signatures and bidirectional host bridging.
+---
+
+A module must explicitly implement `Pluggable() bool` before packaging as a process plugin. The `aula` CLI probes its public `Module` type, builds a standalone executable, signs the manifest, and creates a `tar.gz` package.
+
+## Packaging & Signing
+
+Generate an Ed25519 signing key pair and build a signed plugin archive:
+
+```sh
+aula plugin keygen --out .aula/signing.key
+aula plugin build ./app/shop --version v0.1.0 --key .aula/signing.key
+```
+
+- Use `--os`, `--arch`, and `--out` to target another platform or output directory.
+- Relative output and key paths resolve against the project root.
+- Existing packages and private keys are never overwritten.
+- Keep the private key secret; distribute only the generated `.pub.json` public key file.
+
+## Host & Starter Configuration
+
+Copy trusted public keys into `config/plugin-keys.json`, or point to another key file via `AULA_PLUGIN_KEYS`. The file maps key identifiers to base64-encoded Ed25519 public keys. A developer's local signing key is never automatically trusted by a host.
+
+`AULA_MODULE_MARKET` selects a local file or HTTP(S) market index. The initial official index distributes source modules. Downloadable plugin artifacts and an official market signing key require a market release; no private market key is shipped in the repository.
+
+### Lifecycle Management
+
+The **Plugins** admin page supports upload, market installation, enable, disable, restart, and uninstall:
+
+- Uploading a signed package with an existing module name performs an **in-place upgrade**.
+- Verification checks package digest, signed metadata, target platform, protocol version, Aula version compatibility, and module dependencies.
+- **Zero-downtime schema check**: Schema inspection runs in a temporary child process while the current version stays online. Unsafe schema changes reject the upgrade before switching over.
+- **Automatic rollback**: If a newly upgraded plugin fails to start, the host restores the previous package and enabled state.
+- **Uninstall & crash handling**: Uninstalling a plugin retains business tables. A child process crash removes its runtime registrations; clicking **Enable** or **Restart** launches the process again.
+- **Hot UI refresh**: Menus and Lumi JSON routes refresh without a browser reload. Changes involving `ext/index.js` prompt the user to reload the application.
+
+## Runtime Contract
+
+- **Database**: Process plugins require **MySQL** or **PostgreSQL**. Source modules also support SQLite.
+- **Connection pooling**: Each child opens the shared database with **5 pooled connections** by default. Reserve sufficient database connection capacity for the host plus all enabled plugin children.
+- **Transport**: HTTP routes stream over a private Unix domain socket (or authenticated loopback transport on Windows). Request/response bodies, file uploads/downloads, and SSE streams are proxied end-to-end.
+- **Route isolation**: Admin routes retain host authentication and RBAC permissions. Public routes stay scoped under the module's own `/api/<name>/` or `/<name>/` prefix.
+- **Host bridge**: Configuration, named storage disks, cache pools, logging, permissions, AI tools, and serializable events travel over the bidirectional host bridge.
+- **Streaming limits**: Individual storage bridge file operations are bounded to **20 MiB**. Streaming HTTP responses are not buffered in full.
+- **Queued listeners**: Queued event listeners require an external dispatcher and `PluginConfig.ExternalQueue = true`. Consumers dispatch through the shared Runa event registry; process listeners execute via RPC.
+- **Driver collections**: Executable model, vector, and parser driver collections require compiled source modules rather than process plugins.
+
+## Security Model
+
+- The host strips and replaces client authentication and context headers with server-verified identity and declared scope values.
+- Installing a plugin establishes explicit trust in its executable code; child processes receive the configured database credentials.
+- Unsigned packages are rejected by default. In local development, the starter permits `AULA_ALLOW_UNSIGNED_PLUGINS=true` **only** when combined with `AULA_DEV=true`.
+
+## Related Pages
+
+- [Official Modules & Starter](/aula/ecosystem/modules/)
+- [AI, Knowledge & MCP](/aula/extending/ai/)
+- [Development & Verification](/aula/reference/development/)

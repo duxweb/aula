@@ -1,0 +1,94 @@
+---
+title: 官方模块与 Starter
+description: 介绍 duxweb/aula-modules 中的 6 个独立版本 Go 业务模块以及开箱即用的 duxweb/aula-starter 启动模板。
+---
+
+[`duxweb/aula-modules`](https://github.com/duxweb/aula-modules) 提供 6 个生产级业务模块，通过 `aula.Kit` 直接接入 Aula 应用。仓库内每个目录都是独立版本管理的 Go 模块（`github.com/duxweb/aula-modules/<name>`），内部模型严格封装在 `internal/` 下，对外通过 `contract/` 暴露契约接口，内置 Lumi Admin 页面，并配备基于 `aulatest.CheckModule` 的 `TestModulePages` 自动化校验。
+
+## 6 个官方模块总览
+
+| 模块 | 管理端页面与路由 | 公开契约 | 核心工程特性 |
+| --- | --- | --- | --- |
+| **`system`** | 仪表盘、RBAC（`administrators`、`roles`、`departments`）、API 授权（`/system/api-apps`）、文件库（`files.js`）、菜单、字典、多语言、通知、队列、定时任务、存储、日志、系统设置 | `system/contract/admin`、`system/contract/files` | SQL 优先仪表盘与队列总览（跳过大载荷）；AES-256-GCM 加密 API 应用凭据（`system_api_apps`），自动发现 `/api` 路由树供 `TreeSelect` 授权，内置通用多域统计 `system_stats`；统一双栏文件库（`system/ext/file-browser.js`）；30s 事件失效 RBAC 与部门树缓存；分布式调度锁；`TestModulePages` |
+| **`install`** | 独立 `/install` 安装向导与后台跳转（`pages/redirect.js`）、`POST /api/admin/install/{database,complete}` | — | 高熵 `AULA_INSTALL_TOKEN` Bearer 防护（默认拒绝 `403`，安装完成后持久化锁定）；`TestModulePages` |
+| **`ai`** | 服务商、模型、助手、会话、技能、MCP 服务、搜索引擎、API 密钥、用量日志、工具审计 | `ai/contract/{caller,drivers,embedding,models,search}` | 基于 `aula.Cache` 的助手元数据与路由用量缓存；SQL 优先 `UsageStats` 窗口聚合；延迟故障转移模型初始化；原子 `used_tokens` 配额记账；`TestModulePages` |
+| **`knowledge`** | 知识库（`index.js`）、文档（`documents.js`）、分块抽屉（`chunks-drawer.js`）、检索与日志（`search.js`） | `knowledge/contract/drivers` | Bleve + GSE 混合索引与 `ReconcileDocumentIndex` 确定性对账；`aula.ModuleShutdown` 退出排空；持久化异步 `knowledge` 队列（`?async=1`）；SHA-256 去重、标签过滤、命中计数与定时 URL 同步；`TestModulePages` |
+| **`data`** | 内容模型（`/data/collections`、`/data/collections/builder`）、报表（`/data/reports`、`/data/reports/v/:slug`）、导出任务（`/data/exports`） | — | 自定义内容集合与公开表单；基于 `kit.Cache()` 的文件票据与缩略图缓存；16 槽位 LRU 报表快照缓存与游标导出；`TestModulePages` |
+| **`extensions`** | 插件市场（`extensions/pages/index.js`）与市场源设置（`settings/sources.json`） | — | 60s TTL + `singleflight` 市场索引缓存（支持 `?refresh=1` 强制刷新）；SSRF 安全源拉取；`TestModulePages` |
+
+## 统一架构保障
+
+- **严格模块封装**：数据库模型私有化在各模块 `internal/model` 下；跨模块协作只允许通过导出的 `contract/` 包（`system/contract`、`ai/contract`、`knowledge/contract`）与 `aula.Kit` 注册表进行。
+- **统一缓存与 SQL 优先**：全面采用 `aula.Cache`（如 AI 助手元数据、路由用量窗口、`data` 文件票据与缩略图、RBAC 权限树），并将过滤、分页及 `GROUP BY` / `COUNT` / `SUM` 聚合直接下推至 SQL。
+- **页面与 Schema 自验证**：全部 6 个模块均内置基于 `aulatest.CheckModule` 的 `TestModulePages`，在 `go test` 阶段自动验证 Lumi JSON/JS 页面、路由、权限与菜单注册。
+- **安全网络与优雅生命周期**：`knowledge`、`ai`、`data`、`extensions` 的对外 HTTP 请求统一经由 `aula.SafeHTTPClient` 提供 SSRF 防护；`knowledge.Module` 实现 `aula.ModuleShutdown` 优雅排空遥测数据，并通过 `ReconcileDocumentIndex` 从 SQL 确定性重建 Bleve 索引。
+
+## 在 Aula 应用中注册模块
+
+按需导入并在应用中注册模块：
+
+```go
+package main
+
+import (
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula-modules/ai"
+	"github.com/duxweb/aula-modules/data"
+	"github.com/duxweb/aula-modules/extensions"
+	"github.com/duxweb/aula-modules/install"
+	"github.com/duxweb/aula-modules/knowledge"
+	"github.com/duxweb/aula-modules/system"
+)
+
+func modules() []aula.Module {
+	return []aula.Module{
+		system.Module{},
+		install.Module{},
+		ai.Module{},
+		knowledge.Module{},
+		data.Module{},
+		extensions.Module{},
+	}
+}
+```
+
+### 模块路径索引
+
+| 目录 | Go 模块路径 | 主要子包 |
+| --- | --- | --- |
+| `system/` | `github.com/duxweb/aula-modules/system` | `admin`、`contract`、`event`、`ext/file-browser.js`、`pages` |
+| `install/` | `github.com/duxweb/aula-modules/install` | `admin`、`web`、`pages` |
+| `ai/` | `github.com/duxweb/aula-modules/ai` | `admin`、`api`、`contract`、`event`、`pages` |
+| `knowledge/` | `github.com/duxweb/aula-modules/knowledge` | `admin`、`contract`、`event`、`pages` |
+| `data/` | `github.com/duxweb/aula-modules/data` | `admin`、`api`、`pages/cms`、`pages/report` |
+| `extensions/` | `github.com/duxweb/aula-modules/extensions` | `admin`、`pages`、`settings` |
+
+## 模块测试与版本发布约定
+
+在各模块目录下独立运行完整测试（包含 `TestModulePages`）：
+
+```sh
+cd system && go test -race -count=1 ./...
+cd ../ai && go test -race -count=1 ./...
+cd ../knowledge && go test -race -count=1 ./...
+cd ../data && go test -race -count=1 ./...
+cd ../extensions && go test -race -count=1 ./...
+cd ../install && go test -race -count=1 ./...
+```
+
+每个模块维护独立的 `go.mod`，采用带目录前缀的 Git 标签发布（如 `system/v0.1.0`、`install/v0.1.0`、`ai/v0.1.0`、`knowledge/v0.1.0`、`data/v0.1.0`、`extensions/v0.1.0`）。公开仓库的 `go.mod` 严禁残留本地 `replace` 指令。
+
+## 官方启动模板（`duxweb/aula-starter`）
+
+[`duxweb/aula-starter`](https://github.com/duxweb/aula-starter) 是预装 `github.com/duxweb/aula` 与全部 6 个官方模块的生产级启动模板：
+
+- 内置受 `AULA_INSTALL_TOKEN` 保护的首次 `/install` 安装向导。
+- 预配受信任插件公钥（`config/plugin-keys.json` / `AULA_PLUGIN_KEYS`）与市场索引（`AULA_MODULE_MARKET`）。
+- 提供预装 Poppler（`pdftotext`）与 Tesseract OCR 的生产级 Dockerfile，开箱支持 `knowledge` 文档与图片解析。
+- 支持使用 `aula module list`、`aula module add`、`aula module remove` 与 `aula module eject` 进行模块生命周期管理。
+
+## 相关文档
+
+- [签名进程插件](/aula/zh-cn/extending/plugins/)
+- [AI、知识库与 MCP](/aula/zh-cn/extending/ai/)
+- [开发与验证指南](/aula/zh-cn/reference/development/)

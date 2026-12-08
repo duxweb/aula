@@ -13,7 +13,9 @@ import (
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/lock"
 	runalog "github.com/duxweb/runa/log"
+	"github.com/duxweb/runa/middleware/cors"
 	httplogger "github.com/duxweb/runa/middleware/logger"
+	"github.com/duxweb/runa/middleware/realip"
 	recovermw "github.com/duxweb/runa/middleware/recover"
 	"github.com/duxweb/runa/middleware/requestid"
 	runaprovider "github.com/duxweb/runa/provider"
@@ -218,11 +220,19 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	if !app.kit.routesConfigured {
 		app.kit.routesConfigured = true
 		routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
-		routes.Use(requestid.New(), httplogger.New(), recovermw.New())
+		routes.Use(
+			requestid.New(requestid.Config{Next: func(*route.Context) bool { return app.kit.skipRequestID }}),
+			httplogger.New(httplogger.Config{Next: func(*route.Context) bool { return app.kit.skipAccessLog }}),
+			recovermw.New(),
+		)
 		routes.Service(logReg)
 		routes.Service(authReg)
 		if app.kit.admin == nil {
 			app.kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
+		}
+		if app.kit.api == nil {
+			app.kit.api = routes.Group("/api").Doc("api").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), app.kit.apiMiddleware())
+			app.kit.registerAPIPreflight()
 		}
 	}
 	runaprovider.ProvideValueOnce(ctx, app.kit)

@@ -1,0 +1,164 @@
+---
+title: Aula
+description: 开箱即用的现代化 AI Agent 模块化 Go 管理平台，整合高性能 Runa + Oro 与免编译 Lumi JSON 前端框架。
+template: splash
+prev: false
+next: false
+hero:
+  title: 开箱即用的现代化 AI Agent 管理平台
+  tagline: "集成标准化后台、高性能 Runa + Oro Go 底座与免编译 Lumi JSON 前端——路由自动生成文档、AI 深度融合操作后台，还能装上 Skills 让 AI 帮你开发。"
+  actions:
+    - text: 快速开始
+      link: guide/quick-start/
+      variant: primary
+    - text: 在线演示
+      link: https://duxweb.github.io/lumi/demo/
+      variant: minimal
+      attrs:
+        target: _blank
+        rel: noopener noreferrer
+    - text: GitHub
+      link: https://github.com/duxweb/aula
+      variant: minimal
+home:
+  eyebrow: Aula
+  badge: Go 1.27+
+  pills:
+    - 开箱即用
+    - AI Agent 后台
+    - JSON 免编译
+    - AI Skills 开发
+---
+
+<div class="aula-home not-content">
+
+<section class="aula-sec aula-sec--flush">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">核心特点</span>
+    <h2>为现代化后台而生的六大能力</h2>
+    <p>省去前后端胶水代码与前端构建链，让团队和 AI 都能直接聚焦业务本身</p>
+  </div>
+  <div class="aula-grid6">
+    <div class="aula-cell">
+      <span class="aula-cell__num">01</span>
+      <h3>开箱即用 · 全栈整合</h3>
+      <p>集成标准化管理后台与高性能 Runa 微内核、Oro 泛型 ORM 及免编译 Lumi React 前端，单二进制启动即可交付。</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">02</span>
+      <h3>现代化 AI Agent 后台</h3>
+      <p>AI Agent 深度融合在后台界面中，内置 RBAC 管控的 MCP 工具与审批流，后台所有查询与操作都能交给 AI 帮你完成。</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">03</span>
+      <h3>路由文档自动化</h3>
+      <p>写好 Go 路由即自动生成 OpenAPI 3.1 交互文档、后台 RBAC 权限树与对外 API 路由授权树，一份代码告别文档漂移。</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">04</span>
+      <h3>JSON 写页面 · 无需编译</h3>
+      <p>基于 Lumi 141 个原生组件与 24 个动作引擎声明式编排页面，零 Vite/Webpack 构建；复杂交互可按需扩展 JS。</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">05</span>
+      <h3>高内聚模块化架构</h3>
+      <p>按依赖拓扑排序的 Go 业务模块自包含路由、菜单、权限与多语言，并支持 Ed25519 签名隔离进程插件。</p>
+    </div>
+    <div class="aula-cell">
+      <span class="aula-cell__num">06</span>
+      <h3>AI 帮你开发 · 官方 Skills</h3>
+      <p>一键装入全栈 Agent Skills，让 AI 按规范生成模型、接口与 JSON 页面，并自动通过 lumi-check 与 aulatest 校验。</p>
+    </div>
+  </div>
+</section>
+
+<section class="aula-sec" id="skills">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">快速开始 · AI 帮你开发</span>
+    <h2>30 秒启动后台，装上 Skills 让 AI 替你写代码</h2>
+    <p>无需 Node 构建链即可启动完整后台；装上官方 Skills 后，Claude Code / Cursor / Codex / Antigravity 按规范端到端开发</p>
+  </div>
+  <div class="aula-cmp">
+    <div class="aula-card">
+      <h3>快速开始（零前端编译）</h3>
+      <p class="aula-card__sub">启动后访问 http://localhost:8080 完成可视化安装向导</p>
+      <div class="aula-cmd">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run . serve</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run . serve" aria-label="复制">
+          <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+      </div>
+      <div class="aula-deps">
+        <span>支持 SQLite / MySQL / PostgreSQL 可视化初始化</span>
+        <span>自动开启 /admin 后台、/api/admin/docs 文档与 AI 助手</span>
+      </div>
+    </div>
+    <div class="aula-card aula-card--accent">
+      <h3>AI 帮你开发（官方 Skills）</h3>
+      <p class="aula-card__sub">一键安装 aula · aula-ui · lumi · oro · runa 全栈规范</p>
+      <div class="aula-cmd">
+        <code>npx skills add duxweb/aula</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="npx skills add duxweb/aula" aria-label="复制">
+          <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+      </div>
+      <div class="aula-deps">
+        <span>内置 141 个 Lumi 原生组件清单与字段映射规范</span>
+        <span>配合 lumi-check 与 aulatest 自动校验，一次写对</span>
+      </div>
+    </div>
+  </div>
+  <div class="aula-steps">
+    <span class="aula-step">安装 Skills</span><em>→</em>
+    <span class="aula-step">自然语言提需求</span><em>→</em>
+    <span class="aula-step">生成模块与 JSON 页面</span><em>→</em>
+    <span class="aula-step">lumi-check &amp; aulatest</span><em>→</em>
+    <span class="aula-step">单二进制交付</span>
+  </div>
+</section>
+
+<section class="aula-sec">
+  <div class="aula-sec__head">
+    <span class="aula-eyebrow">官方模块</span>
+    <h2>按需组合的 6 大业务模块</h2>
+    <p>来自 <code>duxweb/aula-modules</code>，全部遵循统一的 RBAC、OpenAPI 与 Lumi JSON 规范</p>
+  </div>
+  <div class="aula-mods">
+    <div class="aula-mod-row"><strong>system</strong><span>管理员、角色菜单、系统设置、全端统一 HMAC 接口授权与多域多维统计。</span></div>
+    <div class="aula-mod-row"><strong>install</strong><span>首次启动可视化安装向导，完成数据库连接测试、建表与管理员初始化。</span></div>
+    <div class="aula-mod-row"><strong>ai</strong><span>多模型接入、深度融合的后台 AI Agent、MCP 工具目录与敏感操作审批流。</span></div>
+    <div class="aula-mod-row"><strong>knowledge</strong><span>文档切片、向量化与语义检索，原生支持 pgvector、SQLite 与 MySQL。</span></div>
+    <div class="aula-mod-row"><strong>data</strong><span>低代码动态内容模型与表单字段，无需重新编译即可扩展业务数据管理。</span></div>
+    <div class="aula-mod-row"><strong>extensions</strong><span>Ed25519 签名校验的隔离进程 gRPC 插件市场，支持安全安装与回滚。</span></div>
+  </div>
+</section>
+
+<div class="aula-cta">
+  <h2>开始使用 Aula</h2>
+  <p>先跑通快速开始，按需接入官方模块与 AI Skills；性能压测与长稳数据见独立性能指南</p>
+  <div class="aula-cta__row">
+    <a class="aula-btn aula-btn--primary" href="guide/quick-start/">快速开始 <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="extending/skills/">Skills 指南</a>
+    <a class="aula-btn aula-btn--ghost" href="performance/">性能基准</a>
+  </div>
+</div>
+
+<footer class="dux-footer not-content">
+  <div class="dux-footer__brand">
+    <span class="dux-footer__logo">Aula</span>
+    <span class="dux-footer__tagline">开箱即用的现代化 AI Agent 管理平台</span>
+  </div>
+  <div class="dux-footer__meta">
+    <nav class="dux-footer__nav" aria-label="Footer">
+      <a href="guide/quick-start/">指南</a>
+      <a href="ecosystem/modules/">模块</a>
+      <a href="performance/">性能</a>
+      <a href="https://github.com/duxweb/aula">GitHub</a>
+    </nav>
+    <p class="dux-footer__copy">© 2026 Aula · MIT License</p>
+  </div>
+</footer>
+
+</div>

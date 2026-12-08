@@ -1,0 +1,114 @@
+---
+title: 前端基座与项目构建
+description: 配置 Aula 内置的 Lumi Admin 前端基座、加载自定义本地或 CDN 构建、将前端内嵌至单文件二进制以及更新框架内置构建。
+---
+
+`base/` 目录包含 Aula 预编译的 Lumi Admin 外壳：`lumi-admin.js`、`lumi-admin.css` 以及按需加载的懒加载分包（chunks）。Go 会将这些文件直接内嵌到 Aula 包中，因此默认 starter 无需安装 Node.js 或执行前端构建步骤。模块的页面、菜单、多语言和扩展均独立注册。
+
+## 选择前端构建
+
+`FrontendConfig.Base` 指定包含完整构建产物的文件系统，`FrontendConfig.BaseURL` 指定其对外访问的 URL 前缀。文件系统根目录与公开 URL 相互独立，二者均无需依赖 Aula 源码仓库目录。
+
+| 配置方式 | 使用的构建产物 | 公开 URL |
+| --- | --- | --- |
+| 两个字段均未设置 | Aula 内置构建 | `/admin/lumi` |
+| 设置了 `Base` | 项目本地文件系统或内嵌构建 | `/admin/lumi`，或自定义的根相对路径 `BaseURL` |
+| 仅设置了根相对路径 `BaseURL` | Aula 内置构建 | 配置的路径 |
+| 仅设置了绝对 HTTP(S) `BaseURL` | 外部托管（如 CDN）构建 | 配置的 URL |
+
+从磁盘加载项目自定义构建：
+
+```go
+app.Frontend(aula.FrontendConfig{
+    ID:      "my-project",
+    Title:   "My Admin",
+    Base:    os.DirFS(filepath.Join(projectRoot, "web", "dist")),
+    BaseURL: "/project-ui",
+})
+```
+
+上述配置会将项目的 `web/dist/lumi-admin.js` 挂载到 `/project-ui/lumi-admin.js`。后台页面依然通过 `/admin/*` 访问，配置仍在 `/admin/config.json`，API 仍在 `/api/admin/*`。全程无需修改框架文件或将其复制到 Go module 缓存中。
+
+构建产物目录必须包含：
+
+```text
+web/dist/
+├── lumi-admin.js
+├── lumi-admin.css
+├── chunks/          # 若打包器生成
+└── assets/          # 若打包器生成
+```
+
+使用上述两个入口文件名编译项目定制的 Lumi 入口，并将包括懒加载 chunks 与静态资源在内的整个输出目录完整复制。请使用相对打包路径（在 Vite 中为 `./`），确保动态导入、预加载、字体和图片在任意 URL 前缀或 CDN 路径下都能正确解析。入口需保留 Lumi 的 `data-config` 启动协议与扩展运行时契约，模块 JS 页面与扩展模块会复用该运行时的 React 实例。
+
+例如，在已安装依赖并构建好 UI/Admin 样式的定制 Lumi 源码仓库中，可直接将内置 base 入口编译输出到你的 starter 项目：
+
+```sh
+pnpm --filter @duxweb/lumi-admin exec vite build \
+  --config vite.base.config.ts --base=./ \
+  --outDir=/path/to/your-starter/web/dist
+```
+
+请替换为你的实际输出目录。该可选构建命令仅用于自定义 Lumi 源码的场景；默认 Go starter 仍直接使用框架内置构建。
+
+Aula 会在启动时检查两个入口文件是否存在。自定义构建会完整替换内置构建，缺失文件将返回 404。入口文件响应头带有 `Cache-Control: no-cache`，以便重新部署后浏览器及时重新校验。在滚动发布期间，请保留旧版带哈希的 chunk 文件，避免仍在使用旧入口的客户端加载失败。
+
+## Starter 环境变量配置
+
+Starter 支持通过以下环境变量配置前端基座：
+
+| 环境变量 | 含义 |
+| --- | --- |
+| `AULA_FRONTEND_DIR` | 构建产物目录；相对路径基于 `AULA_ROOT` 解析（默认为当前工作目录） |
+| `AULA_FRONTEND_URL` | 根相对静态资源前缀（默认 `/admin/lumi`），或绝对 HTTP(S) URL |
+
+在 starter 项目中将前端编译至 `web/dist` 后运行：
+
+```sh
+AULA_FRONTEND_DIR=web/dist AULA_FRONTEND_URL=/project-ui go run .
+```
+
+也支持传入绝对路径的构建目录，这类与机器相关的路径应保存在本地环境配置中，`go.mod` 与公开源码无需包含任何本地仓库路径。
+
+若托管至 CDN，请不设置 `AULA_FRONTEND_DIR`，并将 `AULA_FRONTEND_URL` 指向包含两个入口文件的目录：
+
+```sh
+AULA_FRONTEND_URL=https://cdn.example.com/my-admin/v1 go run .
+```
+
+CDN 必须允许跨域 ES Module 请求。本地文件系统与 CDN URL 不能同时配置；本地 URL 前缀不得与 Aula 的配置、API、模块资源、上传或翻译路由重叠。
+
+Starter 还会挂载项目根目录下的 `public/` 文件：例如 `public/admin/brand.svg` 会映射到 `/admin/brand.svg`，而 `public/admin/assets/system/pages/administrators.json` 可直接覆盖对应模块的内置页面。项目 `public/` 文件可提交至版本库，而生成的 `web/dist/` 默认被忽略。
+
+## 将项目构建内嵌至单二进制
+
+如需单文件二进制部署，starter 可以直接内嵌自身的前端构建，而不读取磁盘目录。在 starter 根包下新增一个 Go 文件：
+
+```go
+package main
+
+import (
+    "embed"
+    "io/fs"
+)
+
+//go:embed all:web/dist
+var projectFrontend embed.FS
+
+func projectFrontendFS() (fs.FS, error) {
+    return fs.Sub(projectFrontend, "web/dist")
+}
+```
+
+在 `main` 中调用 `files, err := projectFrontendFS()` 并处理错误，随后执行 `config := frontendConfig(root)` 与 `config.Base = files`，再将 `config` 传入 `Frontend`。执行 `go build .` 前请先构建前端；`embed` 路径相对于当前项目包目录。使用该模式时请保持 `AULA_FRONTEND_DIR` 未设置，并配合本地 `AULA_FRONTEND_URL`。
+
+## 更新 Aula 框架内置构建
+
+框架维护者可以从按相对路径编译好的 Lumi base 刷新 `base/` 目录：
+
+```sh
+AULA_BASE_SOURCE=/path/to/lumi/packages/admin/dist/base \
+  AULA_BASE_VERSION='@duxweb/lumi-admin 0.1.0' go generate .
+```
+
+生成器会复制完整构建产物、记录版本号、保留许可证文件并清理过期 chunk。完成后提交生成的 `base/` 文件。业务 starter 项目应使用 `FrontendConfig.Base` 加载自定义构建；更新框架内置文件属于独立的框架维护流程。

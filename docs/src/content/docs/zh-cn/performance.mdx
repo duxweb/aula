@@ -1,0 +1,86 @@
+---
+title: 性能与压测基准
+description: Aula 可复现的 9 框架跨语言 HTTP 对比、MySQL 8.4 并发阶梯与 60 秒长稳压测，以及 Go 微基准测试数据。
+---
+
+本页汇总 **Aula** 在 **Apple M4 Pro（14 核 CPU、64 GB 内存、macOS arm64、Go 1.27.4）** 下的全部可复现性能实测数据：
+
+1. 跨框架 HTTP 性能对比（横跨 Go、Rust、PHP 共 9 个框架）
+2. MySQL 8.4 并发阶梯压测、混合读写与 60 秒长稳验证
+3. Aula 核心 Go 微基准测试（`-benchmem`）
+
+> **测试口径说明：** 所有 9 个框架均按**完全一致的公平标准**在同机静默依次实测——统一仅保留 Panic 恢复、**关闭逐请求访问日志写盘与随机 Request-ID**、且所有框架在 `GET /api/ping` 均执行真实 JSON 结构体序列化（不走 ORM/DB）。如需查看底层 Runa 纯 Go 路由微基准（`StaticJSON` **178.6 ns / 24 B / 1 alloc** `net/http` 第 1，`MiddlewareChain` **294.9 ns** 全场第 1），请参阅 [Runa 性能基准](https://duxweb.github.io/runa/zh-cn/performance/)。
+
+## 跨框架对比
+
+使用 `oha 1.17.0` 针对同一份 1,000 行 SQLite WAL 数据库（`PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000`）同场连续测量，每项场景取 3 轮中位数。完整套件位于 [`benchmarks/framework-bench/README.md`](https://github.com/duxweb/aula/blob/main/benchmarks/framework-bench/README.md)。
+
+- `GET /api/ping`：无 ORM 与数据库 I/O 的纯 HTTP JSON 序列化接口。
+- `GET /api/items`：分页读取接口（`COUNT(*)` + 排序分页）。
+- `POST /api/items`：带字段校验的 JSON 写入 SQLite WAL 接口。
+
+| 框架 | 运行时 | `GET /api/ping` RPS | `GET /api/items` RPS（P99） | `POST /api/items` RPS（P99） | 总内存 RSS（MB） | HTTP 错误数 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **Aula (Go + Oro)** | Go 1.27.4 | **139,594** | **54,446** (1.61 ms) | 20,257 (3.30 ms) | 47.2 | 0 |
+| **Gin** | Go 1.27.4 | 138,143 | 36,064 (2.05 ms) | **23,312** (**3.11 ms**) | 36.3 | 0 |
+| **Goravel** | Go 1.27.4 | 135,502 | 44,415 (1.80 ms) | 21,767 (3.60 ms) | 47.0 | 0 |
+| **Laravel for Go** | Go 1.27.4 | 105,872 | 26,240 (2.82 ms) | 21,710 (3.91 ms) | 43.9 | 0 |
+| **Axum** | Rust 1.100 | **147,971** | 46,989 (2.36 ms) | 15,091 (9.46 ms) | **11.6** | 0 |
+| **Loco.rs** | Rust 1.100 | 147,926 | 45,252 (3.35 ms) | 15,540 (9.49 ms) | 20.5 | 0 |
+| **Laravel for Rust** | Rust 1.100 | 147,163 | 46,594 (2.84 ms) | 15,664 (9.06 ms) | 32.6 | 0 |
+| **Webman** | PHP 8.4 (8w) | 139,792 | **136,623** (**0.61 ms**) | 17,499 (9.18 ms) | 152.8 | 0 |
+| **Laravel PHP** | PHP 8.4 FPM+Nginx | 8,693 | 3,584 (37.02 ms) | 3,803 (13.55 ms) | 318.0 | 0 |
+
+> **公平解读：** 在全部 Go 框架中，**Aula 在纯 HTTP `GET /api/ping`（139,594 RPS，P99 1.04 ms）与数据库分页读 `GET /api/items`（54,446 RPS，P99 1.61 ms）双双排名第一**，且分页读同时超越全部 Rust 框架（Axum / Loco / Laravel Rust）；Webman 通过 8 进程无 CGO 直接读取本地 SQLite 页缓存获得了极高读吞吐，但常驻内存达 `152.8 MB`（Aula 的 `3.2×`），并发写入（`17,499 RPS`）低于 Aula（`20,257 RPS`）。
+
+## MySQL 压测
+
+启用 Bearer 认证、RBAC 权限校验、`aula.Cache` singleflight 合并与 64 连接 **MySQL 8.4.13** 连接池（`benchmarks/stress-bench`）。完整四阶段报告与运行脚本位于 [`benchmarks/stress-bench/README.md`](https://github.com/duxweb/aula/blob/main/benchmarks/stress-bench/README.md)。
+
+### 并发阶梯
+
+| 并发数 | 缓存仪表盘 RPS（P99） | 缓存错误数 | MySQL 8.4 分页读 RPS（P99） | MySQL 错误数 | Goroutines | HeapInuse（MB） |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 85,440 (0.52 ms) | 0 | 21,700 (1.18 ms) | 0 | 23 | 10.4 |
+| 64 | 96,149 (2.36 ms) | 0 | 24,150 (15.26 ms) | 0 | 26 | 14.0 |
+| 128 | 122,186 (2.97 ms) | 0 | 23,872 (21.36 ms) | 0 | 34 | 15.3 |
+| 256 | 136,134 (4.70 ms) | 0 | 23,639 (31.23 ms) | 0 | 66 | 20.3 |
+| 512 | **138,394** (10.35 ms) | 0 | 25,395 (61.49 ms) | 0 | 69 | 32.2 |
+| 1024 | 135,218 (18.12 ms) | 0 | 25,901 (124.32 ms) | 922* | 68 | 52.3 |
+
+> \*在 `c = 1024` 时，macOS 默认回环 Socket 队列出现约 0.7% 连接错误，同时 64 连接 MySQL 连接池稳定上限在 `63/64`。在 `c = 512` 及以下，错误率严格为 **0.00%**。
+
+### 混合读写与长稳
+
+- **混合读写（`c = 128`，15s）**：**5,273.0 RPS**（共 79,105 次请求，**0 错误**）。
+- **混合读写（`c = 256`，15s）**：**4,419.5 RPS**（共 66,295 次请求，**0 错误**）。
+- **60 秒长稳压测（`c = 128`）**：**227,877 次请求**、**0 错误**；冷却 5 秒并触发 GC 后，Goroutines 回落至 `70`，`HeapInuse` 回落至 `15.35 MB`，`RSS` 稳定在 `159.25 MB`，`DB InUse` 归 `0`。
+- **并发竞态检测（`go test -race -count=1 ./...`）**：100 协程 `aula.Cache` singleflight 惊群成功合并为 1 次数据库回源；32 并发读写工作协程通过检测且 0 数据竞争。
+
+## 核心微基准
+
+```bash
+go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
+```
+
+| 基准项 | 中位延迟（`ns/op`） | 内存分配（`B/op`） | 分配次数（`allocs/op`） | 测量内容 |
+| --- | ---: | ---: | ---: | --- |
+| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | 1,024 节点深层菜单面包屑解析 |
+| `BenchmarkLocaleHTTP/4096/304` | **2,163 ns/op** | 2,452 B/op | 26 allocs/op | 4,096 键多语言包条件缓存 `304 Not Modified` 响应 |
+| `BenchmarkLocaleHTTP/64/304` | **2,368 ns/op** | 2,454 B/op | 26 allocs/op | 64 键多语言包条件缓存 `304 Not Modified` 响应 |
+| `BenchmarkLocaleHTTP/64/200` | **3,082 ns/op** | 6,592 B/op | 28 allocs/op | 64 键多语言包完整 `200 OK` JSON 响应 |
+| `BenchmarkLocaleHTTP/4096/200` | **17,577 ns/op** | 150,168 B/op | 28 allocs/op | 4,096 键多语言包完整 `200 OK` JSON 响应 |
+| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | 端到端管理台启动读取（`manifest` + `menus` + `locale` + 页面 Spec） |
+
+## 本地复现
+
+```bash
+# 9 框架跨语言 HTTP 对比基准
+cd benchmarks/framework-bench && ./run.sh
+
+# MySQL 8.4 并发阶梯、60s 长稳与 -race 套件
+cd benchmarks/stress-bench && BENCH_DRIVER=mysql ./run.sh
+
+# Aula 核心 Go 微基准测试（-benchmem）
+go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
+```

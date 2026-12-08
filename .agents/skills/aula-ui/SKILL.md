@@ -7,12 +7,30 @@ description: Design, build, validate, and review Aula / Lumi Admin pages (JSON s
 
 Follow these rules strictly whenever creating, editing, or reviewing any Aula / Lumi Admin page (JSON Spec or JS module page).
 
-## 1. Look Up & Validate with `lumi-check`
+## 1. JSON-First Rule & Mandatory Field → Component Mapping
 
-Use the companion **`lumi`** skill for native json-render Spec syntax (`$state`, `$bindState`, `Query`, `submitForm`) and custom Catalog/Registry authoring. Before writing or editing any JSON page (`pages/*.json` or `settings/*.json`), look up real Catalog props and validate with `@duxweb/lumi-check`:
+Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; drop down to JS module pages (`pages/*.js`) only when custom interactivity cannot be expressed in JSON, and build custom React components last. **Never fall back to a plain text `Input` when a native Lumi Catalog component exists** (full 141-component & 24-action inventory is in the companion **`lumi`** skill):
+
+| Data / Field Type | Mandatory JSON Component | Notes |
+| :--- | :--- | :--- |
+| Date (`YYYY-MM-DD`) | `DatePicker` (`clearable: true`) | Never use a plain text input with `"YYYY-MM-DD"` placeholder |
+| DateTime / Time / Range | `DateTimePicker` / `TimePicker` / `DateRangePicker` | Native calendar/time pickers |
+| Number / Quota / Sort | `NumberInput` (`min`, `max`, `step`) | Never use plain text input |
+| Boolean toggle | `Switch` (binds `value`, NOT `checked`) | Wrap inside `FormField` |
+| String list (Origins, IPs, Tags) | `TagsInput` (binds `string[]`) | Enter adds chip, Backspace removes; never raw comma text |
+| Route / Permission / Tree multi-select | `TreeSelect` (`multiple`, `checkable`, `checkStrategy: "leaf"`, `source`) | Reuse backend route/permission trees directly |
+| Single hierarchical choice (Department, Category) | `Cascader` | Never flatten paths with `" / "` in `Select` |
+| Structured array of objects | `Repeater` | Never raw JSON textarea |
+| Small enum (≤6 options) | `Segmented` / `RadioGroup` / `TagSelect` | Use `Select` / `MultiSelect` for >6 or remote options |
+| Icon / Color / Avatar / File | `IconPicker` / `ColorPicker` / `ColorSwatches` / `AvatarPicker` / `Upload` | Keep `IconPicker` and `ColorSwatches` on separate full-width rows |
+| Rich text / Markdown / Code | `RichText` / `Markdown` / `CodeEditor` | — |
+
+Before writing or editing any JSON page (`pages/*.json` or `settings/*.json`), look up exact Catalog props and validate with `@duxweb/lumi-check`:
 
 ```sh
+npx -y @duxweb/lumi-check catalog --kind components
 npx -y @duxweb/lumi-check describe <Component>
+npx -y @duxweb/lumi-check catalog --kind actions --name <Action>
 npx -y @duxweb/lumi-check pages/<page>.json --kind spec --json
 ```
 

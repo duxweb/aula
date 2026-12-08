@@ -1,0 +1,28 @@
+# Aula Documentation (llms.txt)
+
+> Single-binary modular Go application & admin platform built on Runa, Oro, and Lumi.
+
+## Install
+- Go module: `go get github.com/duxweb/aula`
+- AI Agent Skills: `npx skills add duxweb/aula`
+- Lumi JSON validator: `npx -y @duxweb/lumi-check <page.json> --kind spec --json`
+
+## Documentation Index
+- Overview: https://duxweb.github.io/aula/
+- Quick Start: https://duxweb.github.io/aula/guide/quick-start/
+- Installation & Setup: https://duxweb.github.io/aula/guide/installation/
+- HTTP & Home Page: https://duxweb.github.io/aula/guide/http/
+- Modules, Permissions & Menus: https://duxweb.github.io/aula/core/modules/
+- Public API & Multi-Domain Stats (`kit.API()` & `kit.Stats()`): https://duxweb.github.io/aula/core/api-and-stats/
+- Lumi JSON Admin Pages: https://duxweb.github.io/aula/core/admin-pages/
+- Frontend Base Assets: https://duxweb.github.io/aula/core/frontend/
+- Storage & Uploads: https://duxweb.github.io/aula/core/storage/
+- Signed Plugins & Market: https://duxweb.github.io/aula/extending/plugins/
+- AI, Knowledge & MCP: https://duxweb.github.io/aula/extending/ai/
+- AI Agent Skills: https://duxweb.github.io/aula/extending/skills/
+- Official Modules (aula-modules): https://duxweb.github.io/aula/ecosystem/modules/
+- Performance & Benchmarks: https://duxweb.github.io/aula/performance/
+- Development & Verification: https://duxweb.github.io/aula/reference/development/
+
+## Chinese Documentation
+- https://duxweb.github.io/aula/zh-cn/

@@ -7,45 +7,66 @@ description: Author, validate, or review Lumi JSON Spec pages, Admin manifests, 
 
 Lumi renders plain JSON `json-render` Specs against a typed Catalog (zod props, slots, events, and actions). The Catalog is the single source of truth for runtime rendering, documentation, and CLI validation.
 
-## 1. Always Look Up the Catalog First (Never Guess Props)
+## 1. JSON-First Decision Ladder (Zero-Mistakes Rule)
 
-Before writing or editing any JSON Spec, inspect the real Catalog with `@duxweb/lumi-check`:
+1. **Always start with pure JSON Specs (`pages/*.json`)** using the exact built-in Catalog component below — **never** fall back to a plain text `Input` when a dedicated component exists (`DatePicker`, `NumberInput`, `TagsInput`, `TreeSelect`, `Cascader`, `Switch`, `Repeater`, `IconPicker`, `ColorPicker`, `AvatarPicker`, `RichText`, `CodeEditor`).
+2. **Drop down to a JS module page (`pages/*.js`)** using `@duxweb/lumi-admin` / `@duxweb/lumi-ui` **only** when the page requires custom interactive orchestration (drag-and-drop canvas, live streaming, multi-step stateful builders) that JSON Specs cannot express.
+3. **Build a custom React Catalog/Registry component last**, only when neither the 141 built-in components nor a JS page covers the requirement.
+4. **Always inspect props & validate with `@duxweb/lumi-check`** before finishing (never guess prop names like `checked` vs `value` or `description` vs `help`):
 
 ```sh
 # List every component and action (--kind components | actions)
 npx -y @duxweb/lumi-check catalog [--catalog ./catalog.mjs]
-# Inspect one component's JSON Schema props, slots, and events
-npx -y @duxweb/lumi-check describe Table [--catalog ./catalog.mjs]
-# Inspect one action (custom or built-in like setState / submitForm) with params schema
-npx -y @duxweb/lumi-check catalog --kind actions --name submitForm [--catalog ./catalog.mjs]
+# Inspect one component's exact JSON Schema props, slots, and events
+npx -y @duxweb/lumi-check describe DatePicker [--catalog ./catalog.mjs]
+# Inspect one action's exact params schema
+npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./catalog.mjs]
 ```
 
 Omit `--catalog` to query the default Lumi Admin preset Catalog.
 
-## 2. Authoring Rules for Native Specs
+## 2. Complete Built-In JSON Catalog Inventory (141 Components + 24 Actions)
+
+All JSON Catalog component types omit the `Lumi` prefix (e.g. `DatePicker`, `TreeSelect`, `ListPage`):
+
+- **Page Shells & Layout (20)**: `Page`, `PageHeader`, `PageFrame`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `AgentWorkspace`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `ScrollArea`, `Separator`, `Fragment`, `Include`, `Example`
+- **Form Inputs & Pickers (44)**:
+  - Text / Code / Rich: `Input`, `Textarea`, `RichText`, `Markdown`, `CodeEditor`, `InputOTP`, `InlineEdit`, `AutoComplete`, `Mention`
+  - Numeric & Scale: `NumberInput`, `Slider`, `Rating`
+  - Date & Time: `DatePicker` (`yyyy-MM-dd`), `TimePicker`, `DateTimePicker`, `DateRangePicker`, `Calendar`, `ScheduleCalendar`
+  - Choice & Tags: `Select`, `MultiSelect`, `Switch` (uses `value`, not `checked`), `Checkbox`, `CheckboxGroup`, `CheckboxCards`, `RadioGroup`, `RadioCards`, `Segmented`, `Listbox`, `TagSelect`, `TagsInput` (`string[]` chips), `Transfer`, `RecordPicker`
+  - Tree & Hierarchy: `Tree`, `TreeSelect` (`multiple`, `checkable`, `checkStrategy: "leaf"`, `source`), `TreeFilter`, `Cascader`, `CascaderPanel`
+  - Media / Visual: `Upload`, `AvatarPicker`, `IconPicker`, `ColorPicker`, `ColorSwatches`, `SignaturePad`
+  - Form Containers & Filters: `Form`, `FormField` (uses `help`, not `description`), `Repeater`, `RepeaterRow`, `SkuEditor`, `Filters`, `FilterBar`
+- **Data Display, Media & Charts (38)**: `Table`, `DataGrid`, `DescriptionList`, `Pagination`, `RecordList`, `Article`, `Kanban`, `Timeline`, `ActivityFeed`, `AuditLog`, `Pipeline`, `MetricCard`, `StatStrip`, `DashboardCard`, `Chart`, `BarChart`, `MatrixChart`, `Heatmap`, `ProportionList`, `FunnelChart`, `Badge`, `Tag`, `TagGroup`, `Avatar`, `AvatarGroup`, `Progress`, `Heading`, `Text`, `Prose`, `Html`, `CodeBlock`, `Kbd`, `Icon`, `Image`, `ImageGrid`, `Lightbox`, `Carousel`, `Iframe`, `Frame`
+- **Overlays, Navigation & Feedback (15)**: `Button`, `Dialog`, `Drawer`, `Popover`, `Popconfirm`, `Tooltip`, `Menu`, `Alert`, `Empty`, `EmptyState`, `Skeleton`, `Spinner`, `Loading`, `Breadcrumb`, `Stepper`
+- **Data, Permissions & AI Agent (16)**: `Query`, `CanAccess`, `AgentSession`, `ChatThread`, `PromptInput`, `ChatMessage`, `MessageActions`, `Thinking`, `ToolCall`, `Approval`, `AgentQuestion`, `AgentPlan`, `ChangeDiff`, `ContextChips`, `AgentMentionPicker`, `AgentSessionList`, `AssistantContext`
+- **Catalog Actions (20)**: `login`, `logout`, `request`, `create`, `update`, `delete`, `invalidate`, `toast`, `notify`, `closeNotice`, `exportList`, `importList`, `submitForm`, `agentSend`, `agentStop`, `agentRetry`, `agentEvent`, `navigate`, `openDrawer`, `closeDrawer`
+- **Built-in Actions (4)**: `setState`, `pushState`, `removeState`, `validateForm`
+
+## 3. Authoring Rules for Native Specs
 
 - Every element has `type`, `props`, and `children` (unique element IDs).
-- Read state with `{ "$state": "/path" }`; two-way bind inputs with `{ "$bindState": "/path" }`. Initialize defaults in top-level `state`.
+- Read state with `{ "$state": "/path" }`; two-way bind inputs with `{ "$bindState": "/path" }`. Initialize array/boolean defaults in top-level `state` or `FormPage.initialValues`.
 - Reads: use `Query` (`resource`, `operation`, `resultPath`) for initial and parameter-driven fetches; bind UI props to `{ "$state": "/result/data" }` and `{ "$state": "/result/loading" }`.
-- Forms & writes: save via `submitForm` (`resource`, `valuesPath`, optional `id`) so business validation runs, field errors are preserved, and duplicate submits are blocked. Close modals/drawers via `closeDrawer` inside `on.saved`.
+- Forms & writes: save via `submitForm` (`resource`, `valuesPath`, optional `id`) so business validation runs, field errors are preserved, and duplicate submits are blocked. Close modals/drawers via `closeDrawer` inside `on.saved`. Refresh a list after a custom `request` via `{ "action": "invalidate", "params": { "resource": "<name>" } }`.
 - Pure JSON only: no inline JS functions or string expressions. Custom logic belongs in a registered Catalog action.
 
-## 3. Admin UI Guardrails
+## 4. Admin UI Guardrails
 
 - **Two list layouts only**:
-  - **JSON Specs**: `ListPage` uses `filterFields` + `filterLayout` (`"inline"` / `"panel"`, or `toolbar` slot) + `columns` (and `aside` slot for persistent tree/workbench filters). JSON Catalog component types omit the `Lumi` prefix (`ListPage`, `Cascader`, `Repeater`, `Popconfirm`, `EmptyState`, `Empty`, `Select`, `Segmented`); always verify exact props with `lumi-check describe <Component>`.
+  - **JSON Specs**: `ListPage` uses `filterFields` + `filterLayout` (`"inline"` / `"panel"`, or `toolbar` slot) + `columns` (and `aside` slot for persistent tree/workbench filters).
   - **JS pages (`@duxweb/lumi-admin`)**: `LumiListPage` with top two-tier `LumiFilterBar` (`primary: true` on toolbar filters; `chips` for ≤6-option enums in advanced panel) + `grid`/`results`, OR `LumiListPage` with `aside` (`TreeFilter` / persistent workbench) + `grid`/`results`. Never hand-roll custom split grids.
-- **Overlays**: ≤5 short fields → modal (`mode: "modal"`); larger forms or any textarea → drawer (`mode: "drawer"`); long-form content → dedicated page route. Controls inside modals/drawers always use default `md` size and `100%` width; in JS pages `LumiSegmented` sets `fullWidth` (note: JSON Catalog `Segmented` is strict `{ options, value, ariaLabel }` with no `fullWidth` prop).
-- **Components**: Use `Cascader` / `LumiCascader` for hierarchical trees (falls back to placeholder for unmatched values and renders an empty state when options are empty), `Repeater` / `LumiRepeater` over raw JSON textareas, `Popconfirm` / `LumiPopconfirm` for destructive deletes, `EmptyState` / `LumiEmptyState` & `Empty` / `LumiEmpty` for empty states (`Select` / `LumiSelect` renders localized empty/loading states natively).
+- **Overlays**: ≤5 short fields → modal (`mode: "modal"`); larger forms or any textarea → drawer (`mode: "drawer"`); long-form content → dedicated page route. Controls inside modals/drawers always use default `md` size and `100%` width; in JS pages `LumiSegmented` sets `fullWidth` (JSON Catalog `Segmented` has no `fullWidth` prop).
 - **Monochrome shell & typography**:
   - Color marks status only; one solid primary button per view; no nested bordered cards.
   - Keep non-body UI chrome (`nav`, tabs, buttons, badges, labels, headers, chips, options, toasts) at `font-normal` (400).
   - **Never use `.text-body`**: it compiles to `color: var(--background)` (invisible on page surfaces in both light and dark themes). Use `text-sm` + `text-foreground` / `text-muted-foreground` for body text, and `text-caption text-muted-foreground` for muted metadata.
   - Never use middle-dot (`·` / `•`) separators, never put counts in tabs, and use only utilities from Lumi's `public-utilities.css` safelist (`gap-{0..6,8,10,12}`, `p-{0..6,8,10,12}`, `rounded-panel`, `bg-subtle`, `bg-card`, `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`).
 - **Package boundaries**: Keep zod Catalog definitions in framework-free `/catalog` subpaths (`@duxweb/lumi/catalog`, `@duxweb/lumi-ui/catalog`, `@duxweb/lumi-admin/catalog`) free of React so `lumi-check` and Node tooling can import them cleanly.
-- **i18n**: Wrap all user-facing copy in `{ "$t": "key" }`.
+- **i18n**: Wrap **every** user-facing string (labels, placeholders, help text, titles, confirm prompts, toasts) in `{ "$t": "key" }`.
 
-## 4. Validate Before Finishing (Mandatory)
+## 5. Validate Before Finishing (Mandatory)
 
 ```sh
 npx -y @duxweb/lumi-check <page.json> --kind spec --json

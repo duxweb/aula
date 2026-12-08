@@ -1,0 +1,86 @@
+---
+title: Performance & Benchmarks
+description: Reproducible cross-framework HTTP benchmarks, MySQL 8.4 concurrency stress & 60s soak results, and Go micro-benchmarks for Aula.
+---
+
+This guide consolidates reproducible performance measurements for **Aula** on **Apple M4 Pro (14-core CPU, 64 GB RAM, macOS arm64, Go 1.27.4)**:
+
+1. Cross-Framework HTTP Comparison (9 Frameworks across Go, Rust, and PHP)
+2. MySQL 8.4 Concurrency Stress Ladder, Mixed R/W & 60s Soak Stability
+3. Aula Core Go Micro-Benchmarks (`-benchmem`)
+
+> **Fair Benchmark Policy:** All 9 frameworks are measured back-to-back on the same idle machine under identical rules — panic recovery only, **zero per-request disk access logging or random request-ID generation**, and real JSON struct serialization on `GET /api/ping` (zero ORM/DB). For pure Go router micro-benchmarks comparing Runa directly against Gin, Echo, Chi, Fiber, and Laravel for Go (`StaticJSON`: **178.6 ns / 24 B / 1 alloc** #1 `net/http`, `MiddlewareChain`: **294.9 ns** #1 overall), see the [Runa Performance Guide](https://duxweb.github.io/runa/performance/).
+
+## Cross-Framework
+
+Measured with `oha 1.17.0` against an identical 1,000-row SQLite WAL database (`PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000`), taking 3-round medians per scenario. Full harness lives in [`benchmarks/framework-bench/README.md`](https://github.com/duxweb/aula/blob/main/benchmarks/framework-bench/README.md).
+
+- `GET /api/ping`: Pure HTTP JSON serialization without ORM or database I/O.
+- `GET /api/items`: Paginated database read (`COUNT(*)` + ordered slice).
+- `POST /api/items`: Validated JSON insert into SQLite WAL.
+
+| Framework | Runtime | `GET /api/ping` RPS | `GET /api/items` RPS (P99) | `POST /api/items` RPS (P99) | Total RSS (MB) | HTTP Errors |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **Aula (Go + Oro)** | Go 1.27.4 | **139,594** | **54,446** (1.61 ms) | 20,257 (3.30 ms) | 47.2 | 0 |
+| **Gin** | Go 1.27.4 | 138,143 | 36,064 (2.05 ms) | **23,312** (**3.11 ms**) | 36.3 | 0 |
+| **Goravel** | Go 1.27.4 | 135,502 | 44,415 (1.80 ms) | 21,767 (3.60 ms) | 47.0 | 0 |
+| **Laravel for Go** | Go 1.27.4 | 105,872 | 26,240 (2.82 ms) | 21,710 (3.91 ms) | 43.9 | 0 |
+| **Axum** | Rust 1.100 | **147,971** | 46,989 (2.36 ms) | 15,091 (9.46 ms) | **11.6** | 0 |
+| **Loco.rs** | Rust 1.100 | 147,926 | 45,252 (3.35 ms) | 15,540 (9.49 ms) | 20.5 | 0 |
+| **Laravel for Rust** | Rust 1.100 | 147,163 | 46,594 (2.84 ms) | 15,664 (9.06 ms) | 32.6 | 0 |
+| **Webman** | PHP 8.4 (8w) | 139,792 | **136,623** (**0.61 ms**) | 17,499 (9.18 ms) | 152.8 | 0 |
+| **Laravel PHP** | PHP 8.4 FPM+Nginx | 8,693 | 3,584 (37.02 ms) | 3,803 (13.55 ms) | 318.0 | 0 |
+
+> **Fair Interpretation:** Among all Go frameworks, **Aula ranks #1 in both pure HTTP `GET /api/ping` (139,594 RPS, 1.04 ms P99) and paginated DB reads `GET /api/items` (54,446 RPS, 1.61 ms P99)** — also leading all Rust targets on DB reads. Webman achieves high local SQLite read throughput across 8 PHP worker processes (no CGO bridge) at `152.8 MB` RSS (`3.2×` Aula's `47.2 MB`), while trailing Aula on concurrent writes (`17,499` vs `20,257 RPS`).
+
+## MySQL Stress
+
+Measured with Bearer authentication, RBAC permission checks, `aula.Cache` singleflight coalescing, and a 64-connection **MySQL 8.4.13** pool (`benchmarks/stress-bench`). The full 4-phase report and runner live in [`benchmarks/stress-bench/README.md`](https://github.com/duxweb/aula/blob/main/benchmarks/stress-bench/README.md).
+
+### Concurrency Ladder
+
+| Concurrency | Cached Dashboard RPS (P99) | Cached Errors | MySQL 8.4 Paginated Read RPS (P99) | MySQL Errors | Goroutines | HeapInuse (MB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 85,440 (0.52 ms) | 0 | 21,700 (1.18 ms) | 0 | 23 | 10.4 |
+| 64 | 96,149 (2.36 ms) | 0 | 24,150 (15.26 ms) | 0 | 26 | 14.0 |
+| 128 | 122,186 (2.97 ms) | 0 | 23,872 (21.36 ms) | 0 | 34 | 15.3 |
+| 256 | 136,134 (4.70 ms) | 0 | 23,639 (31.23 ms) | 0 | 66 | 20.3 |
+| 512 | **138,394** (10.35 ms) | 0 | 25,395 (61.49 ms) | 0 | 69 | 32.2 |
+| 1024 | 135,218 (18.12 ms) | 0 | 25,901 (124.32 ms) | 922* | 68 | 52.3 |
+
+> \*At `c = 1024`, ~0.7% loopback socket errors occur under macOS default socket queuing while the 64-connection MySQL pool remains capped at `63/64`. Up through `c = 512`, the error rate is strictly **0.00%**.
+
+### Mixed R/W & Soak
+
+- **Mixed Workload (`c = 128`, 15s)**: **5,273.0 RPS** (79,105 requests, **0 errors**).
+- **Mixed Workload (`c = 256`, 15s)**: **4,419.5 RPS** (66,295 requests, **0 errors**).
+- **60s Soak (`c = 128`)**: **227,877 requests**, **0 errors**; after a 5s cooldown and GC, Goroutines returned to `70`, `HeapInuse` returned to `15.35 MB`, `RSS` remained flat at `159.25 MB`, and `DB InUse` returned to `0`.
+- **Race Stress (`go test -race -count=1 ./...`)**: A 100-goroutine `aula.Cache` singleflight thundering herd coalesced into 1 DB load; 32-worker concurrent R/W passed with 0 data races.
+
+## Micro-Benchmarks
+
+```bash
+go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
+```
+
+| Benchmark | Median Latency (`ns/op`) | Memory (`B/op`) | Allocations (`allocs/op`) | What It Measures |
+| --- | ---: | ---: | ---: | --- |
+| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | Deep breadcrumb resolution across 1,024 menu nodes |
+| `BenchmarkLocaleHTTP/4096/304` | **2,163 ns/op** | 2,452 B/op | 26 allocs/op | Conditional `304 Not Modified` locale bundle response (4,096 keys) |
+| `BenchmarkLocaleHTTP/64/304` | **2,368 ns/op** | 2,454 B/op | 26 allocs/op | Conditional `304 Not Modified` locale bundle response (64 keys) |
+| `BenchmarkLocaleHTTP/64/200` | **3,082 ns/op** | 6,592 B/op | 28 allocs/op | Full `200 OK` JSON locale payload (64 keys) |
+| `BenchmarkLocaleHTTP/4096/200` | **17,577 ns/op** | 150,168 B/op | 28 allocs/op | Full `200 OK` JSON locale payload (4,096 keys) |
+| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | End-to-end admin bootstrap (`manifest` + `menus` + `locale` + page spec) |
+
+## Reproduce
+
+```bash
+# Cross-framework HTTP benchmark (9 frameworks)
+cd benchmarks/framework-bench && ./run.sh
+
+# MySQL 8.4 concurrency stress, soak & -race suite
+cd benchmarks/stress-bench && BENCH_DRIVER=mysql ./run.sh
+
+# Aula Go micro-benchmarks (-benchmem)
+go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
+```

@@ -1,0 +1,150 @@
+---
+title: 开放 API 与多维统计
+description: 使用 kit.API() 注册统一 HMAC-SHA256 签名的客户端开放接口、路由树自动授权，并通过 kit.Stats() 记录多域多维统计。
+---
+
+Aula 在 `aula.Kit` 上提供三个正交的 HTTP 路由组：
+
+| 路由组 | 基础路径 | 认证模型 | OpenAPI 文档 |
+| :--- | :--- | :--- | :--- |
+| `kit.Admin()` | `/api/admin` | 管理员 Bearer/Session + RBAC 路由权限 | `aula.OpenAPIConfig()`（`/api/admin/openapi.json`、`/api/admin/docs`） |
+| `kit.API()` | `/api` | 统一 HMAC-SHA256 应用签名 + 路由树 ACL + 单应用 RPM 限流 | `aula.APIOpenAPIConfig()`（`/api/openapi.json`、`/api/docs`） |
+| `kit.Web()` | `/` | 公开 Web 页面 / SSR | 不包含 |
+
+## 1. 注册开放 / 客户端 API 路由
+
+模块可通过 `kit.API()` 为 Web、小程序、移动端 App 和服务端调用注册统一接口：
+
+```go
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+    api := kit.API()
+
+    // 受统一 HMAC-SHA256 应用签名保护，并自动记录统计数据。
+    api.Get("/articles", handleList).
+        Name("articles.list").
+        Summary("List published articles")
+
+    // 叠加 Runa 共享多 Guard Auth 注册表进行终端用户认证。
+    api.Post("/orders", handleCreateOrder).
+        Name("orders.create").
+        Summary("Create an order").
+        Use(authmiddleware.Use("member"))
+
+    // 针对第三方 Webhook 跳过 AppKey 与签名校验。
+    aula.SkipAPIAuth(api.Post("/webhooks/stripe", handleStripeWebhook).
+        Name("webhooks.stripe").
+        Summary("Stripe webhook"))
+
+    return nil
+}
+```
+
+- 在处理器中可通过 `app, ok := aula.APIAppFrom(ctx.Context())` 获取已认证的客户端应用信息。
+- 将 `aula.APIOpenAPIConfig()` 传给 `openapi.Provider(...)`（或调用 `app.APIOpenAPI()`）即可启用公开 API 的 OpenAPI 文档。
+- 浏览器 CORS 预检请求（`OPTIONS`）会自动放行 `X-App-Key`、`X-Timestamp`、`X-Nonce`、`X-Signature`、`Authorization`、`Content-Type`、`Accept-Language`，并暴露 `X-RateLimit-*`、`Retry-After` 和 `X-Request-Id`。
+
+## 2. 统一 HMAC-SHA256 签名规范
+
+Web、小程序、App 与服务端客户端均使用完全一致的 4 个请求头：
+
+| 请求头 | 格式 | 说明 |
+| :--- | :--- | :--- |
+| `X-App-Key` | `ak_...` | 在后台 **系统 → 访问控制 → API 授权**（`/system/api-apps`）创建的公开应用密钥 |
+| `X-Timestamp` | Unix 秒级时间戳 | 请求时间戳；时钟偏差超过 ±5 分钟（`APIDefaultMaxSkew`）将被拒绝 |
+| `X-Nonce` | 8–128 位字符 | 每次请求的随机字符串；10 分钟内通过 `kit.Cache()` 防重放校验 |
+| `X-Signature` | 小写十六进制 | `HMAC-SHA256(AppSecret, canonicalString)` |
+
+### 规范化签名串（Canonical String）
+
+```text
+{UPPERCASE_METHOD}
+{URL_PATH}
+{SORTED_QUERY_STRING}
+{TIMESTAMP}
+{NONCE}
+{SHA256_HEX(RAW_BODY)}
+```
+
+直接对原始请求体字节求 SHA-256 哈希，可避免跨语言 JSON 键序或空白符差异导致的验签失败。
+
+### TypeScript / 浏览器 / 小程序示例
+
+```ts
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function signHeaders(appKey: string, secret: string, method: string, url: URL, rawBody = '') {
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  const nonce = crypto.randomUUID().replace(/-/g, '')
+  const params = new URLSearchParams(url.searchParams)
+  params.sort()
+  const canonical = [method.toUpperCase(), url.pathname, params.toString(), timestamp, nonce, await sha256Hex(rawBody)].join('\n')
+  const signature = await hmacSha256Hex(secret, canonical)
+  return {
+    'X-App-Key': appKey,
+    'X-Timestamp': timestamp,
+    'X-Nonce': nonce,
+    'X-Signature': signature,
+  }
+}
+```
+
+### Go 示例
+
+```go
+req, _ := http.NewRequest(http.MethodPost, "https://example.com/api/articles", bytes.NewBufferString(`{"title":"hello"}`))
+_ = aula.ApplyAPISignature(req, appKey, appSecret, time.Now(), "")
+```
+
+## 3. 自动路由树授权（`kit.APIRoutes()`）
+
+你**无需**为 `/api` 路由单独维护一套 scope 常量：
+
+- `kit.APIRoutes()` 会自动发现所有注册在 `kit.API()` 上的需鉴权路由，并按模块聚合为 `{ value, label, children }` 树结构。
+- 后台 **API 授权**（`/system/api-apps`）会请求 `GET /api/admin/api-apps/routes` 并加载到原生 Lumi `TreeSelect` 组件中。
+- 允许的 API 列表留空（`[]`）表示允许访问全部 `/api` 路由；勾选特定路由则仅限访问所选路由（同时支持如 `articles.*` 的前缀通配以及显式 `.Meta(aula.APIScopeMeta, "...")`）。
+
+## 4. 通用多域多维统计（`kit.Stats()`）
+
+`kit.Stats()` 提供统一的非阻塞分析统计引擎，由 `aula-modules/system` 中的 `system_stats` 表提供存储支持：
+
+- **热路径零数据库锁**：命中数据在内存中原子合并，并通过 `aula.stats` `host.Unit` 每 60 秒（以及优雅停机时）批量刷盘。
+- **正交维度（无笛卡尔积爆炸）**：每次命中仅更新独立的 `(dim, dim_value)` 行，不会将多个维度相乘组合。高基数的 `"target"` 维度默认只按 `"day"` 粒度存储；`"hour"` 粒度分桶会在 30 天后自动清理。
+- **UV 去重**：传入 `UniqueKey`（例如客户端 IP 或用户 ID）即可通过 `kit.Cache()` 计算去重后的 `UV`。
+- **地图 / GeoIP 就绪**：通过 `kit.Stats().SetRegionResolver(fn)` 注册可选的离线地域解析器（如 `ip2region` 或 `GeoLite2`），即可在 API 调用与业务模块中自动填充 `dim="region"`。
+
+```go
+kit.Stats().Record(ctx, aula.StatHit{
+    Domain:    "cms.article",
+    Metric:    "view",
+    UniqueKey: clientIP,
+    Hourly:    true,
+    Dims: map[string]string{
+        "total":  "",
+        "target": strconv.FormatUint(article.ID, 10),
+        "region": kit.Stats().ResolveRegion(ctx, clientIP),
+    },
+})
+
+points, err := kit.Stats().Query(ctx, aula.StatQuery{
+    Domain:      "cms.article",
+    Metric:      "view",
+    Dim:         "region",
+    Granularity: aula.StatDay,
+    From:        "2026-12-01",
+})
+```

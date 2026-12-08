@@ -39,6 +39,11 @@ func (BenchItem) Define(s *oro.SchemaBuilder) {
 	s.Field("CreatedAt").String()
 }
 
+type pingResp struct {
+	OK        bool   `json:"ok"`
+	Framework string `json:"framework"`
+}
+
 type createItemReq struct {
 	Name   string `json:"name"`
 	Price  int64  `json:"price"`
@@ -57,7 +62,7 @@ func (m benchModule) Register(_ context.Context, kit *aula.Kit) error {
 	api := kit.RouteRegistry().Group("/api")
 
 	api.Get("/ping", func(c *route.Context) error {
-		return c.JSON(map[string]any{"ok": true, "framework": "aula"})
+		return c.JSON(pingResp{OK: true, Framework: "aula"})
 	})
 
 	api.Get("/items", func(c *route.Context) error {
@@ -157,7 +162,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app := aula.New().AutoSync(false).Module(benchModule{db: db})
+	app := aula.New().AutoSync(false).AccessLog(false).RequestID(false).Module(benchModule{db: db})
 	if err := app.Freeze(context.Background()); err != nil {
 		log.Fatal(err)
 	}

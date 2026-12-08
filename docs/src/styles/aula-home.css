@@ -1,0 +1,266 @@
+/* Aula homepage — Distinct hairline 6-grid with embedded live Lumi Admin demo */
+
+:root {
+  --dux-accent: #4f46e5;
+  --dux-cta-bg: #eef2ff;
+  --dux-cta-ink: #1e1b4b;
+  --dux-cta-muted: color-mix(in srgb, #1e1b4b 64%, transparent);
+  --dux-cta-primary-bg: #4f46e5;
+  --dux-cta-primary-text: #ffffff;
+  --dux-doc-link-hover-bg: #eef2ff;
+}
+
+:root[data-theme="dark"] {
+  --dux-accent: #818cf8;
+  --dux-cta-bg: color-mix(in srgb, #1e1b4b 52%, var(--dux-bg));
+  --dux-cta-primary-text: #0f172a;
+}
+
+/* ── Live Lumi Admin Hero Frame ───────────────────────────── */
+.aula-preview-wrap {
+  max-width: 1080px;
+  margin: 2.5rem auto 0;
+  padding-inline: 1.5rem;
+}
+
+.aula-preview {
+  border-radius: 1rem;
+  border: 1px solid var(--dux-line);
+  background: var(--dux-surface);
+  box-shadow: 0 20px 50px -24px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+}
+
+:root[data-theme="dark"] .aula-preview {
+  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.6);
+}
+
+.aula-preview__chrome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--dux-line);
+  background: color-mix(in srgb, var(--dux-bg) 70%, var(--dux-surface));
+}
+
+.aula-preview__dots { display: inline-flex; gap: 0.38rem; }
+.aula-preview__dots i { display: block; width: 0.6rem; height: 0.6rem; border-radius: 999px; }
+.aula-preview__dots i:nth-child(1) { background: #f87171; }
+.aula-preview__dots i:nth-child(2) { background: #fbbf24; }
+.aula-preview__dots i:nth-child(3) { background: #34d399; }
+
+.aula-preview__url {
+  font-family: var(--vela-font-mono);
+  font-size: 0.74rem;
+  color: var(--dux-muted);
+  text-decoration: none;
+  padding: 0.2rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--dux-line);
+  background: var(--dux-bg);
+}
+.aula-preview__url:hover { color: var(--dux-accent); }
+
+.aula-preview__open {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--dux-ink);
+  text-decoration: none;
+  padding: 0.22rem 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--dux-line);
+  background: var(--dux-bg);
+  white-space: nowrap;
+}
+.aula-preview__open:hover { border-color: var(--dux-accent); color: var(--dux-accent); }
+
+.aula-preview__frame {
+  display: block;
+  width: 100%;
+  height: 640px;
+  border: 0;
+  background: var(--dux-bg);
+}
+
+.aula-preview__caption {
+  margin: 0.85rem auto 0;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--dux-muted);
+}
+
+/* ── Minimal section shell ────────────────────────────────── */
+.aula-home { --aula-tint: color-mix(in srgb, var(--dux-accent) 9%, transparent); }
+
+.aula-sec {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 4.25rem 1.5rem;
+  border-top: 1px solid var(--dux-line);
+}
+.aula-sec--flush { border-top: 0; }
+
+.aula-sec__head { max-width: 660px; margin: 0 auto 2.5rem; text-align: center; }
+.aula-eyebrow {
+  display: inline-block;
+  font-family: var(--vela-font-mono);
+  font-size: 0.88rem;
+  letter-spacing: 0.08em;
+  color: var(--dux-accent);
+  margin-bottom: 0.7rem;
+}
+.aula-sec__head h2 {
+  font-size: clamp(1.55rem, 3vw, 2.05rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0 0 0.7rem;
+  color: var(--dux-ink);
+}
+.aula-sec__head p { margin: 0; color: var(--dux-muted); font-size: 0.98rem; line-height: 1.65; }
+
+/* ── Hairline 6-Grid (Aula's signature feature showcase) ──── */
+.aula-grid6 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--dux-line);
+  border: 1px solid var(--dux-line);
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+.aula-cell {
+  background: var(--dux-surface);
+  padding: 1.65rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  transition: background 0.16s ease;
+}
+.aula-cell:hover {
+  background: color-mix(in srgb, var(--dux-accent) 4%, var(--dux-surface));
+}
+.aula-cell__num {
+  font-family: var(--vela-font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--dux-accent);
+  letter-spacing: 0.04em;
+}
+.aula-cell h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--dux-ink);
+}
+.aula-cell p {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.62;
+  color: var(--dux-muted);
+}
+
+/* ── Two-column cards (Quick Start & AI Skills) ───────────── */
+.aula-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.aula-card {
+  border: 1px solid var(--dux-line);
+  border-radius: 1rem;
+  padding: 1.55rem;
+  background: var(--dux-surface);
+  display: flex;
+  flex-direction: column;
+}
+.aula-card--accent { border-color: var(--dux-accent); background: var(--aula-tint); }
+.aula-card h3 { margin: 0 0 0.35rem; font-size: 1.02rem; color: var(--dux-ink); }
+.aula-card__sub { margin: 0 0 1rem; font-size: 0.85rem; color: var(--dux-muted); line-height: 1.55; }
+.aula-deps { display: flex; flex-direction: column; gap: 0.42rem; font-size: 0.86rem; }
+.aula-deps span { color: var(--dux-muted); line-height: 1.5; }
+.aula-deps span::before { content: "✓ "; color: var(--dux-accent); font-weight: 700; }
+
+/* ── Copy command bar & workflow pills ────────────────────── */
+.aula-cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.95rem;
+  padding: 0.58rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--dux-line);
+  background: var(--dux-bg);
+  font-family: var(--vela-font-mono);
+  font-size: 0.79rem;
+  color: var(--dux-ink);
+  overflow-x: auto;
+}
+.aula-cmd code { white-space: nowrap; background: transparent; padding: 0; border: 0; }
+.aula-cmd__copy {
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; border-radius: 0.4rem;
+  border: 1px solid transparent; background: transparent; color: var(--dux-muted); cursor: pointer;
+}
+.aula-cmd__copy:hover { border-color: var(--dux-line); color: var(--dux-ink); }
+.aula-cmd__copy svg { width: 0.95rem; height: 0.95rem; }
+.aula-cmd__copy .dux-copy__ok { display: none; color: #16a34a; }
+.aula-cmd__copy.is-copied .dux-copy__i { display: none; }
+.aula-cmd__copy.is-copied .dux-copy__ok { display: block; }
+
+.aula-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; align-items: center; margin-top: 2rem; }
+.aula-step {
+  font-family: var(--vela-font-mono); font-size: 0.81rem;
+  padding: 0.46rem 0.88rem; border-radius: 2rem;
+  border: 1px solid var(--dux-line); background: var(--dux-surface); color: var(--dux-ink);
+}
+.aula-steps em { font-style: normal; color: var(--dux-muted); }
+
+/* ── Official Modules compact 3x2 directory ───────────────── */
+.aula-mods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.aula-mod-row {
+  padding: 1rem 1.15rem;
+  border-radius: 0.8rem;
+  border: 1px solid var(--dux-line);
+  background: var(--dux-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.aula-mod-row strong {
+  font-family: var(--vela-font-mono);
+  font-size: 0.86rem;
+  color: var(--dux-accent);
+}
+.aula-mod-row span {
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--dux-muted);
+}
+
+/* ── CTA ──────────────────────────────────────────────────── */
+.aula-cta { text-align: center; padding: 4.25rem 1.5rem; border-top: 1px solid var(--dux-line); }
+.aula-cta h2 { font-size: clamp(1.5rem, 3vw, 2rem); margin: 0 0 0.6rem; color: var(--dux-ink); }
+.aula-cta p { margin: 0 auto 1.75rem; max-width: 540px; color: var(--dux-muted); }
+.aula-cta__row { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+.aula-btn {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.7rem 1.3rem; border-radius: 0.7rem; font-weight: 600; font-size: 0.92rem; text-decoration: none;
+}
+.aula-home a.aula-btn--primary { background: var(--dux-accent); color: var(--dux-cta-primary-text, #ffffff); }
+.aula-home a.aula-btn--ghost { border: 1px solid var(--dux-line-strong, var(--dux-line)); color: var(--dux-ink); }
+.aula-btn:hover { transform: translateY(-1px); }
+
+@media (max-width: 960px) {
+  .aula-grid6, .aula-mods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .aula-grid6, .aula-mods, .aula-cmp { grid-template-columns: 1fr; }
+  .aula-preview__frame { height: 500px; }
+}

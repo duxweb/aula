@@ -1,0 +1,66 @@
+---
+title: 快速开始
+description: 使用 Go 1.27+、Runa、Oro 与 Lumi Admin 在几分钟内运行一个 Aula 模块化 Go 应用。
+---
+
+Aula 是基于 **Runa**（微内核 HTTP/DI 框架）、**Oro**（Go 1.27+ 泛型 ORM）与 **Lumi**（JSON 驱动的后台管理界面）构建的模块化 Go 应用框架。
+
+## 环境要求
+
+- **Go 1.27+**
+- 默认后台管理界面无需安装 Node.js 或执行前端构建——Aula 已将编译好的 Lumi Admin 外壳直接嵌入 Go 二进制文件中。
+
+## 安装依赖
+
+```bash
+go get github.com/duxweb/aula
+```
+
+## 最小可运行应用
+
+创建 `main.go`，定义一个最小模块并通过 `kit.Web()` 注册一个公开路由：
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+)
+
+type HelloModule struct{}
+
+func (HelloModule) Name() string { return "hello" }
+
+func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
+	kit.Web().Get("/api/hello", func(c *route.Context) error {
+		return c.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
+	})
+	return nil
+}
+
+func main() {
+	app := aula.New().Module(HelloModule{})
+	if err := app.Run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+## 启动服务
+
+直接运行应用：
+
+```bash
+go run . serve
+```
+
+## 下一步
+
+- [安装与数据库准备](/aula/zh-cn/guide/installation/) — 了解独立安装器对 SQLite、MySQL 和 PostgreSQL 的数据库连接检测与自动建库行为。
+- [HTTP 与响应](/aula/zh-cn/guide/http/) — 了解默认欢迎页回退、模块自定义首页、三大路由组（`kit.Admin()`、`kit.API()`、`kit.Web()`）以及内容协商。
+- [模块与 CLI](/aula/zh-cn/core/modules/) — 使用 `aula` CLI 生成与管理模块、权限边界、事件扩展以及数据库生命周期命令。
+- [开放 API 与多维统计](/aula/zh-cn/core/api-and-stats/) — 了解统一 HMAC-SHA256 签名规范、路由树自动授权与多域统计引擎。

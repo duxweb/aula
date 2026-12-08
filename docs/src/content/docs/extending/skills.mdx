@@ -1,0 +1,107 @@
+---
+title: AI Agent Skills & Lumi Check
+description: Install the 5-skill Aula full-stack Agent Skills chain, enforce Lumi's 141-component & 24-action Catalog, and validate JSON specs with @duxweb/lumi-check.
+---
+
+Aula ships an official full-stack **Agent Skills** chain so AI coding assistants (Claude Code, Cursor, Codex, Antigravity, and other Agent Skills clients) follow the exact module boundaries, ORM idioms, HTTP/RBAC contracts, and Lumi Admin UI rules out of the box.
+
+## One-Click Installation
+
+Install all five companion skills in a single command:
+
+```sh
+npx skills add duxweb/aula
+```
+
+### The 5-Skill Full-Stack Chain
+
+| Skill | Scope & Responsibilities |
+| --- | --- |
+| **`aula`** | Module architecture, `Kit` wiring (`Admin`, `API`, `Web`, `Stats`, `Assets`), permissions, menus, i18n, `aula` CLI, and `aulatest.CheckModule` |
+| **`aula-ui`** | Aula Admin UI layout, two-tier `FilterBar`, modal/drawer overlays, monochrome typography guardrails, public Tailwind safelist, and JS module pages |
+| **`lumi`** | Native `json-render` JSON Specs (`$state`, `$bindState`, `Query`, `submitForm`), the 141-component & 24-action Catalog, and `@duxweb/lumi-check` |
+| **`oro`** | Generic Go 1.27+ ORM models (`oro.Model`, `Define`), queries, relations, pagination, streaming, transactions, and field encryption |
+| **`runa`** | Microkernel HTTP router, middleware, CRUD resources, queues, schedules, auth/RBAC, AI/RAG, and capability drivers |
+
+## JSON-First Decision Ladder
+
+When authoring Admin pages, always follow the three-step ladder enforced by `aula-ui` and `lumi`:
+
+1. **Pure JSON Specs (`pages/*.json`) first**: Express list, form, detail, dashboard, and settings pages using Lumi's typed Catalog components. Never fall back to a plain text `Input` when a native component exists.
+2. **JS module pages (`pages/*.js`) second**: Drop down to `@duxweb/lumi-admin` / `@duxweb/lumi-ui` only when the page requires custom interactive orchestration (such as drag-and-drop canvases, live streaming, or multi-step builders) that JSON Specs cannot express.
+3. **Custom React Catalog/Registry components last**: Only build a custom React component when neither the 141 built-in Catalog components nor a JS module page covers the requirement. Keep zod definitions in framework-free `/catalog` subpaths so `@duxweb/lumi-check` can import them without React.
+
+## Mandatory Native Field → Component Mapping
+
+Never use plain text `Input` placeholders or raw JSON textareas when a native Lumi Catalog component matches the data type:
+
+| Data / Field Type | Mandatory JSON Component | Notes |
+| --- | --- | --- |
+| Date (`YYYY-MM-DD`) | `DatePicker` (`clearable: true`) | Never use a plain text input with `"YYYY-MM-DD"` placeholder |
+| DateTime / Time / Range | `DateTimePicker` / `TimePicker` / `DateRangePicker` | Native calendar and time pickers |
+| Number / Quota / Sort | `NumberInput` (`min`, `max`, `step`) | Never use plain text input |
+| Boolean toggle | `Switch` (binds `value`, **not** `checked`) | Wrap inside `FormField` (uses `help`, **not** `description`) |
+| String list (Origins, IPs, Tags) | `TagsInput` (binds `string[]`) | Enter adds a chip, Backspace removes; never raw comma text |
+| Route / Permission / Tree multi-select | `TreeSelect` (`multiple`, `checkable`, `checkStrategy: "leaf"`, `source`) | Reuse backend route/permission trees directly |
+| Single hierarchical choice (Department, Category) | `Cascader` | Never flatten paths with `" / "` in `Select` |
+| Structured array of objects | `Repeater` | Never raw JSON textarea |
+| Small enum (≤ 6 options) | `Segmented` / `RadioGroup` / `TagSelect` | Use `Select` / `MultiSelect` for `> 6` or remote options |
+| Icon / Color / Avatar / File | `IconPicker` / `ColorPicker` / `ColorSwatches` / `AvatarPicker` / `Upload` | Place `IconPicker` and `ColorSwatches` on separate full-width rows |
+| Rich text / Markdown / Code | `RichText` / `Markdown` / `CodeEditor` | Dedicated editors with native formatting |
+
+## The 141-Component & 24-Action Lumi Catalog
+
+All JSON Catalog component types omit the `Lumi` prefix (for example, `DatePicker`, `TreeSelect`, `ListPage`):
+
+- **Page Shells & Layout (20)**: `Page`, `PageHeader`, `PageFrame`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `AgentWorkspace`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `ScrollArea`, `Separator`, `Fragment`, `Include`, `Example`
+- **Form Inputs & Pickers (44)**:
+  - *Text / Code / Rich*: `Input`, `Textarea`, `RichText`, `Markdown`, `CodeEditor`, `InputOTP`, `InlineEdit`, `AutoComplete`, `Mention`
+  - *Numeric & Scale*: `NumberInput`, `Slider`, `Rating`
+  - *Date & Time*: `DatePicker`, `TimePicker`, `DateTimePicker`, `DateRangePicker`, `Calendar`, `ScheduleCalendar`
+  - *Choice & Tags*: `Select`, `MultiSelect`, `Switch`, `Checkbox`, `CheckboxGroup`, `CheckboxCards`, `RadioGroup`, `RadioCards`, `Segmented`, `Listbox`, `TagSelect`, `TagsInput`, `Transfer`, `RecordPicker`
+  - *Tree & Hierarchy*: `Tree`, `TreeSelect`, `TreeFilter`, `Cascader`, `CascaderPanel`
+  - *Media / Visual*: `Upload`, `AvatarPicker`, `IconPicker`, `ColorPicker`, `ColorSwatches`, `SignaturePad`
+  - *Form Containers & Filters*: `Form`, `FormField`, `Repeater`, `RepeaterRow`, `SkuEditor`, `Filters`, `FilterBar`
+- **Data Display, Media & Charts (38)**: `Table`, `DataGrid`, `DescriptionList`, `Pagination`, `RecordList`, `Article`, `Kanban`, `Timeline`, `ActivityFeed`, `AuditLog`, `Pipeline`, `MetricCard`, `StatStrip`, `DashboardCard`, `Chart`, `BarChart`, `MatrixChart`, `Heatmap`, `ProportionList`, `FunnelChart`, `Badge`, `Tag`, `TagGroup`, `Avatar`, `AvatarGroup`, `Progress`, `Heading`, `Text`, `Prose`, `Html`, `CodeBlock`, `Kbd`, `Icon`, `Image`, `ImageGrid`, `Lightbox`, `Carousel`, `Iframe`, `Frame`
+- **Overlays, Navigation & Feedback (15)**: `Button`, `Dialog`, `Drawer`, `Popover`, `Popconfirm`, `Tooltip`, `Menu`, `Alert`, `Empty`, `EmptyState`, `Skeleton`, `Spinner`, `Loading`, `Breadcrumb`, `Stepper`
+- **Data, Permissions & AI Agent (16)**: `Query`, `CanAccess`, `AgentSession`, `ChatThread`, `PromptInput`, `ChatMessage`, `MessageActions`, `Thinking`, `ToolCall`, `Approval`, `AgentQuestion`, `AgentPlan`, `ChangeDiff`, `ContextChips`, `AgentMentionPicker`, `AgentSessionList`, `AssistantContext`
+- **Catalog Actions (20)**: `login`, `logout`, `request`, `create`, `update`, `delete`, `invalidate`, `toast`, `notify`, `closeNotice`, `exportList`, `importList`, `submitForm`, `agentSend`, `agentStop`, `agentRetry`, `agentEvent`, `navigate`, `openDrawer`, `closeDrawer`
+- **Built-in Actions (4)**: `setState`, `pushState`, `removeState`, `validateForm`
+
+### Key UI Guardrails
+
+- **Two list layouts only**: Use `ListPage` / `LumiListPage` either with a top two-tier `FilterBar` (`primary: true` for toolbar filters; `chips` for ≤ 6-option enums in the advanced panel) or with the native `aside` slot (`TreeFilter` or persistent workbench). Never hand-roll custom split CSS Grids.
+- **Overlay sizing**: Up to ~5 short fields → modal (`mode: "modal"`); larger forms or any textarea → drawer (`mode: "drawer"`); long-form content → dedicated page route (`Resource.Route`). Controls inside modals and drawers always use default `md` size and `100%` width.
+- **Monochrome shell & typography**: Color marks status only; keep one solid primary button per view; keep non-body UI chrome at `font-normal` (400); never use `.text-body` (use `text-sm text-foreground` and `text-caption text-muted-foreground`); never put counts in tab labels; wrap every user-facing string in `{ "$t": "key" }` or `t('key', 'fallback')` with 100% `en-US.json` / `zh-CN.json` parity.
+
+## Validating with `@duxweb/lumi-check`
+
+Inspect exact Catalog schemas before authoring and validate every JSON file before committing:
+
+```sh
+# List every built-in component or action
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+
+# Inspect one component's exact props, slots, and events
+npx -y @duxweb/lumi-check describe DatePicker
+
+# Inspect one action's exact params schema
+npx -y @duxweb/lumi-check catalog --kind actions --name invalidate
+
+# Validate JSON Specs, manifests, themes, and configs
+npx -y @duxweb/lumi-check pages/<page>.json --kind spec --json
+npx -y @duxweb/lumi-check manifest.json --kind manifest --json
+npx -y @duxweb/lumi-check theme.json --kind theme --json
+npx -y @duxweb/lumi-check config.json --kind config --json
+```
+
+Exit codes: `0` = valid, `1` = schema/contract violation, `2` = file or catalog error.
+
+Inside Go tests, `aulatest.CheckModule` automatically runs `@duxweb/lumi-check` against every `pages/*.json` and `settings/*.json` in a module—resolving the binary via `AULA_LUMI_CHECK`, `lumi-check` on `PATH`, a local `dux-js/packages/check/dist/cli.js` checkout, or `npx --yes @duxweb/lumi-check`.
+
+## Related Pages
+
+- [Development & Verification](/aula/reference/development/)
+- [Official Modules & Starter](/aula/ecosystem/modules/)
+- [AI, Knowledge & MCP](/aula/extending/ai/)

@@ -83,6 +83,18 @@ func New(options ...runtime.Option) *App {
 	return app
 }
 
+// AccessLog enables or disables the default HTTP access logger middleware (enabled by default).
+func (app *App) AccessLog(enabled bool) *App {
+	app.kit.skipAccessLog = !enabled
+	return app
+}
+
+// RequestID enables or disables the default X-Request-Id middleware (enabled by default).
+func (app *App) RequestID(enabled bool) *App {
+	app.kit.skipRequestID = !enabled
+	return app
+}
+
 // Module registers business modules with the application.
 func (app *App) Module(modules ...Module) *App {
 	for _, module := range modules {
