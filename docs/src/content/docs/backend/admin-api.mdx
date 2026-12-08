@@ -166,6 +166,44 @@ When a handler returns `ctx.Error(http.StatusBadRequest, "invalid status")`, Aul
 | `app.AccessLog(bool)` / `app.RequestID(bool)` | Enables or disables default HTTP access logging and `X-Request-Id` header injection |
 | `app.OpenAPI(...)` / `aula.OpenAPIConfig(...)` | Serves OpenAPI 3.1 JSON at `/api/admin/openapi.json` and Scalar UI at `/api/admin/docs` |
 
+## OpenAPI Auth & Basic Auth
+
+By default, mounted OpenAPI routes (`/api/admin/docs` and `/api/admin/openapi.json`) are readable without authentication (though calling any `/api/admin/*` endpoint still enforces admin RBAC). To protect or disable OpenAPI docs in staging/production, create `config/openapi.toml` (loaded automatically by Runa's config provider — no Go code changes needed):
+
+```toml
+# Global defaults (apply to both admin and api docs)
+[basic_auth]
+realm = "Aula API Docs"
+
+[[basic_auth.users]]
+username = "dev"
+password = "dev-password"
+
+[[basic_auth.users]]
+username = "qa"
+password = "qa-password"
+
+# Per-domain override for /api/admin/docs (compact accounts map)
+[admin.basic_auth.accounts]
+ops = "ops-password"
+lead = "lead-password"
+
+# Or disable a docs domain completely (returns 404)
+[api]
+enabled = false
+```
+
+You can also place `[openapi.basic_auth]` directly inside `config/app.toml` (supporting single `username`/`password`, `[[basic_auth.users]]`, or `[basic_auth.accounts]`), or attach custom middlewares programmatically:
+
+```go
+openapi.Provider(
+    aula.OpenAPIConfig(
+        openapi.BasicAuthUsers(map[string]string{"dev": "dev-pass", "ops": "ops-pass"}, "Aula Docs"),
+        // or openapi.Middleware(myCustomAuthMiddleware),
+    ),
+)
+```
+
 ## Pitfalls & Verification
 
 - **Missing `.Summary(...)` or schema**: Admin OpenAPI contract tests expect every admin route to carry a `.Summary(...)` and a typed schema (`Typed*` helpers attach `route.TypedSchema[In, Out]()` automatically).

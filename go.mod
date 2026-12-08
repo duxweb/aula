@@ -16,7 +16,7 @@ require (
 	github.com/duxweb/runa/lock v0.1.5
 	github.com/duxweb/runa/log v0.1.5
 	github.com/duxweb/runa/middleware v0.1.6
-	github.com/duxweb/runa/openapi v0.1.5
+	github.com/duxweb/runa/openapi v0.1.7
 	github.com/duxweb/runa/queue v0.1.5
 	github.com/duxweb/runa/resource v0.1.5
 	github.com/duxweb/runa/route v0.1.6

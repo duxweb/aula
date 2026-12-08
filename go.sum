@@ -36,8 +36,8 @@ github.com/duxweb/runa/log v0.1.5 h1:wa9DSUrT2W6PE9C/8K/72a5ICzJdksEkedjzNWObKzM
 github.com/duxweb/runa/log v0.1.5/go.mod h1:8NIolfYr5ZSysYWaUb1vR8YuIx57fcr81Wb9lIGsEC0=
 github.com/duxweb/runa/middleware v0.1.6 h1:KBiVxRDEWVKPNFdqUvjayvko28NsNnDCWG6QZ06gBxE=
 github.com/duxweb/runa/middleware v0.1.6/go.mod h1:LRWYt4ICE/PyrDLGVnqJnr9OLEJvBIvYMo/Edt1ImRE=
-github.com/duxweb/runa/openapi v0.1.5 h1:Bc4BFeLVRox+U0qVyBmSThQ3LtJtB1r0RYSLIXTGfRM=
-github.com/duxweb/runa/openapi v0.1.5/go.mod h1:w5gNlR9ooPIcwPGgfW+vs7nWAL/pMJSRifU68LJrAK8=
+github.com/duxweb/runa/openapi v0.1.7 h1:zHQ74odf+/C9nlpAoDjOaWx+iBgVMvh3ZJfE8lUmohM=
+github.com/duxweb/runa/openapi v0.1.7/go.mod h1:gVnw2n6GdFATNaoCCYcuMR8BCJjRLz8dJoIJ9zyRDVM=
 github.com/duxweb/runa/queue v0.1.5 h1:Dmky4sUbFtIdZ1StDtJiJaqBk0GQDjgIJ1cvsL+HV7s=
 github.com/duxweb/runa/queue v0.1.5/go.mod h1:17HNxxrRznfXhHs1HBLCSY93/jEIOofemlG4PbhcoD0=
 github.com/duxweb/runa/resource v0.1.5 h1:hJxZc70iMjhqkvuyRTyyxPj5kXVM1tUdhYyINVdoUuc=

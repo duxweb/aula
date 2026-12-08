@@ -166,6 +166,44 @@ app := aula.New().
 | `app.AccessLog(bool)` / `app.RequestID(bool)` | 控制默认访问日志中间件与 `X-Request-Id` 注入中间件的开关 |
 | `app.OpenAPI(...)` / `aula.OpenAPIConfig(...)` | 在 `/api/admin/openapi.json` 输出 OpenAPI 3.1，并在 `/api/admin/docs` 提供 Scalar 界面 |
 
+## OpenAPI 鉴权与 Basic Auth
+
+默认挂载的 OpenAPI 文档（`/api/admin/docs` 与 `/api/admin/openapi.json`）无需鉴权即可查看 Schema（实际调试调用 `/api/admin/*` 业务接口时仍会校验管理员 RBAC）。在测试或生产环境中，只需新增 `config/openapi.toml`（由 Runa 自动加载，无需改代码）即可开启单账号/多账号 Basic Auth 或关闭文档：
+
+```toml
+# 全局默认（同时作用于 admin 与 api 文档）
+[basic_auth]
+realm = "Aula API Docs"
+
+[[basic_auth.users]]
+username = "dev"
+password = "dev-password"
+
+[[basic_auth.users]]
+username = "qa"
+password = "qa-password"
+
+# 按域覆盖 /api/admin/docs（也支持紧凑的 accounts 映射写法）
+[admin.basic_auth.accounts]
+ops = "ops-password"
+lead = "lead-password"
+
+# 或在生产环境直接关闭某个文档域（返回 404）
+[api]
+enabled = false
+```
+
+也可以把 `[openapi.basic_auth]` 直接写进 `config/app.toml`（同样支持单组 `username`/`password`、多组 `[[basic_auth.users]]` 或 `[basic_auth.accounts]`），或在 Go 代码里通过选项附加任意中间件：
+
+```go
+openapi.Provider(
+    aula.OpenAPIConfig(
+        openapi.BasicAuthUsers(map[string]string{"dev": "dev-pass", "ops": "ops-pass"}, "Aula Docs"),
+        // 或 openapi.Middleware(myCustomAuthMiddleware),
+    ),
+)
+```
+
 ## 常见误区与验证
 
 - **遗漏 `.Summary(...)` 或 Schema**：后台 OpenAPI 契约测试要求每条管理端路由都声明 `.Summary(...)` 与类型化 Schema（使用 `Typed*` 函数会自动附加 `route.TypedSchema[In, Out]()`）。

@@ -150,6 +150,7 @@ server {
 | `AULA_DEV` | 确保未设置或为 `false`，使内嵌资源与语言包保持内存缓存 |
 | `config/app.toml` | 设置 `environment = "production"` |
 | `storage/install.lock` | 完成 `/install` 后确认锁文件已生成 |
+| `config/openapi.toml` | 为 `/api/admin/docs` 配置 Basic Auth（支持多组账号）或设置 `enabled = false` 关闭线上文档 |
 | 密钥管理 | 使用 AI 模块时通过密钥管理系统注入 `AULA_AI_ENCRYPTION_KEY` |
 | 数据库选型 | 多副本或高并发写入场景优先使用 MySQL 8+ 或 PostgreSQL 15+ |
 | 定期备份 | 定时备份 `config/`、`storage/` 与 SQL 数据库 |
