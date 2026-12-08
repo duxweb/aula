@@ -98,3 +98,20 @@ func TestUnconfiguredWelcomeLinksToInstallation(t *testing.T) {
 		t.Fatalf("installation welcome=%d %s", w.Code, w.Body)
 	}
 }
+
+func TestWelcomeDetectsAcceptLanguageHeader(t *testing.T) {
+	app := aula.New().Frontend(aula.FrontendConfig{Title: "Aula"}).OpenAPI()
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Runa().Shutdown(context.Background())
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Accept", "text/html")
+	r.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+	w := httptest.NewRecorder()
+	app.Kit().RouteRegistry().Handler().ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `lang="zh-CN"`) || !strings.Contains(w.Body.String(), "进入管理后台") {
+		t.Fatalf("zh welcome=%d %s", w.Code, w.Body.String())
+	}
+}
