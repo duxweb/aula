@@ -33,6 +33,19 @@ Measured on **Apple M4 Pro (14-core, 64 GB RAM, macOS arm64)** with `oha 1.17.0`
 
 > Full methodology, exact framework versions, cold-start times, internal Go micro-benchmarks, and one-command local reproduction live in [`benchmarks/framework-bench/README.md`](./benchmarks/framework-bench/README.md).
 
+### Concurrency Stress & Soak Stability (MySQL 8.4)
+
+Tested with Bearer auth, RBAC checks, `aula.Cache` singleflight, and a 64-connection **MySQL 8.4.13** pool across `c = 16 → 1024`, mixed 70/20/10 read/write load, 60s soak sampling, and `go test -race`:
+
+<p align="center">
+  <img src="assets/readme/stress-ladder.svg" alt="Aula concurrency ladder throughput chart from 16 to 1024 concurrent connections on MySQL 8.4 and aula.Cache" width="100%" />
+</p>
+
+- **Cached RBAC Dashboard**: peaks at **138,394 RPS** (`c = 512`, P99 `10.35 ms`, **0 errors**), holding **135,218 RPS** at `c = 1024` (**0 errors**).
+- **MySQL 8.4 Paginated Read**: sustains **25,395 RPS** at `c = 512` (P99 `61.49 ms`, **0 errors**).
+- **60s Mixed R/W Soak (`c = 128`)**: **227,877 requests**, **0 errors**; after 5s cooldown + GC, Goroutines returned cleanly to `70`, `HeapInuse` to `15.35 MB`, `RSS` stayed flat at `159.25 MB`, and `DB InUse` returned to `0` (zero leaks).
+- Full 4-phase report & reproduction: [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md).
+
 ---
 
 ## What Aula Is

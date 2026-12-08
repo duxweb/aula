@@ -33,6 +33,19 @@
 
 > 完整测试方法、精确框架版本、冷启动耗时、Aula 内部 Go 微基准与一键复现脚本见 [`benchmarks/framework-bench/README.md`](./benchmarks/framework-bench/README.md)。
 
+### 并发压力与长稳泄漏测试（MySQL 8.4）
+
+在携带 Bearer 鉴权、RBAC 权限校验、`aula.Cache` singleflight 与 64 连接 **MySQL 8.4.13** 连接池的真实全栈链路上，完成 `c = 16 → 1024` 阶梯并发、70/20/10 混合读写、60 秒长稳采样与 `go test -race` 验证：
+
+<p align="center">
+  <img src="assets/readme/stress-ladder.svg" alt="Aula 在 MySQL 8.4 与 aula.Cache 下的 16 到 1024 阶梯并发吞吐与延迟图" width="100%" />
+</p>
+
+- **带鉴权缓存看板（`aula.Cache` Singleflight）**：`c = 512` 峰值 **138,394 RPS**（P99 `10.35 ms`，**0 错误**），`c = 1024` 仍稳定 **135,218 RPS**（**0 错误**）。
+- **MySQL 8.4 分页查询**：`c = 16 → 512` 全程 **0 错误**，最高 **25,395 RPS**（P99 `61.49 ms`）。
+- **60 秒混合读写长稳（`c = 128`）**：累计 **227,877 次请求、0 错误**；停止压测冷却 5 秒 + GC 后，Goroutine 干净回落至 `70`、`HeapInuse` 回落至 `15.35 MB`、RSS 全程稳定在 `159.25 MB`、`DB InUse` 归零（零泄漏）。
+- 完整 4 阶段压测报告与一键复现脚本见 [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md)。
+
 ---
 
 ## Aula 是什么

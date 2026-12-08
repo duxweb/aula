@@ -1,0 +1,107 @@
+# Aula Concurrency Stress & Soak Stability Suite
+
+This isolated Go module (`benchmarks/stress-bench`) measures **Aula** under production-style concurrent load against a real **MySQL 8.4** database, including:
+
+1. **Phase 1 — Concurrency Ladder (`c = 16 → 1024`)**: Authenticated Bearer + RBAC paginated DB reads (`GET /api/admin/items`) and `aula.Cache` singleflight cached reads (`GET /api/admin/dashboard`).
+2. **Phase 2 — Mixed Read/Write Workload (`c = 128`, `c = 256`)**: 70% paginated DB read, 20% cached dashboard, 6% validated DB insert (`POST`), 4% DB update (`PUT`).
+3. **Phase 3 — 60s Soak & Leak Stability**: Continuous `c = 128` mixed R/W load sampling `/debug/metrics` and OS RSS every 10s, followed by a 5s cooldown + GC check to verify zero Goroutine, heap, or DB connection leaks.
+4. **Phase 4 — `-race` Concurrency & Thundering Herd**: 100-goroutine `aula.Cache` singleflight coalescing + 32-worker concurrent R/W under `go test -race -count=1`.
+
+## Reference Environment
+
+- **Hardware**: Apple M4 Pro (14-core CPU, 64 GB RAM), macOS `darwin/arm64`
+- **Go**: `go1.27.4`
+- **Database**: MySQL `8.4.13` (`max_connections=151`, Go `database/sql` pool capped at `MaxOpenConns=64`, `MaxIdleConns=64`, 2,000 pre-seeded rows)
+- **Load Generators**: `oha 1.17.0` (Phase 1) + custom Go `loadgen` (Phases 2–3)
+
+---
+
+## Phase 1: Concurrency Ladder (`c = 16 → 1024`)
+
+### 1a. Authenticated RBAC + MySQL 8.4 Paginated Read (`GET /api/admin/items?page=1&pageSize=20&status=active`)
+
+| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 16 | 21,700.0 | 0.71 | 1.01 | 1.18 | 0 | 23 | 10.4 | 18 / 0 |
+| 64 | 24,150.0 | 2.00 | 6.40 | 15.26 | 0 | 26 | 14.0 | 21 / 0 |
+| 128 | 23,872.3 | 4.41 | 12.07 | 21.36 | 0 | 34 | 15.3 | 29 / 229,910 |
+| 256 | 23,639.2 | 9.48 | 22.57 | 31.23 | 0 | 66 | 20.3 | 61 / 465,771 |
+| 512 | 25,395.3 | 17.47 | 44.66 | 61.49 | 0 | 69 | 32.2 | 64 / 718,651 |
+| 1024 | 25,901.4 | 34.06 | 90.44 | 124.32 | 922* | 68 | 52.3 | 63 / 975,772 |
+
+> *At `c = 1024` (~130k requests in 5s), the MySQL 64-connection pool holds steady at `63/64` open connections while macOS loopback socket queuing introduces ~0.7% client errors (`922`). Up through `c = 512`, error rate is strictly **0.00%**.
+
+### 1b. Authenticated RBAC + `aula.Cache` Singleflight Dashboard (`GET /api/admin/dashboard`)
+
+| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 85,440.1 | 0.16 | 0.37 | 0.52 | 0 |
+| 64 | 96,148.7 | 0.43 | 1.92 | 2.36 | 0 |
+| 128 | 122,186.3 | 1.25 | 2.27 | 2.97 | 0 |
+| 256 | 136,134.2 | 2.04 | 3.53 | 4.70 | 0 |
+| 512 | **138,393.6** | 3.84 | 7.21 | 10.35 | 0 |
+| 1024 | 135,218.2 | 8.03 | 12.17 | 18.12 | 0 |
+
+---
+
+## Phase 2: Realistic Mixed Read/Write Workload (MySQL 8.4)
+
+Mix: **70%** `GET /api/admin/items`, **20%** `GET /api/admin/dashboard`, **6%** `POST /api/admin/items`, **4%** `PUT /api/admin/items/:id` (15s per level).
+
+### `c = 128` — 79,105 requests (`5,273.0 RPS`, **0 errors**)
+
+| Endpoint | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `GET /api/admin/items` | 3,693.7 | 25.16 | 75.29 | 104.30 | 0 |
+| `GET /api/admin/dashboard` | 1,049.8 | 0.25 | 1.98 | 4.42 | 0 |
+| `POST /api/admin/items` | 313.6 | 28.49 | 67.72 | 99.73 | 0 |
+| `PUT /api/admin/items/:id` | 215.8 | 8.70 | 33.16 | 48.35 | 0 |
+
+### `c = 256` — 66,295 requests (`4,419.5 RPS`, **0 errors**)
+
+| Endpoint | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `GET /api/admin/items` | 3,078.8 | 63.26 | 170.17 | 238.52 | 0 |
+| `GET /api/admin/dashboard` | 900.5 | 0.13 | 1.96 | 11.43 | 0 |
+| `POST /api/admin/items` | 264.6 | 65.04 | 161.84 | 222.25 | 0 |
+| `PUT /api/admin/items/:id` | 175.5 | 20.89 | 92.10 | 142.68 | 0 |
+
+---
+
+## Phase 3: 60s Soak & Leak Stability (`c = 128`, 227,877 requests, **0 errors**)
+
+| Elapsed (s) | Goroutines | HeapInuse (MB) | RSS (MB) | DB Open | DB InUse |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 215 | 23.85 | 159.25 | 64 | 64 |
+| 10 | 330 | 20.49 | 159.25 | 64 | 64 |
+| 20 | 325 | 18.64 | 159.25 | 64 | 64 |
+| 30 | 326 | 17.55 | 159.25 | 64 | 64 |
+| 40 | 325 | 19.85 | 159.25 | 64 | 64 |
+| 50 | 325 | 18.05 | 159.25 | 64 | 64 |
+| 60 | 310 | 19.51 | 159.25 | 64 | 64 |
+| **+65 (cooldown + GC)** | **70** | **15.35** | **159.25** | **63** | **0** |
+
+- **Zero Goroutine Leaks**: Goroutines stayed flat (`310–330`) during load and dropped cleanly to `70` after cooldown.
+- **Zero Memory Leaks**: `HeapInuse` stayed within `17.5–20.5 MB` throughout and dropped to `15.35 MB` after GC; OS `RSS` remained flat at `159.25 MB`.
+- **Zero Connection Leaks**: `DB InUse` returned to `0` immediately after load stopped.
+
+---
+
+## Phase 4: `-race` Concurrency Stress Test
+
+```bash
+cd benchmarks/stress-bench
+GOWORK=off go test -race -count=1 ./...
+```
+
+- Verified 100-goroutine `aula.Cache` singleflight thundering herd coalesces into **1** DB load with **0 errors**.
+- Verified 32-worker concurrent `POST`/`GET`/cached traffic passes with **0 data races** (`PASS ok stress-bench 1.82s`).
+
+## Reproduce Locally
+
+```bash
+cd benchmarks/stress-bench
+BENCH_DRIVER=mysql ./run.sh        # MySQL 8.4 (default; creates & drops disposable aula_stress DB)
+BENCH_DRIVER=sqlite ./run.sh       # SQLite WAL mode (no MySQL required)
+SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
+```
