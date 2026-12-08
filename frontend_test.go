@@ -400,3 +400,118 @@ func TestManifestAvoidsParameterizedHomeRedirectAndIframeCollision(t *testing.T)
 		t.Fatalf("iframe nodes with ID 0 collided on path %q", nav[0]["path"])
 	}
 }
+
+func TestManifestCustomHomeConfigAndSiteSettingOverride(t *testing.T) {
+	savedHome := ""
+	newTestApp := func(home string) *aula.App {
+		app := aula.New().Frontend(aula.FrontendConfig{ID: "test", Title: "Test", Home: home})
+		app.Module(&testModule{name: "system", register: func(_ context.Context, kit *aula.Kit) error {
+			kit.Auth().Auth("default", auth.AuthFunc(func(any) (*auth.Info, error) {
+				return &auth.Info{Data: core.Map{"permissions": []string{"*"}}}, nil
+			}))
+			if err := aula.Handle(kit, aula.SettingsGet, func(_ context.Context, input aula.SettingValuesInput) (map[string]string, error) {
+				values := map[string]string{}
+				for _, key := range input.Keys {
+					if key == "site.home" && savedHome != "" {
+						values[key] = savedHome
+					}
+				}
+				return values, nil
+			}); err != nil {
+				return err
+			}
+			if err := kit.Pages().Add(
+				aula.PageRoute{Name: "system.dashboard", Path: "/", Page: "pages/dashboard.json", Title: "Dashboard"},
+				aula.PageRoute{Name: "system.file.list", Path: "/system/files", Page: "pages/files.json", Title: "Files"},
+				aula.PageRoute{Name: "system.user.list", Path: "/system/users", Page: "pages/users.json", Title: "Users"},
+			); err != nil {
+				return err
+			}
+			return kit.Menus().Add(
+				menu.Preset("system.dashboard"),
+				menu.Dir("system", "System").Children(
+					menu.Preset("system.file.list"),
+					menu.Preset("system.user.list"),
+				),
+			)
+		}})
+		if err := app.Freeze(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+
+	fetchManifest := func(app *aula.App) map[string]any {
+		t.Helper()
+		res := httptest.NewRecorder()
+		app.Kit().RouteRegistry().Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/admin/manifest.json", nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("manifest status = %d body = %s", res.Code, res.Body.String())
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+
+	// 1. Code-level FrontendConfig.Home by route name relocates "/" dashboard to /system/dashboard.
+	app := newTestApp("system.file.list")
+	doc := fetchManifest(app)
+	appCfg := doc["app"].(map[string]any)
+	if appCfg["home"] != "/system/files" {
+		t.Fatalf("app.home = %v, want /system/files", appCfg["home"])
+	}
+	routes := doc["routes"].([]any)
+	first := routes[0].(map[string]any)
+	if first["path"] != "/" || first["redirect"] != "/system/files" {
+		t.Fatalf("first route = %#v, want redirect to /system/files", first)
+	}
+	foundDashboard := false
+	for _, raw := range routes {
+		item := raw.(map[string]any)
+		if item["name"] == "system.dashboard" {
+			foundDashboard = true
+			if item["path"] != "/system/dashboard" {
+				t.Fatalf("relocated dashboard path = %v, want /system/dashboard", item["path"])
+			}
+		}
+	}
+	if !foundDashboard {
+		t.Fatalf("expected system.dashboard route to remain registered")
+	}
+	nav := doc["menu"].([]any)
+	if firstNav := nav[0].(map[string]any); firstNav["path"] != "/system/dashboard" {
+		t.Fatalf("relocated dashboard menu path = %v, want /system/dashboard", firstNav["path"])
+	}
+
+	// 2. Saved site.home overrides FrontendConfig.Home at runtime.
+	savedHome = "/system/users"
+	app.Kit().InvalidateBranding()
+	doc = fetchManifest(app)
+	if doc["app"].(map[string]any)["home"] != "/system/users" {
+		t.Fatalf("site.home override app.home = %v, want /system/users", doc["app"].(map[string]any)["home"])
+	}
+	if first := doc["routes"].([]any)[0].(map[string]any); first["redirect"] != "/system/users" {
+		t.Fatalf("site.home override redirect = %#v", first)
+	}
+
+	// 3. Explicit site.home = "/" restores dashboard at "/" over FrontendConfig.Home.
+	savedHome = "/"
+	app.Kit().InvalidateBranding()
+	doc = fetchManifest(app)
+	if _, hasHome := doc["app"].(map[string]any)["home"]; hasHome {
+		t.Fatalf("expected no app.home when site.home is /, got %v", doc["app"].(map[string]any)["home"])
+	}
+	if first := doc["routes"].([]any)[0].(map[string]any); first["path"] != "/" || first["name"] != "system.dashboard" {
+		t.Fatalf("restored root route = %#v", first)
+	}
+
+	// 4. Missing/uninstalled site.home falls back cleanly to FrontendConfig.Home.
+	savedHome = "/nonexistent/page"
+	app.Kit().InvalidateBranding()
+	doc = fetchManifest(app)
+	if doc["app"].(map[string]any)["home"] != "/system/files" {
+		t.Fatalf("fallback app.home = %v, want /system/files", doc["app"].(map[string]any)["home"])
+	}
+}

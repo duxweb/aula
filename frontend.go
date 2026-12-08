@@ -44,6 +44,10 @@ const (
 type FrontendConfig struct {
 	ID     string
 	Title  string
+	// Home sets the default admin landing page by frontend path (e.g.
+	// "/system/files") or registered page route name (e.g. "system.file.list").
+	// A saved "site.home" setting overrides this at runtime.
+	Home   string
 	Public fs.FS
 
 	// Base contains a complete Lumi build, rooted at lumi-admin.js and
@@ -97,13 +101,13 @@ func (app *App) Frontend(config FrontendConfig) *App {
 			return err
 		}
 		info := AuthInfo(ctx)
-		document, err := app.kit.ManifestContext(ctx.Context(), config, nodes, func(permission string) bool {
+		branding := app.branding(ctx.Context())
+		document, err := app.kit.manifestContext(ctx.Context(), config, nodes, func(permission string) bool {
 			return app.kit.auth.Checker().Check(ctx, info, permission) == nil
-		})
+		}, branding["site.home"], config.Home)
 		if err != nil {
 			return err
 		}
-		branding := app.branding(ctx.Context())
 		if appConfig, ok := document["app"].(map[string]any); ok && app.kit.ready() {
 			// A module that fails to answer leaves the admin working without its options.
 			if err := app.kit.appConfig(ctx.Context(), appConfig, info); err != nil {
@@ -328,7 +332,7 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 
 // Saved settings that brand the admin. The system module owns and edits them;
 // without it, or before installation, the configured defaults stay.
-var brandingSettings = []string{"site.title", "site.logo", "site.copyright", "login.badge", "login.hero_title", "login.hero_description"}
+var brandingSettings = []string{"site.title", "site.logo", "site.copyright", "site.home", "login.badge", "login.hero_title", "login.hero_description"}
 
 // loginConfig maps the saved branding onto Lumi's sign-in page options.
 func (app *App) loginConfig(ctx context.Context) map[string]any {
@@ -393,6 +397,10 @@ func (kit *Kit) Manifest(config FrontendConfig, nodes []*menu.Node, can func(str
 
 // ManifestContext builds the manifest for the authenticated context, including published reports.
 func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, nodes []*menu.Node, can func(string) bool) (map[string]any, error) {
+	return kit.manifestContext(ctx, config, nodes, can, config.Home)
+}
+
+func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, nodes []*menu.Node, can func(string) bool, homeCandidates ...string) (map[string]any, error) {
 	permissioned := make(map[string]bool)
 	for _, permission := range authmiddleware.PermissionInfo(kit.routes.Routes()) {
 		if permission.ID != "" {
@@ -580,32 +588,44 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 		}
 	}
 	// The home page leads the routes, wherever its module registered it.
-	hasHome := false
-	for index, item := range routes {
-		if item["path"] == "/" {
-			hasHome = true
-			routes = append([]map[string]any{item}, append(routes[:index:index], routes[index+1:]...)...)
-			break
-		}
+	targetHome := ""
+	if !installing {
+		targetHome = resolveManifestHome(homeCandidates, pages, routes)
 	}
-	if len(routes) > 0 && !hasHome {
-		if home == "" {
-			for _, item := range routes {
-				pathValue, _ := item["path"].(string)
-				name, _ := item["name"].(string)
-				if pathValue != "" && !pages[name].HasParams() {
-					home = pathValue
-					break
-				}
+	if targetHome != "" && targetHome != "/" {
+		relocateRootRoute(routes, navigation)
+		routes = append([]map[string]any{{"path": "/", "redirect": targetHome}}, routes...)
+	} else {
+		hasHome := false
+		for index, item := range routes {
+			if item["path"] == "/" {
+				hasHome = true
+				routes = append([]map[string]any{item}, append(routes[:index:index], routes[index+1:]...)...)
+				break
 			}
 		}
-		if home != "" {
-			routes = append([]map[string]any{{"path": "/", "redirect": home}}, routes...)
+		if len(routes) > 0 && !hasHome {
+			if home == "" {
+				for _, item := range routes {
+					pathValue, _ := item["path"].(string)
+					name, _ := item["name"].(string)
+					if pathValue != "" && !pages[name].HasParams() {
+						home = pathValue
+						break
+					}
+				}
+			}
+			if home != "" {
+				routes = append([]map[string]any{{"path": "/", "redirect": home}}, routes...)
+			}
 		}
 	}
 	app := map[string]any{"id": config.ID, "title": config.Title, "layout": "dual", "tabs": true}
 	for key, value := range config.App {
 		app[key] = value
+	}
+	if targetHome != "" && targetHome != "/" {
+		app["home"] = targetHome
 	}
 	if app["layout"] == "dual" {
 		navigation = dualNavigation(navigation)
@@ -634,6 +654,82 @@ func enteredTitles(node *menu.Node) map[string]string {
 		}
 	}
 	return titles
+}
+
+// resolveManifestHome picks the first configured home candidate that matches a
+// non-parameterized, permitted page route by route name or frontend path.
+func resolveManifestHome(candidates []string, pages map[string]menu.PageRoute, routes []map[string]any) string {
+	for _, raw := range candidates {
+		candidate := strings.TrimSpace(raw)
+		if candidate == "" {
+			continue
+		}
+		if page, ok := pages[candidate]; ok && !page.HasParams() {
+			return page.Path
+		}
+		if !strings.HasPrefix(candidate, "/") {
+			continue
+		}
+		cleaned := path.Clean(candidate)
+		if strings.ContainsAny(cleaned, ":*{}") {
+			continue
+		}
+		for _, item := range routes {
+			routePath, _ := item["path"].(string)
+			if routePath != cleaned || item["page"] == nil {
+				continue
+			}
+			if name, _ := item["name"].(string); name != "" && pages[name].HasParams() {
+				continue
+			}
+			return cleaned
+		}
+	}
+	return ""
+}
+
+// relocateRootRoute moves an existing "/" page route (and any matching menu
+// entries) to a non-colliding fallback path so "/" can redirect to custom home.
+func relocateRootRoute(routes []map[string]any, navigation []map[string]any) {
+	rootIndex := -1
+	usedPaths := make(map[string]bool, len(routes))
+	for index, item := range routes {
+		routePath, _ := item["path"].(string)
+		if routePath == "/" && rootIndex == -1 {
+			rootIndex = index
+		}
+		if routePath != "" {
+			usedPaths[strings.ToLower(strings.TrimRight(routePath, "/"))] = true
+		}
+	}
+	if rootIndex == -1 {
+		return
+	}
+	name, _ := routes[rootIndex]["name"].(string)
+	base := "/home"
+	if name != "" {
+		candidate := "/" + strings.TrimLeft(strings.ReplaceAll(name, ".", "/"), "/")
+		if cleaned := path.Clean(candidate); cleaned != "/" && cleaned != "." {
+			base = cleaned
+		}
+	}
+	fallback := base
+	for suffix := 2; usedPaths[strings.ToLower(strings.TrimRight(fallback, "/"))]; suffix++ {
+		fallback = fmt.Sprintf("%s-%d", base, suffix)
+	}
+	routes[rootIndex]["path"] = fallback
+	rewriteNavigationPath(navigation, "/", fallback)
+}
+
+func rewriteNavigationPath(items []map[string]any, from, to string) {
+	for _, item := range items {
+		if routePath, _ := item["path"].(string); routePath == from {
+			item["path"] = to
+		}
+		if children, ok := item["children"].([]map[string]any); ok {
+			rewriteNavigationPath(children, from, to)
+		}
+	}
 }
 
 // dualNavigation maps the menu tree onto Lumi's dual layout. Each top-level
