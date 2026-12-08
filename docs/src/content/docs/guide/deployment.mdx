@@ -7,7 +7,13 @@ Aula ships as a single self-contained Go binary with an embedded Lumi Admin UI a
 
 ## First-Run Setup Wizard
 
-When `aula.WithSetup(aula.SetupConfig{Root: root})` is enabled and `storage/install.lock` does not exist yet, Aula exposes `/install` to configure the database and initial administrator account.
+When `aula.WithSetup(aula.SetupConfig{Root: root})` is paired with the `aula-modules/install` module (wired by default in `aula-starter`) and `storage/install.lock` does not exist yet, `/install` serves the visual wizard to configure the database and initial administrator account.
+
+Set `AULA_INSTALL_TOKEN` before first boot to protect `/install` against unauthorized initialization:
+
+```bash
+AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" ./dist/aula serve
+```
 
 ### Database Preparation
 
@@ -44,14 +50,17 @@ kit.Web().Get("/{$}", func(ctx *route.Context) error {
 
 ### Default Middleware & Negotiation
 
-`app.AccessLog(true)` (structured HTTP access logs) and `app.RequestID(true)` (`X-Request-Id` header propagation) are enabled by default and can be toggled on `aula.App`:
+`app.AccessLog(bool)`, `app.RequestID(bool)`, and `app.AutoSync(bool)` are `*aula.App` (`aula.New()`) builder methods (`AccessLog` and `RequestID` are enabled by default):
 
 ```go
 app := aula.New().
 	AccessLog(true).
 	RequestID(true).
+	AutoSync(true).
 	HTTPServer(":8080")
 ```
+
+When wiring `aula.Provider(...)` directly into a Runa host (such as `aula-starter`), configure schema sync via `aula.WithAutoSync(bool)` or `aula.SetupConfig{DisableAutoSync: true}`, and manage HTTP access log / request ID middleware on Runa's HTTP provider.
 
 Runa's `ctx.Negotiate` respects HTTP `Accept` headers (with `Vary: Accept`): the welcome page serves HTML to browsers and JSON to `Accept: application/json`, error responses adapt to `Accept` (default JSON), and explicit `ctx.JSON(...)` always returns JSON.
 
@@ -64,7 +73,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -ldflags="-s -w" -o dist/aula .
 ```
 
-Run schema synchronization explicitly before starting in strict production environments (or leave `AutoSync(true)` enabled for automatic startup sync):
+Run schema synchronization explicitly before starting in strict production environments (disable automatic startup sync with `app.AutoSync(false)` on `aula.New()`, or `aula.WithAutoSync(false)` / `SetupConfig{DisableAutoSync: true}` on `aula.Provider`):
 
 ```bash
 ./dist/aula db:sync
@@ -84,7 +93,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /aula .
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# Add poppler-utils and tesseract-ocr when using the knowledge module's PDF/OCR pipeline.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates poppler-utils tesseract-ocr \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home aula \
     && mkdir -p /app/config /app/storage /app/plugins \

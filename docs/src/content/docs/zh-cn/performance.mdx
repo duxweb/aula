@@ -65,12 +65,12 @@ go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
 
 | 基准项 | 中位延迟（`ns/op`） | 内存分配（`B/op`） | 分配次数（`allocs/op`） | 测量内容 |
 | --- | ---: | ---: | ---: | --- |
-| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | 1,024 节点深层菜单面包屑解析 |
+| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | 1,024 节点菜单面包屑解析 |
 | `BenchmarkLocaleHTTP/4096/304` | **2,163 ns/op** | 2,452 B/op | 26 allocs/op | 4,096 键多语言包条件缓存 `304 Not Modified` 响应 |
 | `BenchmarkLocaleHTTP/64/304` | **2,368 ns/op** | 2,454 B/op | 26 allocs/op | 64 键多语言包条件缓存 `304 Not Modified` 响应 |
 | `BenchmarkLocaleHTTP/64/200` | **3,082 ns/op** | 6,592 B/op | 28 allocs/op | 64 键多语言包完整 `200 OK` JSON 响应 |
 | `BenchmarkLocaleHTTP/4096/200` | **17,577 ns/op** | 150,168 B/op | 28 allocs/op | 4,096 键多语言包完整 `200 OK` JSON 响应 |
-| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | 端到端管理台启动读取（`manifest` + `menus` + `locale` + 页面 Spec） |
+| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | 端到端管理台启动读取（`config` + `manifest` + `locale` + 页面 Spec） |
 
 ## 本地复现
 

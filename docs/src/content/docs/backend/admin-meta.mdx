@@ -78,9 +78,10 @@ In Lumi JSON pages, bind any Select field or Table badge column directly by dict
 {
   "type": "Select",
   "props": {
-    "name": "status",
+    "value": { "$bindState": "/values/status" },
     "source": { "dictionary": "shop.order_status" }
-  }
+  },
+  "children": []
 }
 ```
 

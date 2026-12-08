@@ -25,7 +25,6 @@ app/products/
 │   ├── model/product.go       # Oro 数据模型与 Schema 定义
 │   └── service/product.go     # 业务逻辑层（禁止导入 runa/route）
 ├── admin/
-│   ├── register.go            # 后台注册入口
 │   ├── products.go            # 泛型 CRUD 路由、页面、权限与菜单注册
 │   └── pages_test.go          # aulatest.CheckModule 契约测试
 ├── pages/
@@ -37,7 +36,7 @@ app/products/
     └── zh-CN.json             # 简体中文语言包（键必须 100% 对齐）
 ```
 
-> **边界规则**：模块根目录只允许放置 `module.go` 与 `assets.go`；HTTP 处理器放在 `admin/` 中；`internal/service/` 严禁导入 `github.com/duxweb/runa/route`。
+> **边界规则**：模块根目录只允许放置 `module.go` 与 `assets.go`；HTTP 处理器放在 `admin/` 中；`internal/service/` 严禁导入 `github.com/duxweb/runa/route`。模块的 `pages/` 与 `locales/` 直接通过 `embed.FS` 嵌入模块内部，无需额外的 `public/` 目录。
 
 ## 2. 定义 Oro 模型
 
@@ -105,7 +104,7 @@ func NewProductService(kit *aula.Kit) *ProductService {
 	return &ProductService{kit: kit}
 }
 
-func (s *ProductService) List(ctx context.Context, keyword string, page, pageSize int) ([]model.Product, int, error) {
+func (s *ProductService) List(ctx context.Context, keyword string, page, pageSize int) ([]*model.Product, int, error) {
 	q := s.kit.DB().Use[model.Product]()
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		q = q.Where("Name", "LIKE", "%"+kw+"%")
@@ -121,7 +120,7 @@ func (s *ProductService) List(ctx context.Context, keyword string, page, pageSiz
 	if pageSize > 0 {
 		start := (page - 1) * pageSize
 		if start >= total {
-			rows = []model.Product{}
+			rows = []*model.Product{}
 		} else {
 			rows = rows[start:min(start+pageSize, total)]
 		}
@@ -172,6 +171,8 @@ func (s *ProductService) Delete(ctx context.Context, id uint64) error {
 }
 ```
 
+> 说明：`validate:"required"` 仅用于标记 OpenAPI 必填字段元数据；运行时参数校验（返回 `422`）请在入参结构体上实现 `Validate(v *validate.Validator)`（详见[后台 API 与 OpenAPI](/aula/zh-cn/backend/admin-api/)）。
+
 ## 4. 注册泛型 CRUD
 
 创建 `app/products/admin/products.go`。使用 `kit.Admin().Resource("/products").Name("products.product")` 配合 `aula.TypedList`、`aula.TypedGet`、`aula.TypedPost`、`aula.TypedPut`、`aula.TypedDelete`，即可自动派生 OpenAPI 3.1 Schema 并绑定 RBAC 权限（`products.product.list` / `show` / `create` / `edit` / `delete`）：
@@ -194,17 +195,17 @@ type listQuery struct {
 }
 
 type idInput struct {
-	ID uint64 `param:"id"`
+	ID uint64 `path:"id"`
 }
 
 type updateInput struct {
-	ID uint64 `param:"id"`
+	ID uint64 `path:"id"`
 	service.ProductInput
 }
 
 type listOutput struct {
-	Data []model.Product `json:"data"`
-	Meta map[string]any  `json:"meta"`
+	Data []*model.Product `json:"data"`
+	Meta map[string]any   `json:"meta"`
 }
 
 type itemOutput struct {
@@ -314,7 +315,7 @@ Lumi 直接渲染内嵌的 JSON 页面规范，无需任何 React 或 Vite 编�
     },
     "create": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.create" }, "icon": "plus" },
+      "props": { "label": { "$t": "products.action.create" }, "icon": "plus" },
       "visible": { "$can": "products.product.create" },
       "on": {
         "press": {
@@ -330,7 +331,7 @@ Lumi 直接渲染内嵌的 JSON 页面规范，无需任何 React 或 Vite 编�
     },
     "edit": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.edit" }, "icon": "edit" },
+      "props": { "label": { "$t": "products.action.edit" }, "icon": "edit" },
       "visible": { "$can": "products.product.edit" },
       "on": {
         "press": {
@@ -347,7 +348,7 @@ Lumi 直接渲染内嵌的 JSON 页面规范，无需任何 React 或 Vite 编�
     },
     "delete": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.delete" }, "icon": "delete-02" },
+      "props": { "label": { "$t": "products.action.delete" }, "icon": "delete-02" },
       "children": []
     },
     "confirmDelete": {
@@ -369,7 +370,9 @@ Lumi 直接渲染内嵌的 JSON 页面规范，无需任何 React 或 Vite 编�
 }
 ```
 
-### 新增与编辑表单（`products-create.json` / `products-edit.json`）
+### 新增与编辑表单
+
+创建 `pages/products-create.json`：
 
 ```json
 {
@@ -424,7 +427,7 @@ import "embed"
 var assets embed.FS
 ```
 
-`app/products/locales/zh-CN.json`（同时创建键完全一致的 `en-US.json`）：
+`app/products/locales/zh-CN.json`（同时创建键完全一致的 `en-US.json`，避免使用框架保留前缀 `aula.*`）：
 
 ```json
 {
@@ -432,6 +435,9 @@ var assets embed.FS
   "products.createTitle": "新增商品",
   "products.editTitle": "编辑商品",
   "products.deleteConfirm": "确认删除该商品吗？",
+  "products.action.create": "新增",
+  "products.action.edit": "编辑",
+  "products.action.delete": "删除",
   "products.label.actions": "操作",
   "products.field.id": "ID",
   "products.field.name": "商品名称",
@@ -485,12 +491,23 @@ import (
 
 	"github.com/duxweb/aula"
 	"github.com/duxweb/aula/aulatest"
+	"github.com/duxweb/aula/setup"
 	"my-app/app/products"
 )
 
 func TestModulePages(t *testing.T) {
-	app := aula.New().Module(products.Module{})
-	if err := app.Freeze(context.Background()); err != nil {
+	ctx := context.Background()
+	db, err := aula.OpenDatabase(ctx, t.TempDir(), setup.DatabaseConfig{
+		Driver: "sqlite",
+		DSN:    ":memory:",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	app := aula.New().Database(db).Module(products.Module{})
+	if err := app.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
 	aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{

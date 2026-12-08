@@ -65,12 +65,12 @@ go test -bench=. -benchmem -run '^$' -benchtime=500ms -count=3 .
 
 | Benchmark | Median Latency (`ns/op`) | Memory (`B/op`) | Allocations (`allocs/op`) | What It Measures |
 | --- | ---: | ---: | ---: | --- |
-| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | Deep breadcrumb resolution across 1,024 menu nodes |
+| `BenchmarkMenuTrail/1024/page.512` | **91.9 ns/op** | 312 B/op | 4 allocs/op | Breadcrumb resolution across a 1,024-item menu |
 | `BenchmarkLocaleHTTP/4096/304` | **2,163 ns/op** | 2,452 B/op | 26 allocs/op | Conditional `304 Not Modified` locale bundle response (4,096 keys) |
 | `BenchmarkLocaleHTTP/64/304` | **2,368 ns/op** | 2,454 B/op | 26 allocs/op | Conditional `304 Not Modified` locale bundle response (64 keys) |
 | `BenchmarkLocaleHTTP/64/200` | **3,082 ns/op** | 6,592 B/op | 28 allocs/op | Full `200 OK` JSON locale payload (64 keys) |
 | `BenchmarkLocaleHTTP/4096/200` | **17,577 ns/op** | 150,168 B/op | 28 allocs/op | Full `200 OK` JSON locale payload (4,096 keys) |
-| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | End-to-end admin bootstrap (`manifest` + `menus` + `locale` + page spec) |
+| `BenchmarkAdminReadCycle` | **234,391 ns/op** | 261,185 B/op | 3,591 allocs/op | End-to-end admin bootstrap (`config` + `manifest` + `locale` + page spec) |
 
 ## Reproduce
 

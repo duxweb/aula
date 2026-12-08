@@ -15,7 +15,7 @@ description: 编写免打包 ES Module JS 页面、声明命名抽屉、使用 T
 
 ## 编写与托管模块 JS 页面
 
-在 Go 中通过 `PageRoute.Module`（而非 `Spec`）注册 JS 页面路由：
+在 Go 中通过 `PageRoute.Module`（而非 `Page`）注册 JS 页面路由：
 
 ```go
 err := kit.Pages().Add(aula.PageRoute{
@@ -57,25 +57,33 @@ export default function (runtime) {
     useEffect(() => { void load() }, [load])
 
     return h(admin.LumiPage, {
-      title: t('system.dashboard.title', '数据概览'),
-    }, loading
-      ? h(ui.LumiSkeleton, { rows: 4 })
-      : h(admin.LumiMetricCard, {
-          label: t('system.dashboard.requests', '请求数'),
-          value: data?.requests ?? 0,
-        }))
+      ariaLabel: t('system.dashboard.title', '数据概览'),
+    },
+      h(admin.LumiPageHeader, {
+        title: t('system.dashboard.title', '数据概览'),
+      }),
+      loading
+        ? h(ui.LumiSkeleton, { variant: 'text', lines: 4 })
+        : h(admin.LumiMetricCard, {
+            label: t('system.dashboard.requests', '请求数'),
+            value: data?.requests ?? 0,
+          }),
+    )
   }
 }
 ```
 
-### 命名抽屉与 `aulatest` 校验
+### 扩展入口（`ext/index.js`）与命名抽屉校验
+
+模块通过 `kit.Assets(assets)` 内嵌 `ext/index.js` 时，Aula 会自动发现并汇总到 `ExtensionURLs`，通过 `/admin/config.json` 的 `modules` 字段在前端启动时加载——适合注册自定义抽屉、顶栏组件或运行时扩展，无需宿主额外配置。
 
 当 JSON 页面通过静态名称打开由 JS 实现的抽屉（`openDrawer` 使用 `"name"` 而非 `"src"`）时，请在 `aulatest.Options.NamedDrawers` 中声明名称到内嵌 JS 文件的映射，使 `aulatest.CheckModule` / `aulatest.CheckPages` 自动校验每个命名抽屉均有对应实现：
 
 ```go
 func TestModulePages(t *testing.T) {
-    aulatest.CheckModule(t, New(), aulatest.Options{
+    aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{
         Module: "workorder",
+        Kit:    app.Kit(),
         NamedDrawers: map[string]string{
             "workorder.item.detail": "ext/work-order-details.js",
         },
@@ -162,7 +170,7 @@ Starter 项目也支持通过环境变量配置：
 
 ### 覆盖单个模块页面文件
 
-如果只需要微调某个模块的 JSON 或 JS 页面，无需重新编译模块或前端基座，直接将文件放到 starter 的 `public/` 目录（通过 `FrontendConfig.Public` 传入）：
+模块通过 `kit.Assets(assets)` 已自带 `pages/`、`locales/`、`settings/` 与 `ext/` 资源，`public/admin/` 并非必需。如果只需要在宿主侧微调某个模块的 JSON 或 JS 文件，无需重新编译模块或前端基座，可将文件放入可选的 starter `public/` 目录（通过 `FrontendConfig.Public` 传入）：
 
 ```text
 public/admin/assets/system/pages/administrators.json
@@ -191,3 +199,7 @@ Aula 会优先从 `FrontendConfig.Public` 读取，未命中时再回退到模�
 node --check pages/*.js
 go test -race -count=1 ./...
 ```
+
+## 延伸阅读
+
+- [Lumi 文档](https://duxweb.github.io/lumi/) — `runtime` 导出接口、自定义注册组件与 Lumi Admin 外壳架构。

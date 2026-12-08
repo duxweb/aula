@@ -7,7 +7,7 @@ Aula organizes every domain feature (such as `system`, `cms`, or your own `shop`
 
 ## Lifecycle Interfaces
 
-Every module implements `aula.Module`. Five optional interfaces let you declare dependencies, startup/shutdown hooks, database extensions, and plugin compatibility:
+Every module implements `aula.Module`. Six optional interfaces let you declare dependencies, startup/shutdown hooks, database extensions, and plugin compatibility:
 
 ```go
 package shop
@@ -62,16 +62,17 @@ func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
 		return err
 	}
 	if err := kit.Pages().Add(aula.PageRoute{
-		Name:  "shop.order.list",
-		Path:  "/shop/orders",
-		Page:  "pages/orders.json",
-		Title: "Orders",
-		Icon:  "shopping-bag",
+		Name:     "shop.order.list",
+		Path:     "/shop/orders",
+		Page:     "pages/orders.json",
+		Title:    "Orders",
+		TitleKey: "shop.menu.orders",
+		Icon:     "shopping-bag",
 	}); err != nil {
 		return err
 	}
 	if err := kit.Menus().Add(
-		menu.Dir("shop", "Shop").Icon("store").Sort(30).Children(
+		menu.Dir("shop", "Shop").LabelKey("shop.menu.root").Icon("store").Sort(30).Children(
 			menu.Preset("shop.order.list"),
 		),
 	); err != nil {
@@ -157,7 +158,7 @@ Each module receives a shallow-scoped `*aula.Kit` (`kit.ModuleName()` returns th
 ## Pitfalls & Verification
 
 - **Side effects in `Register`**: `db:sync --plan` runs `Register` in preview mode to collect models without running `Init` or `Boot`. Never open network connections, spawn goroutines, or query the database inside `Register`.
-- **Disabled modules**: If a module is disabled in project config, `Depends()`, `Init`, `Register`, `Boot`, and `Shutdown` are all skipped automatically.
+- **Pre-install skipping**: When setup is unconfigured (`setup.State() == setup.Unconfigured`), business modules are skipped until installation completes, leaving only the setup flow active.
 - **Cross-module coupling**: Never import another module's `internal/` package. Share data via `contract/` packages and `kit.Events()`.
 
 Verify structure, permissions, pages, and Go contracts in one command:
@@ -166,5 +167,9 @@ Verify structure, permissions, pages, and Go contracts in one command:
 go test -race -count=1 ./...
 go vet ./...
 ```
+
+## Extended Reading
+
+- Runa Microkernel: [Runa Documentation](https://duxweb.github.io/runa/).
 
 Next: [Database & Oro ORM](/aula/backend/database/) or [CLI & Module Testing](/aula/reference/cli-testing/).

@@ -83,7 +83,7 @@ if err := kit.AddScheduledTask(aula.ScheduledTask{
 }
 ```
 
-Start queue workers as Runa host units (`kit.Host(queue.NewUnit(kit.Queues(), "shop"))`), or manage module-owned cron schedules dynamically via `kit.UpsertScheduledJob(ctx, job)` and `kit.DeleteScheduledJob(ctx, key)`.
+Aula's built-in queue host automatically starts and manages workers registered via `kit.AddQueueWorker` — no manual `queue.NewUnit` wiring is needed. Reserve `kit.Host(...)` for custom long-running background host units, and manage module-owned cron schedules dynamically via `kit.UpsertScheduledJob(ctx, job)` and `kit.DeleteScheduledJob(ctx, key)`.
 
 ## Cache & Distributed Locks
 
@@ -158,5 +158,9 @@ Verify event wiring and infrastructure tests:
 go run . event:list
 go test -race -count=1 ./...
 ```
+
+## Extended Reading
+
+- Runa Capabilities: [Events](https://duxweb.github.io/runa/capabilities/event/), [Tasks](https://duxweb.github.io/runa/capabilities/task/), [Schedule](https://duxweb.github.io/runa/capabilities/schedule/), [Queue](https://duxweb.github.io/runa/capabilities/queue/), [Cache](https://duxweb.github.io/runa/capabilities/cache/), [Lock](https://duxweb.github.io/runa/capabilities/lock/), and [Storage](https://duxweb.github.io/runa/capabilities/storage/).
 
 Next: [JSON Pages](/aula/ui/json-pages/) or [Public API & Stats](/aula/advanced/api-stats/).

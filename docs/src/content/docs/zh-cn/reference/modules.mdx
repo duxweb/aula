@@ -38,10 +38,10 @@ func modules() []aula.Module {
 
 | 模块 | Go 导入路径 | 核心职责与管理端页面 | 公开契约 |
 | :--- | :--- | :--- | :--- |
-| **`system`** | `github.com/duxweb/aula-modules/system` | 仪表盘、RBAC（`administrators`、`roles`、`departments`）、API 授权（`/system/api-apps`，AES-256-GCM 凭据加密与 `system_stats`）、双栏文件库（`files.js`）、菜单、字典、多语言、通知、队列、定时任务、存储、日志与系统设置 | `system/contract/admin`、`system/contract/files` |
+| **`system`** | `github.com/duxweb/aula-modules/system` | 仪表盘、RBAC（`administrators`、`roles`、`departments`）、API 授权（`/system/api-apps`，AES-256-GCM 凭据加密与 `system_stats`）、双栏文件库（`files.js`）、菜单、字典、多语言、通知、队列、定时任务、存储、日志与系统设置 | `system/contract` |
 | **`install`** | `github.com/duxweb/aula-modules/install` | 独立 `/install` 安装向导（`POST /api/admin/install/{database,complete}`），受高熵 `AULA_INSTALL_TOKEN` Bearer 防护（默认拒绝 `403`，安装完成后持久化锁定） | — |
-| **`ai`** | `github.com/duxweb/aula-modules/ai` | 服务商、对话/嵌入模型、助手、服务端权威会话、技能、Streamable HTTP MCP（`/api/mcp/ai`）、搜索引擎、API 密钥、SQL 优先 `UsageStats`、工具审计日志与原子 `used_tokens` 配额 | `ai/contract/{caller,drivers,embedding,models,search}` |
-| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | 知识库（`index.js`）、文档（`documents.js`）、分块抽屉（`chunks-drawer.js`）、检索与日志（`search.js`）；Bleve + GSE 混合索引、`ReconcileDocumentIndex` 对账、异步 `knowledge` 队列（`?async=1`）、SHA-256 去重与定时 URL 同步 | `knowledge/contract/drivers` |
+| **`ai`** | `github.com/duxweb/aula-modules/ai` | 服务商、对话/嵌入模型、助手、服务端权威会话、技能、出站 MCP 服务器（`/ai/mcp-servers`）、搜索引擎、外部 API 密钥（`/ai/api-keys`、`/api/v1/*`、`/api/ai/v1/*`）、SQL 优先 `UsageStats`、工具审计日志与原子 `used_tokens` 配额 | `ai/contract` |
+| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | 知识库（`index.js`）、文档（`documents.js`）、分块抽屉（`chunks-drawer.js`）、检索与日志（`search.js`）；Bleve + GSE 混合索引、`ReconcileDocumentIndex` 对账、异步 `knowledge` 队列（`?async=1`）、SHA-256 去重与定时 URL 同步 | `knowledge/contract` |
 | **`data`** | `github.com/duxweb/aula-modules/data` | 自定义内容集合（`/data/collections`、`/data/collections/builder`）与公开表单、通用报表（`/data/reports`、`/data/reports/v/:slug`，16 槽位 LRU 快照缓存）、游标导出任务（`/data/exports`） | — |
 | **`extensions`** | `github.com/duxweb/aula-modules/extensions` | 插件市场（`extensions/pages/index.js`）与市场源设置（`settings/sources.json`），60s TTL + `singleflight` 索引缓存（支持 `?refresh=1`），经由 `aula.SafeHTTPClient` 实现 SSRF 安全拉取 | — |
 
@@ -96,5 +96,11 @@ for mod in system install ai knowledge data extensions; do
   (cd "$mod" && go test -race -count=1 ./...)
 done
 ```
+
+## 延伸阅读
+
+- [Runa 文档](https://duxweb.github.io/runa/zh-cn/) — 驱动 Aula 的 Go 微内核运行时、路由、认证与 AI 能力。
+- [Oro 文档](https://duxweb.github.io/oro/zh-cn/) — Aula 模块所使用的 Go 1.27+ 泛型 ORM。
+- [Lumi 文档](https://duxweb.github.io/lumi/) — JSON 驱动的管理端 UI 运行时与组件目录。
 
 相关文档：[快速开始](/aula/zh-cn/guide/quick-start/)、[CLI 与测试参考](/aula/zh-cn/reference/cli-testing/)、[内置后台 AI 智能体与 MCP](/aula/zh-cn/advanced/ai-agent/)。

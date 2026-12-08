@@ -25,7 +25,6 @@ app/products/
 │   ├── model/product.go       # Oro model & schema definition
 │   └── service/product.go     # Business logic (MUST NOT import runa/route)
 ├── admin/
-│   ├── register.go            # Admin registration entry point
 │   ├── products.go            # Typed CRUD handlers, pages, permissions, menus
 │   └── pages_test.go          # aulatest.CheckModule contract test
 ├── pages/
@@ -37,7 +36,7 @@ app/products/
     └── zh-CN.json             # Simplified Chinese translations (100% key parity)
 ```
 
-> **Boundary rule**: Only `module.go` and `assets.go` may sit at the module root. Keep HTTP handlers inside `admin/`, and never import `github.com/duxweb/runa/route` inside `internal/service/`.
+> **Boundary rule**: Only `module.go` and `assets.go` may sit at the module root. Keep HTTP handlers inside `admin/`, and never import `github.com/duxweb/runa/route` inside `internal/service/`. Module `pages/` and `locales/` are embedded directly inside the module via `embed.FS` — no `public/` folder is needed.
 
 ## Step 2: Define Oro Model
 
@@ -105,7 +104,7 @@ func NewProductService(kit *aula.Kit) *ProductService {
 	return &ProductService{kit: kit}
 }
 
-func (s *ProductService) List(ctx context.Context, keyword string, page, pageSize int) ([]model.Product, int, error) {
+func (s *ProductService) List(ctx context.Context, keyword string, page, pageSize int) ([]*model.Product, int, error) {
 	q := s.kit.DB().Use[model.Product]()
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		q = q.Where("Name", "LIKE", "%"+kw+"%")
@@ -121,7 +120,7 @@ func (s *ProductService) List(ctx context.Context, keyword string, page, pageSiz
 	if pageSize > 0 {
 		start := (page - 1) * pageSize
 		if start >= total {
-			rows = []model.Product{}
+			rows = []*model.Product{}
 		} else {
 			rows = rows[start:min(start+pageSize, total)]
 		}
@@ -172,6 +171,8 @@ func (s *ProductService) Delete(ctx context.Context, id uint64) error {
 }
 ```
 
+> Note: `validate:"required"` only marks OpenAPI required fields. For runtime input validation (`422`), implement `Validate(v *validate.Validator)` on your input struct (see [Admin API & OpenAPI](/aula/backend/admin-api/)).
+
 ## Step 4: Wire Typed CRUD API
 
 Create `app/products/admin/products.go`. Using `kit.Admin().Resource("/products").Name("products.product")` with `aula.TypedList`, `aula.TypedGet`, `aula.TypedPost`, `aula.TypedPut`, and `aula.TypedDelete` automatically derives OpenAPI 3.1 schemas and binds RBAC permissions (`products.product.list`, `show`, `create`, `edit`, `delete`):
@@ -194,17 +195,17 @@ type listQuery struct {
 }
 
 type idInput struct {
-	ID uint64 `param:"id"`
+	ID uint64 `path:"id"`
 }
 
 type updateInput struct {
-	ID uint64 `param:"id"`
+	ID uint64 `path:"id"`
 	service.ProductInput
 }
 
 type listOutput struct {
-	Data []model.Product `json:"data"`
-	Meta map[string]any  `json:"meta"`
+	Data []*model.Product `json:"data"`
+	Meta map[string]any   `json:"meta"`
 }
 
 type itemOutput struct {
@@ -314,7 +315,7 @@ Lumi renders admin pages directly from embedded JSON specs — zero React or Vit
     },
     "create": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.create" }, "icon": "plus" },
+      "props": { "label": { "$t": "products.action.create" }, "icon": "plus" },
       "visible": { "$can": "products.product.create" },
       "on": {
         "press": {
@@ -330,7 +331,7 @@ Lumi renders admin pages directly from embedded JSON specs — zero React or Vit
     },
     "edit": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.edit" }, "icon": "edit" },
+      "props": { "label": { "$t": "products.action.edit" }, "icon": "edit" },
       "visible": { "$can": "products.product.edit" },
       "on": {
         "press": {
@@ -347,7 +348,7 @@ Lumi renders admin pages directly from embedded JSON specs — zero React or Vit
     },
     "delete": {
       "type": "Button",
-      "props": { "label": { "$t": "aula.action.delete" }, "icon": "delete-02" },
+      "props": { "label": { "$t": "products.action.delete" }, "icon": "delete-02" },
       "children": []
     },
     "confirmDelete": {
@@ -369,7 +370,9 @@ Lumi renders admin pages directly from embedded JSON specs — zero React or Vit
 }
 ```
 
-### Create & Edit Forms (`pages/products-create.json` / `products-edit.json`)
+### Create & Edit Forms
+
+Create `pages/products-create.json`:
 
 ```json
 {
@@ -424,7 +427,7 @@ import "embed"
 var assets embed.FS
 ```
 
-`app/products/locales/en-US.json` and `locales/zh-CN.json` (must maintain 100% key parity):
+`app/products/locales/en-US.json` and `locales/zh-CN.json` (must maintain 100% key parity; avoid reserved `aula.*` keys):
 
 ```json
 {
@@ -432,6 +435,9 @@ var assets embed.FS
   "products.createTitle": "Create Product",
   "products.editTitle": "Edit Product",
   "products.deleteConfirm": "Delete this product?",
+  "products.action.create": "Create",
+  "products.action.edit": "Edit",
+  "products.action.delete": "Delete",
   "products.label.actions": "Actions",
   "products.field.id": "ID",
   "products.field.name": "Name",
@@ -485,12 +491,23 @@ import (
 
 	"github.com/duxweb/aula"
 	"github.com/duxweb/aula/aulatest"
+	"github.com/duxweb/aula/setup"
 	"my-app/app/products"
 )
 
 func TestModulePages(t *testing.T) {
-	app := aula.New().Module(products.Module{})
-	if err := app.Freeze(context.Background()); err != nil {
+	ctx := context.Background()
+	db, err := aula.OpenDatabase(ctx, t.TempDir(), setup.DatabaseConfig{
+		Driver: "sqlite",
+		DSN:    ":memory:",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	app := aula.New().Database(db).Module(products.Module{})
+	if err := app.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
 	aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{

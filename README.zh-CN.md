@@ -47,10 +47,10 @@
 
 ```bash
 git clone https://github.com/duxweb/aula-starter.git && cd aula-starter
-go run .
+AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .
 ```
 
-浏览器访问 `http://localhost:8080`，通过可视化安装向导配置数据库与管理员账号后，即可体验 `/admin` 后台、`/api/admin/docs` 自动接口文档与内置 AI 助手。
+浏览器访问 `http://localhost:8080/install`（或 `/admin`），填入上述 `AULA_INSTALL_TOKEN` 完成数据库与管理员初始化后，即可体验 `/admin` 后台、`/api/admin/docs` 自动接口文档与内置 AI 助手。
 
 ### 方式二：在任意 Go 项目中引入 Aula
 
@@ -81,7 +81,7 @@ func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
 }
 
 func main() {
-	app := aula.New().Module(HelloModule{})
+	app := aula.New().HTTPServer(":8080").Module(HelloModule{})
 	if err := app.Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}

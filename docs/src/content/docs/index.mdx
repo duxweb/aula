@@ -9,10 +9,10 @@ hero:
   tagline: "Built on high-performance Runa + Oro and zero-build Lumi JSON UI — single-binary delivery, auto-generated OpenAPI & RBAC from Go routes, and official Skills for reliable AI-assisted admin development."
   actions:
     - text: Quick Start
-      link: guide/quick-start/
+      link: /aula/guide/quick-start/
       variant: primary
     - text: First CRUD Module
-      link: guide/first-module/
+      link: /aula/guide/first-module/
       variant: minimal
     - text: Live Demo
       link: https://duxweb.github.io/lumi/demo/
@@ -85,10 +85,10 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
   <div class="aula-cmp">
     <div class="aula-card">
       <h3>Quick Start (No Node Build)</h3>
-      <p class="aula-card__sub">Start and visit http://localhost:8080 for the visual setup wizard</p>
+      <p class="aula-card__sub">Start with an install token and visit http://localhost:8080/install</p>
       <div class="aula-cmd">
-        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run .</code>
-        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run ." aria-label="Copy">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && AULA_INSTALL_TOKEN=$(openssl rand -hex 32) go run ." aria-label="Copy">
           <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
           <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
@@ -143,9 +143,9 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
   <h2>Start building your Go admin</h2>
   <p>Build your first CRUD module in 10 minutes, install AI Skills, or review cross-framework benchmarks.</p>
   <div class="aula-cta__row">
-    <a class="aula-btn aula-btn--primary" href="guide/first-module/">First CRUD Module <span aria-hidden="true">→</span></a>
-    <a class="aula-btn aula-btn--ghost" href="advanced/ai-dev/">AI-Assisted Dev</a>
-    <a class="aula-btn aula-btn--ghost" href="performance/">Benchmarks</a>
+    <a class="aula-btn aula-btn--primary" href="/aula/guide/first-module/">First CRUD Module <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="/aula/advanced/ai-dev/">AI-Assisted Dev</a>
+    <a class="aula-btn aula-btn--ghost" href="/aula/performance/">Benchmarks</a>
   </div>
 </div>
 
@@ -156,9 +156,11 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
   </div>
   <div class="dux-footer__meta">
     <nav class="dux-footer__nav" aria-label="Footer">
-      <a href="guide/quick-start/">Getting Started</a>
-      <a href="reference/modules/">Modules</a>
-      <a href="performance/">Benchmarks</a>
+      <a href="/aula/guide/quick-start/">Getting Started</a>
+      <a href="/aula/reference/modules/">Modules</a>
+      <a href="https://duxweb.github.io/runa/">Runa</a>
+      <a href="https://duxweb.github.io/oro/">Oro</a>
+      <a href="https://duxweb.github.io/lumi/">Lumi</a>
       <a href="https://github.com/duxweb/aula">GitHub</a>
     </nav>
     <p class="dux-footer__copy">© 2026 Aula · MIT License</p>

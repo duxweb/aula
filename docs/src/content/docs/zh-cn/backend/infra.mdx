@@ -83,7 +83,7 @@ if err := kit.AddScheduledTask(aula.ScheduledTask{
 }
 ```
 
-可通过 `kit.Host(queue.NewUnit(kit.Queues(), "shop"))` 将 Worker 作为 Runa 后台单元随服务启动；模块托管的定时计划可通过 `kit.UpsertScheduledJob(ctx, job)` 与 `kit.DeleteScheduledJob(ctx, key)` 动态维护。
+Aula 内置的队列宿主会自动启动并托管所有通过 `kit.AddQueueWorker` 注册的 Worker，无需手动挂载 `queue.NewUnit`；`kit.Host(...)` 仅用于注册自定义的长期后台托管单元。模块托管的定时计划可通过 `kit.UpsertScheduledJob(ctx, job)` 与 `kit.DeleteScheduledJob(ctx, key)` 动态维护。
 
 ## 缓存与分布式锁
 
@@ -158,5 +158,9 @@ if err := disk.Put(ctx, "exports/orders.csv", bytes.NewReader(csvBytes)); err !=
 go run . event:list
 go test -race -count=1 ./...
 ```
+
+## 扩展阅读
+
+- Runa 核心能力：[事件总线](https://duxweb.github.io/runa/zh-cn/capabilities/event/)、[任务系统](https://duxweb.github.io/runa/zh-cn/capabilities/task/)、[定时调度](https://duxweb.github.io/runa/zh-cn/capabilities/schedule/)、[异步队列](https://duxweb.github.io/runa/zh-cn/capabilities/queue/)、[缓存](https://duxweb.github.io/runa/zh-cn/capabilities/cache/)、[分布式锁](https://duxweb.github.io/runa/zh-cn/capabilities/lock/)与[文件存储](https://duxweb.github.io/runa/zh-cn/capabilities/storage/)。
 
 下一步：[JSON 声明式页面](/aula/zh-cn/ui/json-pages/) 或 [对外 API 与统计引擎](/aula/zh-cn/advanced/api-stats/)。

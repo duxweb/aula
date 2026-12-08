@@ -17,8 +17,6 @@ For inline checks inside a handler or service, use `aula.Allowed`, `aula.AuthInf
 package admin
 
 import (
-	"net/http"
-
 	"github.com/duxweb/aula"
 	"github.com/duxweb/runa/route"
 )
@@ -30,7 +28,7 @@ func exportOrders(kit *aula.Kit) route.Handler {
 			return err // already wrote 401
 		}
 		includeSensitive := aula.Allowed(kit, ctx, "shop.order.export_sensitive")
-		return ctx.JSON(http.StatusOK, map[string]any{
+		return ctx.JSON(map[string]any{
 			"actor":     ownerID,
 			"sensitive": includeSensitive,
 		})
@@ -61,7 +59,7 @@ if err := kit.DeclareDataScope("shop.order", aula.DataScopeFields{
 
 > The resource name must be prefixed with your module name (`"<module>."`), and both fields must be exported direct struct fields on the model.
 
-### 2. Install a Trusted Resolver (Host / System Module)
+### 2. Install a Resolver
 
 The `system` module installs the application's single resolver via `kit.SetDataScopeResolver`. In standalone tests or custom hosts, register your own resolver:
 
@@ -82,13 +80,13 @@ _ = kit.SetDataScopeResolver(func(ctx context.Context, resource string) (aula.Da
 Wrap your `*oro.ModelQuery[T]` with `aula.ScopedQuery` (passing `write = false` for reads and `write = true` for mutations):
 
 ```go
-func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.Page[*model.Order], error) {
 	base := kit.DB().Use[model.Order]().OrderByDesc("ID")
 	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, false)
 	if err != nil {
 		return nil, err
 	}
-	return q.Paginate(ctx, page, perPage)
+	return q.Paginate(perPage).Page(ctx, page)
 }
 
 func (s *OrderService) UpdateScoped(ctx context.Context, kit *aula.Kit, id uint64, status string) error {
@@ -135,5 +133,9 @@ Verify permissions and data-scope behavior:
 ```sh
 go test -race -run 'Test.*Scope|TestModulePages' ./...
 ```
+
+## Extended Reading
+
+- Runa Auth: [Authentication, Guards & RBAC](https://duxweb.github.io/runa/capabilities/auth/).
 
 Next: [Admin Metadata](/aula/backend/admin-meta/) or [Infrastructure](/aula/backend/infra/).

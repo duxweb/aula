@@ -17,8 +17,6 @@ Aula 内置两层权限控制体系：
 package admin
 
 import (
-	"net/http"
-
 	"github.com/duxweb/aula"
 	"github.com/duxweb/runa/route"
 )
@@ -30,7 +28,7 @@ func exportOrders(kit *aula.Kit) route.Handler {
 			return err // 已自动写入 401 响应
 		}
 		includeSensitive := aula.Allowed(kit, ctx, "shop.order.export_sensitive")
-		return ctx.JSON(http.StatusOK, map[string]any{
+		return ctx.JSON(map[string]any{
 			"actor":     ownerID,
 			"sensitive": includeSensitive,
 		})
@@ -61,7 +59,7 @@ if err := kit.DeclareDataScope("shop.order", aula.DataScopeFields{
 
 > 资源名必须以当前模块名加点号开头（`"<module>."`），且两个字段都必须是模型结构体上的导出顶层字段。
 
-### 2. 注册可信解析器（宿主 / System 模块）
+### 2. 注册解析器
 
 生产环境中由 `system` 模块通过 `kit.SetDataScopeResolver` 注册唯一的数据权限解析器；在单测或自定义宿主中可按需注册：
 
@@ -82,13 +80,13 @@ _ = kit.SetDataScopeResolver(func(ctx context.Context, resource string) (aula.Da
 使用 `aula.ScopedQuery` 包裹 `*oro.ModelQuery[T]`（读操作传 `write = false`，写操作传 `write = true`）：
 
 ```go
-func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.Page[*model.Order], error) {
 	base := kit.DB().Use[model.Order]().OrderByDesc("ID")
 	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, false)
 	if err != nil {
 		return nil, err
 	}
-	return q.Paginate(ctx, page, perPage)
+	return q.Paginate(perPage).Page(ctx, page)
 }
 
 func (s *OrderService) UpdateScoped(ctx context.Context, kit *aula.Kit, id uint64, status string) error {
@@ -135,5 +133,9 @@ func (s *OrderService) UpdateScoped(ctx context.Context, kit *aula.Kit, id uint6
 ```sh
 go test -race -run 'Test.*Scope|TestModulePages' ./...
 ```
+
+## 扩展阅读
+
+- Runa 认证与鉴权：[认证、守卫与 RBAC](https://duxweb.github.io/runa/zh-cn/capabilities/auth/)。
 
 下一步：[后台元数据与导航](/aula/zh-cn/backend/admin-meta/) 或 [基础设施能力](/aula/zh-cn/backend/infra/)。

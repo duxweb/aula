@@ -36,8 +36,8 @@ func (Order) Define(s *oro.SchemaBuilder) {
 	s.Field("CustomerName").String().Size(128)
 	s.Field("Status").String().Size(32).Default("pending").Index()
 	s.Field("TotalCents").BigInt().Default(0)
-	s.Field("DepartmentID").BigInt().Unsigned().Default(0).Index()
-	s.Field("OwnerID").BigInt().Unsigned().Default(0).Index()
+	s.Field("DepartmentID").UnsignedBigInt().Default(0).Index()
+	s.Field("OwnerID").UnsignedBigInt().Default(0).Index()
 	s.Field("SecretNote").Text().Hidden()
 }
 ```
@@ -96,12 +96,12 @@ func NewOrderService(db *oro.DB) *OrderService {
 	return &OrderService{db: db}
 }
 
-func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.Page[*model.Order], error) {
 	q := s.db.Use[model.Order]()
 	if status != "" {
 		q = q.Where(oro.Field("Status").Eq(status))
 	}
-	return q.OrderByDesc("ID").Paginate(ctx, page, perPage)
+	return q.OrderByDesc("ID").Paginate(perPage).Page(ctx, page)
 }
 
 func (s *OrderService) MarkPaid(ctx context.Context, id uint64) error {
@@ -143,10 +143,10 @@ func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
 | API / Pattern | Behavior |
 | :--- | :--- |
 | `db.Use[T]().Create(ctx, &row)` | Inserts a record and returns the populated model |
-| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | Fetches one record or a typed slice `[]T` |
+| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | Fetches one record (`*T`) or a typed slice `([]*T, error)` |
 | `db.Use[T]().Where(...).Update(ctx, oro.Map{...})` | Explicit column updates (never guesses struct zero values) |
 | `db.Use[T]().Where(...).Delete(ctx)` | Hard deletes, or soft deletes when `softdelete` extension is active |
-| `Paginate(ctx, page, perPage)` | Standard offset pagination with total count |
+| `Paginate(size).Page(ctx, page)` | Standard offset pagination with total count (`*oro.Page[*T]`) |
 | `SimplePaginate(ctx, page, perPage)` | Skips `COUNT(*)` (`LIMIT+1` probe) for high-throughput lists |
 | `CursorPaginate(ctx, cursor, size)` | O(1) keyset pagination for deep lists and exports |
 | `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batch)` | Go `iter.Seq2` streaming with bounded memory |
@@ -167,5 +167,9 @@ go run . db:sync --plan
 go run . db:sync
 go test -race -count=1 ./...
 ```
+
+## Extended Reading
+
+- Oro ORM: [Model Definition](https://duxweb.github.io/oro/guides/model-definition/), [Queries](https://duxweb.github.io/oro/guides/query/), [Pagination](https://duxweb.github.io/oro/guides/pagination/), [Transactions](https://duxweb.github.io/oro/guides/transactions/), [Relations](https://duxweb.github.io/oro/guides/relations/), and [Schema Sync](https://duxweb.github.io/oro/guides/schema-sync/).
 
 Next: [Admin API & OpenAPI](/aula/backend/admin-api/) or [RBAC & Data Scope](/aula/backend/rbac-scope/).

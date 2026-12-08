@@ -78,9 +78,10 @@ ok, err := kit.Dictionaries().Has(ctx, "shop.order_status", input.Status)
 {
   "type": "Select",
   "props": {
-    "name": "status",
+    "value": { "$bindState": "/values/status" },
     "source": { "dictionary": "shop.order_status" }
-  }
+  },
+  "children": []
 }
 ```
 

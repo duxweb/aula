@@ -38,10 +38,10 @@ func modules() []aula.Module {
 
 | Module | Go Import Path | Key Responsibilities & Admin Pages | Public Contracts |
 | :--- | :--- | :--- | :--- |
-| **`system`** | `github.com/duxweb/aula-modules/system` | Dashboard, RBAC (`administrators`, `roles`, `departments`), API Apps (`/system/api-apps`, AES-256-GCM secrets, `system_stats`), dual-pane File Library (`files.js`), menus, dictionaries, i18n, notifications, queues, schedules, storage, logs, system settings | `system/contract/admin`, `system/contract/files` |
+| **`system`** | `github.com/duxweb/aula-modules/system` | Dashboard, RBAC (`administrators`, `roles`, `departments`), API Apps (`/system/api-apps`, AES-256-GCM secrets, `system_stats`), dual-pane File Library (`files.js`), menus, dictionaries, i18n, notifications, queues, schedules, storage, logs, system settings | `system/contract` |
 | **`install`** | `github.com/duxweb/aula-modules/install` | Standalone `/install` setup wizard (`POST /api/admin/install/{database,complete}`), guarded by high-entropy `AULA_INSTALL_TOKEN` Bearer token (defaults to `403`, permanently locked after setup) | — |
-| **`ai`** | `github.com/duxweb/aula-modules/ai` | Providers, chat/embedding models, assistants, server-authoritative sessions, skills, Streamable HTTP MCP (`/api/mcp/ai`), search engines, API keys, SQL-first `UsageStats`, tool audit logs, atomic `used_tokens` quotas | `ai/contract/{caller,drivers,embedding,models,search}` |
-| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | Knowledge bases (`index.js`), documents (`documents.js`), chunk inspector (`chunks-drawer.js`), search & logs (`search.js`); Bleve + GSE hybrid indexing, `ReconcileDocumentIndex`, async `knowledge` queue (`?async=1`), SHA-256 dedup, scheduled URL sync | `knowledge/contract/drivers` |
+| **`ai`** | `github.com/duxweb/aula-modules/ai` | Providers, chat/embedding models, assistants, server-authoritative sessions, skills, Outbound MCP Servers (`/ai/mcp-servers`), search engines, External API Keys (`/ai/api-keys`, `/api/v1/*`, `/api/ai/v1/*`), SQL-first `UsageStats`, tool audit logs, atomic `used_tokens` quotas | `ai/contract` |
+| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | Knowledge bases (`index.js`), documents (`documents.js`), chunk inspector (`chunks-drawer.js`), search & logs (`search.js`); Bleve + GSE hybrid indexing, `ReconcileDocumentIndex`, async `knowledge` queue (`?async=1`), SHA-256 dedup, scheduled URL sync | `knowledge/contract` |
 | **`data`** | `github.com/duxweb/aula-modules/data` | Custom content collections (`/data/collections`, `/data/collections/builder`) & public forms, universal reports (`/data/reports`, `/data/reports/v/:slug`, 16-slot LRU snapshot cache), cursor-based export jobs (`/data/exports`) | — |
 | **`extensions`** | `github.com/duxweb/aula-modules/extensions` | Plugin marketplace (`extensions/pages/index.js`) & market source settings (`settings/sources.json`), 60s TTL + `singleflight` index cache (`?refresh=1`), SSRF-safe fetching via `aula.SafeHTTPClient` | — |
 
@@ -96,5 +96,11 @@ for mod in system install ai knowledge data extensions; do
   (cd "$mod" && go test -race -count=1 ./...)
 done
 ```
+
+## Extended Reading
+
+- [Runa Documentation](https://duxweb.github.io/runa/) — Go microkernel runtime, routing, auth, and AI capabilities powering Aula.
+- [Oro Documentation](https://duxweb.github.io/oro/) — Go 1.27+ generic ORM used by Aula modules.
+- [Lumi Documentation](https://duxweb.github.io/lumi/) — JSON-driven Admin UI runtime and component Catalog.
 
 Related guides: [Quick Start](/aula/guide/quick-start/), [CLI & Testing Reference](/aula/reference/cli-testing/), [Embedded AI Agent & MCP](/aula/advanced/ai-agent/).

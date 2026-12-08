@@ -20,10 +20,9 @@ package articles
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/duxweb/aula"
-	authmiddleware "github.com/duxweb/runa/middleware/auth"
+	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/route"
 )
 
@@ -33,7 +32,7 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 	// Protected by HMAC-SHA256 app signature + route-tree ACL + auto stats.
 	api.Get("/articles", func(ctx *route.Context) error {
 		app, _ := aula.APIAppFrom(ctx.Context())
-		return ctx.JSON(http.StatusOK, map[string]any{
+		return ctx.JSON(map[string]any{
 			"app_key": app.AppKey,
 			"items":   []string{},
 		})
@@ -192,5 +191,9 @@ Verify your `/api` signing and stats behavior with:
 ```sh
 go test -race -run 'TestAPI|TestStats' ./...
 ```
+
+## Extended Reading
+
+- [Runa Routing & Context](https://duxweb.github.io/runa/routing/context/) — `route.Context` helpers, middleware chaining, and response methods.
 
 Related guides: [Admin API & Resources](/aula/backend/admin-api/), [RBAC & Data Scope](/aula/backend/rbac-scope/), [Official Modules](/aula/reference/modules/).

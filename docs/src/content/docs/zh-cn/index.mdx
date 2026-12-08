@@ -9,10 +9,10 @@ hero:
   tagline: "基于高性能 Runa + Oro Go 底座与免编译 Lumi JSON 前端——单二进制交付、写完 Go 路由自动生成文档与权限，装上官方 Skills 让 AI 稳定帮你开发业务后台。"
   actions:
     - text: 快速开始
-      link: guide/quick-start/
+      link: /aula/zh-cn/guide/quick-start/
       variant: primary
     - text: 首个 CRUD 模块
-      link: guide/first-module/
+      link: /aula/zh-cn/guide/first-module/
       variant: minimal
     - text: 在线演示
       link: https://duxweb.github.io/lumi/demo/
@@ -81,10 +81,10 @@ home:
   <div class="aula-cmp">
     <div class="aula-card">
       <h3>快速开始（零前端编译）</h3>
-      <p class="aula-card__sub">启动后访问 http://localhost:8080 完成可视化安装向导</p>
+      <p class="aula-card__sub">携带安装令牌启动后，访问 http://localhost:8080/install 完成向导</p>
       <div class="aula-cmd">
-        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run .</code>
-        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run ." aria-label="复制">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && AULA_INSTALL_TOKEN=$(openssl rand -hex 32) go run ." aria-label="复制">
           <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
           <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
@@ -139,9 +139,9 @@ home:
   <h2>开始用 Aula 开发你的后台</h2>
   <p>从 10 分钟首个 CRUD 模块实战起步，按需接入官方模块与 AI Skills；压测数据见独立性能基准</p>
   <div class="aula-cta__row">
-    <a class="aula-btn aula-btn--primary" href="guide/first-module/">首个 CRUD 模块 <span aria-hidden="true">→</span></a>
-    <a class="aula-btn aula-btn--ghost" href="advanced/ai-dev/">AI 辅助开发</a>
-    <a class="aula-btn aula-btn--ghost" href="performance/">性能基准</a>
+    <a class="aula-btn aula-btn--primary" href="/aula/zh-cn/guide/first-module/">首个 CRUD 模块 <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="/aula/zh-cn/advanced/ai-dev/">AI 辅助开发</a>
+    <a class="aula-btn aula-btn--ghost" href="/aula/zh-cn/performance/">性能基准</a>
   </div>
 </div>
 
@@ -152,9 +152,11 @@ home:
   </div>
   <div class="dux-footer__meta">
     <nav class="dux-footer__nav" aria-label="Footer">
-      <a href="guide/quick-start/">快速上手</a>
-      <a href="reference/modules/">官方模块</a>
-      <a href="performance/">性能基准</a>
+      <a href="/aula/zh-cn/guide/quick-start/">快速上手</a>
+      <a href="/aula/zh-cn/reference/modules/">官方模块</a>
+      <a href="https://duxweb.github.io/runa/zh-cn/">Runa</a>
+      <a href="https://duxweb.github.io/oro/zh-cn/">Oro</a>
+      <a href="https://duxweb.github.io/lumi/">Lumi</a>
       <a href="https://github.com/duxweb/aula">GitHub</a>
     </nav>
     <p class="dux-footer__copy">© 2026 Aula · MIT License</p>

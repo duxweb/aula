@@ -42,12 +42,12 @@ aula plugin keygen --out .aula/signing.key
 aula plugin build ./app/invoices --version v0.1.0 --key .aula/signing.key
 
 # 交叉编译指定目标平台插件包
-aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/invoices-linux-amd64 --key .aula/signing.key
 ```
 
 | 命令 | 参数 / 环境变量 | 作用 |
 | :--- | :--- | :--- |
-| `aula gen module <name>` | — | 生成模块脚手架（`module.go`、`assets.go`、页面、语言包与测试） |
+| `aula gen module <name>` | — | 生成模块脚手架（`module.go`、`assets.go`、`admin/register.go`、`admin/statuses.go`、`pages/statuses.json`、`locales/en-US.json`） |
 | `aula module list` | — | 以 JSON 输出已安装模块清单 |
 | `aula module add <name>` | `--market` / `AULA_MODULE_MARKET` | 从本地 JSON 或 HTTP(S) 市场索引安装模块 |
 | `aula module remove <name>` | — | 从项目中卸载已注册模块 |
@@ -57,13 +57,14 @@ aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out 
 
 ## 模块契约校验门禁（`aulatest`）
 
-每个 Aula 模块都应包含调用 `aulatest.CheckModule` 的 `TestModulePages` 测试，一次运行即可执行四项静态与运行时契约检查：
+每个 Aula 模块都应在 `admin/pages_test.go` 中编写调用 `aulatest.CheckModule` 的 `TestModulePages` 测试，一次运行即可执行四项静态与运行时契约检查：
 
 ```go
-package invoices_test
+package admin_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"example.com/myapp/app/invoices"
@@ -72,19 +73,19 @@ import (
 )
 
 func TestModulePages(t *testing.T) {
-	app := aula.New()
-	if err := app.Register(context.Background(), invoices.Module{}); err != nil {
-		t.Fatalf("register module: %v", err)
+	app := aula.New().Module(invoices.Module{})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatalf("freeze app: %v", err)
 	}
 
 	aulatest.CheckModule(
 		t,
-		".",
-		invoices.Assets(),
+		"..",
+		os.DirFS(".."),
 		[]string{"en-US", "zh-CN"},
 		aulatest.Options{
 			Module: "invoices",
-			Kit:    app.Kit("invoices"),
+			Kit:    app.Kit(),
 			// 可选：声明由 JS 实现的命名抽屉
 			NamedDrawers: map[string]string{
 				"invoice.preview": "pages/preview-drawer.js",
@@ -106,7 +107,7 @@ func TestModulePages(t *testing.T) {
 
 ## `@duxweb/lumi-check` 命令参考
 
-`aulatest.CheckPages` 按顺序自动探测可执行文件：`AULA_LUMI_CHECK` 环境变量 → `PATH` 中的 `lumi-check` → 本地 `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`。也可手动执行：
+`aulatest.CheckPages` 按顺序自动探测可执行文件：`AULA_LUMI_CHECK` 环境变量 → `PATH` 中的 `lumi-check` → `node_modules/@duxweb/lumi-check/dist/cli.js` → 本地 `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`。也可手动执行：
 
 ```sh
 # 查看内置组件与动作清单

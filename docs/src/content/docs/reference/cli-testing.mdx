@@ -42,12 +42,12 @@ aula plugin keygen --out .aula/signing.key
 aula plugin build ./app/invoices --version v0.1.0 --key .aula/signing.key
 
 # Cross-compile for a specific target OS/architecture
-aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/invoices-linux-amd64 --key .aula/signing.key
 ```
 
 | Command | Flags / Env Vars | Purpose |
 | :--- | :--- | :--- |
-| `aula gen module <name>` | — | Generates module scaffold (`module.go`, `assets.go`, pages, locales, test) |
+| `aula gen module <name>` | — | Generates module scaffold (`module.go`, `assets.go`, `admin/register.go`, `admin/statuses.go`, `pages/statuses.json`, `locales/en-US.json`) |
 | `aula module list` | — | Prints installed modules in JSON format |
 | `aula module add <name>` | `--market` / `AULA_MODULE_MARKET` | Adds a module from a local JSON or HTTP(S) market index |
 | `aula module remove <name>` | — | Removes a registered module from the project |
@@ -57,13 +57,14 @@ aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out 
 
 ## Module Contract Gates (`aulatest`)
 
-Every Aula module should include a `TestModulePages` test calling `aulatest.CheckModule`. It runs four static and runtime checks in one call:
+Every Aula module should include an `admin/pages_test.go` test calling `aulatest.CheckModule`. It runs four static and runtime checks in one call:
 
 ```go
-package invoices_test
+package admin_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"example.com/myapp/app/invoices"
@@ -72,19 +73,19 @@ import (
 )
 
 func TestModulePages(t *testing.T) {
-	app := aula.New()
-	if err := app.Register(context.Background(), invoices.Module{}); err != nil {
-		t.Fatalf("register module: %v", err)
+	app := aula.New().Module(invoices.Module{})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatalf("freeze app: %v", err)
 	}
 
 	aulatest.CheckModule(
 		t,
-		".",
-		invoices.Assets(),
+		"..",
+		os.DirFS(".."),
 		[]string{"en-US", "zh-CN"},
 		aulatest.Options{
 			Module: "invoices",
-			Kit:    app.Kit("invoices"),
+			Kit:    app.Kit(),
 			// Optional: declare JS-implemented named drawers
 			NamedDrawers: map[string]string{
 				"invoice.preview": "pages/preview-drawer.js",
@@ -106,7 +107,7 @@ func TestModulePages(t *testing.T) {
 
 ## `@duxweb/lumi-check` Reference
 
-`aulatest.CheckPages` auto-discovers `lumi-check` in this order: `AULA_LUMI_CHECK` env var → `lumi-check` in `PATH` → local `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`. You can also run it directly:
+`aulatest.CheckPages` auto-discovers `lumi-check` in this order: `AULA_LUMI_CHECK` env var → `lumi-check` in `PATH` → `node_modules/@duxweb/lumi-check/dist/cli.js` → local `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`. You can also run it directly:
 
 ```sh
 # Inspect catalog components and actions

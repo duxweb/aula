@@ -1,6 +1,6 @@
 ---
 title: Admin API & OpenAPI
-description: Build typed admin endpoints with kit.Admin().Resource and aula.TypedList/TypedPost, validate inputs via struct tags, and auto-generate OpenAPI 3.1 docs.
+description: Build typed admin endpoints with kit.Admin().Resource and aula.TypedList/TypedPost, validate inputs with Validate(v *validate.Validator), and auto-generate OpenAPI 3.1 docs.
 ---
 
 Admin back-office endpoints live under `/api/admin`, protected automatically by administrator authentication and RBAC route permissions. By defining handlers with Aula's typed resource helpers, one Go function drives request decoding, validation, response serialization, RBAC permission names, and OpenAPI 3.1 documentation simultaneously.
@@ -17,13 +17,14 @@ import (
 
 	"github.com/duxweb/aula"
 	"github.com/duxweb/runa/route"
+	"github.com/duxweb/runa/validate"
 	"shop/internal/service"
 )
 
 type OrderListInput struct {
-	Page    int    `query:"page" default:"1" validate:"min=1"`
-	PerPage int    `query:"per_page" default:"20" validate:"min=1,max=100"`
-	Status  string `query:"status" validate:"omitempty,oneof=pending paid shipped"`
+	Page    int    `query:"page"`
+	PerPage int    `query:"per_page"`
+	Status  string `query:"status"`
 }
 
 type OrderItem struct {
@@ -34,23 +35,37 @@ type OrderItem struct {
 	TotalCents   int64  `json:"total_cents"`
 }
 
+type OrderListMeta struct {
+	Total int64 `json:"total"`
+}
+
 type OrderListOutput struct {
-	Items []OrderItem `json:"items"`
-	Total int64       `json:"total"`
+	Data []OrderItem   `json:"data"`
+	Meta OrderListMeta `json:"meta"`
 }
 
 type OrderIDInput struct {
-	ID uint64 `path:"id" validate:"required,gt=0"`
+	ID uint64 `path:"id" validate:"required"`
 }
 
 type OrderCreateInput struct {
-	CustomerName string `json:"customer_name" validate:"required,min=2,max=128"`
-	TotalCents   int64  `json:"total_cents" validate:"required,gt=0"`
+	CustomerName string `json:"customer_name" validate:"required"`
+	TotalCents   int64  `json:"total_cents" validate:"required"`
+}
+
+// Validate implements route.InputValidator for runtime validation (422 on failure).
+func (in *OrderCreateInput) Validate(v *validate.Validator) {
+	v.String("customer_name", in.CustomerName).Required().MinLen(2).MaxLen(128)
+	v.Int64("total_cents", in.TotalCents).Min(1)
 }
 
 type RefundInput struct {
-	ID     uint64 `path:"id" validate:"required,gt=0"`
-	Reason string `json:"reason" validate:"required,max=255"`
+	ID     uint64 `path:"id" validate:"required"`
+	Reason string `json:"reason" validate:"required"`
+}
+
+func (in *RefundInput) Validate(v *validate.Validator) {
+	v.String("reason", in.Reason).Required().MaxLen(255)
 }
 
 type ActionResult struct {
@@ -62,7 +77,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// GET /api/admin/orders -> permission: "shop.order.list"
 	aula.TypedList(orders, func(ctx *route.Context, in *OrderListInput) (*OrderListOutput, error) {
-		res, err := svc.List(ctx.Request().Context(), in.Status, in.Page, in.PerPage)
+		res, err := svc.List(ctx.Context(), in.Status, in.Page, in.PerPage)
 		if err != nil {
 			return nil, err
 		}
@@ -76,12 +91,12 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 				TotalCents:   row.TotalCents,
 			})
 		}
-		return &OrderListOutput{Items: items, Total: res.Total}, nil
+		return &OrderListOutput{Data: items, Meta: OrderListMeta{Total: res.Total}}, nil
 	}).Summary("List orders")
 
 	// GET /api/admin/orders/{id} -> permission: "shop.order.show"
 	aula.TypedGet(orders, "show", "/{id}", func(ctx *route.Context, in *OrderIDInput) (*OrderItem, error) {
-		row, err := svc.Get(ctx.Request().Context(), in.ID)
+		row, err := svc.Get(ctx.Context(), in.ID)
 		if err != nil {
 			return nil, ctx.Error(http.StatusNotFound, "order not found")
 		}
@@ -90,7 +105,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// POST /api/admin/orders -> permission: "shop.order.create"
 	aula.TypedPost(orders, "create", "", func(ctx *route.Context, in *OrderCreateInput) (*OrderItem, error) {
-		row, err := svc.Create(ctx.Request().Context(), in.CustomerName, in.TotalCents)
+		row, err := svc.Create(ctx.Context(), in.CustomerName, in.TotalCents)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +114,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// Custom action: POST /api/admin/orders/{id}/refund -> permission: "shop.order.refund"
 	aula.TypedPost(orders, "refund", "/{id}/refund", func(ctx *route.Context, in *RefundInput) (*ActionResult, error) {
-		if err := svc.Refund(ctx.Request().Context(), in.ID, in.Reason); err != nil {
+		if err := svc.Refund(ctx.Context(), in.ID, in.Reason); err != nil {
 			return nil, err
 		}
 		return &ActionResult{OK: true}, nil
@@ -120,22 +135,20 @@ app := aula.New().
 
 Disable `AccessLog(false)` and `RequestID(false)` only in synthetic benchmarks or when an upstream reverse proxy handles both.
 
-## Response Envelope & Tags
+## Response Format & Validation
 
-Typed handlers call `ctx.Input[Input]()` before your handler and `ctx.RenderOutput(output)` afterward, returning Runa's unified JSON response envelope:
+Typed handlers call `ctx.Input[Input]()` before your handler and `ctx.RenderOutput(output)` afterward. By default, `ctx.RenderOutput(output)` serializes `output` directly as JSON (with an optional `route.Envelope` if explicitly configured). For Lumi admin tables, shape list outputs as `{"data": [...], "meta": {"total": 0}}`:
 
 ```json
 {
-  "code": 200,
-  "message": "ok",
-  "data": {
-    "items": [],
+  "data": [],
+  "meta": {
     "total": 0
   }
 }
 ```
 
-When a handler returns `ctx.Error(http.StatusBadRequest, "invalid status")`, Aula emits the corresponding HTTP status code and JSON error envelope.
+When a handler returns `ctx.Error(http.StatusBadRequest, "invalid status")`, Aula emits the corresponding HTTP status code and JSON error response.
 
 ### Key API & Input Struct Tags
 
@@ -148,14 +161,15 @@ When a handler returns `ctx.Error(http.StatusBadRequest, "invalid status")`, Aul
 | `` `query:"name"` `` | Binds URL query string parameter |
 | `` `path:"id"` `` | Binds URL path parameter (e.g. `/{id}`) |
 | `` `json:"field"` `` | Binds JSON request body field and controls response JSON key |
-| `` `validate:"required,min=1"` `` | Validates decoded input before handler execution (returns `422` on failure) |
+| `` `validate:"required"` `` / `` `required:"true"` `` | Marks OpenAPI required fields (schema metadata only; does not run runtime validation) |
+| `Validate(v *validate.Validator)` | Implements `route.InputValidator` for runtime validation before handler execution (`422` on failure) |
 | `app.AccessLog(bool)` / `app.RequestID(bool)` | Enables or disables default HTTP access logging and `X-Request-Id` header injection |
 | `app.OpenAPI(...)` / `aula.OpenAPIConfig(...)` | Serves OpenAPI 3.1 JSON at `/api/admin/openapi.json` and Scalar UI at `/api/admin/docs` |
 
 ## Pitfalls & Verification
 
 - **Missing `.Summary(...)` or schema**: Admin OpenAPI contract tests expect every admin route to carry a `.Summary(...)` and a typed schema (`Typed*` helpers attach `route.TypedSchema[In, Out]()` automatically).
-- **Custom action labels**: Any action other than `list`, `show`, `create`, `edit`, or `delete` must declare `.Meta("labelKey", "<module>.action.<name>")` (or `.SkipPermission()` for read-only helper lookups) so `aulatest.InspectPermissions` can verify i18n keys.
+- **Custom action labels**: The 12 built-in `aula.StandardAction` names (`list`, `show`, `create`, `edit`, `store`, `delete`, `batch`, `restore`, `destroy`, `export`, `import`, `access`) have built-in i18n labels. Any other custom action must declare `.Meta("labelKey", "<module>.action.<name>")` (or `.SkipPermission()` for read-only helper lookups) so `aulatest.InspectPermissions` can verify i18n keys.
 - **Public APIs belong on `kit.API()`**: Do not mount external client or webhook endpoints under `kit.Admin()`; see [Public API & Stats](/aula/advanced/api-stats/).
 
 Verify OpenAPI generation and route contracts:
@@ -164,5 +178,9 @@ Verify OpenAPI generation and route contracts:
 go test -race -count=1 ./...
 curl -s http://localhost:8080/api/admin/openapi.json | head -n 40
 ```
+
+## Extended Reading
+
+- Runa Routing: [Route Context, Input Binding & Output Rendering](https://duxweb.github.io/runa/routing/context/).
 
 Next: [RBAC & Data Scope](/aula/backend/rbac-scope/) or [Admin Metadata](/aula/backend/admin-meta/).

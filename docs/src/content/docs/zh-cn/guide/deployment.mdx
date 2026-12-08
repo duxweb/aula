@@ -7,7 +7,13 @@ Aula 以内嵌 Lumi Admin 界面的单一 Go 二进制文件交付，并自带�
 
 ## 首次安装向导
 
-启用 `aula.WithSetup(aula.SetupConfig{Root: root})` 且 `storage/install.lock` 尚不存在时，Aula 会开放 `/install` 向导用于配置数据库与初始管理员账号。
+当 `aula.WithSetup(aula.SetupConfig{Root: root})` 与 `aula-modules/install` 模块配合启用（`aula-starter` 已默认装配）且 `storage/install.lock` 尚不存在时，`/install` 会开放可视化安装向导，用于配置数据库与初始管理员账号。
+
+首次启动前请设置 `AULA_INSTALL_TOKEN`，防止 `/install` 被未授权访问：
+
+```bash
+AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" ./dist/aula serve
+```
 
 ### 数据库自动准备
 
@@ -44,14 +50,17 @@ kit.Web().Get("/{$}", func(ctx *route.Context) error {
 
 ### 默认中间件与协商
 
-`app.AccessLog(true)`（结构化访问日志）与 `app.RequestID(true)`（`X-Request-Id` 透传）默认开启，可在 `aula.App` 上按需开关：
+`app.AccessLog(bool)`、`app.RequestID(bool)` 与 `app.AutoSync(bool)` 是 `*aula.App`（`aula.New()`）上的链式配置方法（访问日志与请求 ID 默认开启）：
 
 ```go
 app := aula.New().
 	AccessLog(true).
 	RequestID(true).
+	AutoSync(true).
 	HTTPServer(":8080")
 ```
+
+若在 Runa 宿主（如 `aula-starter`）中直接使用 `aula.Provider(...)`，请通过 `aula.WithAutoSync(bool)` 或 `aula.SetupConfig{DisableAutoSync: true}` 控制自动同步，并在 Runa HTTP Provider 上管理访问日志与请求 ID 中间件。
 
 Runa 的 `ctx.Negotiate` 遵循 HTTP `Accept` 头部并附加 `Vary: Accept`：欢迎页对浏览器返回 HTML、对 `Accept: application/json` 返回 JSON；错误响应按 `Accept` 协商（默认 JSON）；显式 `ctx.JSON(...)` 始终返回 JSON。
 
@@ -64,7 +73,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -ldflags="-s -w" -o dist/aula .
 ```
 
-在严格生产环境中，可先显式同步表结构再启动服务（或保持 `AutoSync(true)` 启动自动同步）：
+在严格生产环境中，可先显式同步表结构再启动服务（`aula.New()` 使用 `app.AutoSync(false)`，`aula.Provider` 使用 `aula.WithAutoSync(false)` 或 `SetupConfig{DisableAutoSync: true}` 关闭启动自动同步）：
 
 ```bash
 ./dist/aula db:sync
@@ -84,7 +93,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /aula .
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# 如需使用 knowledge 模块的 PDF 解析与 OCR 能力，请保留 poppler-utils 与 tesseract-ocr。
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates poppler-utils tesseract-ocr \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home aula \
     && mkdir -p /app/config /app/storage /app/plugins \

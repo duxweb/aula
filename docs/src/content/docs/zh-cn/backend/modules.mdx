@@ -7,7 +7,7 @@ Aula 将每个业务域（如 `system`、`cms` 或自定义的 `shop` 模块）�
 
 ## 生命周期接口
 
-每个模块必须实现 `aula.Module`，并可按需实现 5 个可选接口来声明依赖、初始化/启动/关闭钩子、数据库扩展与插件兼容性：
+每个模块必须实现 `aula.Module`，并可按需实现 6 个可选接口来声明依赖、初始化/启动/关闭钩子、数据库扩展与插件兼容性：
 
 ```go
 package shop
@@ -62,16 +62,17 @@ func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
 		return err
 	}
 	if err := kit.Pages().Add(aula.PageRoute{
-		Name:  "shop.order.list",
-		Path:  "/shop/orders",
-		Page:  "pages/orders.json",
-		Title: "Orders",
-		Icon:  "shopping-bag",
+		Name:     "shop.order.list",
+		Path:     "/shop/orders",
+		Page:     "pages/orders.json",
+		Title:    "Orders",
+		TitleKey: "shop.menu.orders",
+		Icon:     "shopping-bag",
 	}); err != nil {
 		return err
 	}
 	if err := kit.Menus().Add(
-		menu.Dir("shop", "Shop").Icon("store").Sort(30).Children(
+		menu.Dir("shop", "Shop").LabelKey("shop.menu.root").Icon("store").Sort(30).Children(
 			menu.Preset("shop.order.list"),
 		),
 	); err != nil {
@@ -157,7 +158,7 @@ Runa 会先根据 `Depends()` 构建拓扑顺序，再依次推进各阶段：
 ## 常见误区与验证
 
 - **在 `Register` 中执行副作用**：`db:sync --plan` 会以预览模式运行 `Register` 收集模型，但不会运行 `Init` 或 `Boot`。切勿在 `Register` 中发起网络连接、启动后台协程或查询数据库。
-- **模块停用行为**：当模块在项目配置中被禁用时，`Depends()`、`Init`、`Register`、`Boot` 与 `Shutdown` 会自动跳过。
+- **安装前跳过加载**：在未完成首次安装引导（`setup.State() == setup.Unconfigured`）时，业务模块会自动跳过加载，仅保留安装流程可用。
 - **跨模块耦合**：不要导入其他模块的 `internal/` 包，跨模块协作请统一通过 `contract/` 与 `kit.Events()` 完成。
 
 运行以下命令一次验证目录规范、权限声明、页面契约与 Go 测试：
@@ -166,5 +167,9 @@ Runa 会先根据 `Depends()` 构建拓扑顺序，再依次推进各阶段：
 go test -race -count=1 ./...
 go vet ./...
 ```
+
+## 扩展阅读
+
+- Runa 微内核：[Runa 官方文档](https://duxweb.github.io/runa/zh-cn/)。
 
 下一步：[数据库与 Oro ORM](/aula/zh-cn/backend/database/) 或 [CLI 与模块测试](/aula/zh-cn/reference/cli-testing/)。

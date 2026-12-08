@@ -56,10 +56,11 @@ aula plugin keygen --out .aula/signing.key
 aula plugin build ./app/shop --version v0.1.0 --key .aula/signing.key
 
 # 交叉编译目标平台产物
-aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/shop-linux-amd64 --key .aula/signing.key
 ```
 
 - 相对路径形式的 `--key` 与 `--out` 均以项目根目录为基准。
+- `--out` 指定精确的产物目录路径（同时生成 `<out>.tar.gz`）；省略时默认输出到 `dist/<name>-<os>-<arch>`（及 `dist/<name>-<os>-<arch>.tar.gz`）。
 - 已存在的私钥和插件归档不会被覆盖。
 - 严禁提交或泄露私钥；对外仅分发生成的 `.pub.json` 公钥文件。
 

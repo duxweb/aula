@@ -36,8 +36,8 @@ func (Order) Define(s *oro.SchemaBuilder) {
 	s.Field("CustomerName").String().Size(128)
 	s.Field("Status").String().Size(32).Default("pending").Index()
 	s.Field("TotalCents").BigInt().Default(0)
-	s.Field("DepartmentID").BigInt().Unsigned().Default(0).Index()
-	s.Field("OwnerID").BigInt().Unsigned().Default(0).Index()
+	s.Field("DepartmentID").UnsignedBigInt().Default(0).Index()
+	s.Field("OwnerID").UnsignedBigInt().Default(0).Index()
 	s.Field("SecretNote").Text().Hidden()
 }
 ```
@@ -96,12 +96,12 @@ func NewOrderService(db *oro.DB) *OrderService {
 	return &OrderService{db: db}
 }
 
-func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.Page[*model.Order], error) {
 	q := s.db.Use[model.Order]()
 	if status != "" {
 		q = q.Where(oro.Field("Status").Eq(status))
 	}
-	return q.OrderByDesc("ID").Paginate(ctx, page, perPage)
+	return q.OrderByDesc("ID").Paginate(perPage).Page(ctx, page)
 }
 
 func (s *OrderService) MarkPaid(ctx context.Context, id uint64) error {
@@ -143,10 +143,10 @@ func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
 | API / 模式 | 行为说明 |
 | :--- | :--- |
 | `db.Use[T]().Create(ctx, &row)` | 插入记录并返回回填主键后的模型 |
-| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | 查询单条记录或返回强类型切片 `[]T` |
+| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | 查询单条记录（`*T`）或返回强类型切片 `([]*T, error)` |
 | `db.Use[T]().Where(...).Update(ctx, oro.Map{...})` | 显式更新指定字段（绝不猜测结构体零值） |
 | `db.Use[T]().Where(...).Delete(ctx)` | 物理删除；启用 `softdelete` 扩展后自动转为软删除 |
-| `Paginate(ctx, page, perPage)` | 标准分页（包含 `COUNT(*)` 总数） |
+| `Paginate(size).Page(ctx, page)` | 标准分页（包含 `COUNT(*)` 总数，返回 `*oro.Page[*T]`） |
 | `SimplePaginate(ctx, page, perPage)` | 跳过 `COUNT(*)`（`LIMIT+1` 探测），适合高吞吐列表 |
 | `CursorPaginate(ctx, cursor, size)` | O(1) 游标分页，适合深翻页与大数据导出 |
 | `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batch)` | 基于 Go `iter.Seq2` 的有界内存流式读取 |
@@ -167,5 +167,9 @@ go run . db:sync --plan
 go run . db:sync
 go test -race -count=1 ./...
 ```
+
+## 扩展阅读
+
+- Oro ORM：[模型定义](https://duxweb.github.io/oro/zh-cn/guides/model-definition/)、[查询构造](https://duxweb.github.io/oro/zh-cn/guides/query/)、[分页](https://duxweb.github.io/oro/zh-cn/guides/pagination/)、[事务](https://duxweb.github.io/oro/zh-cn/guides/transactions/)、[关联关系](https://duxweb.github.io/oro/zh-cn/guides/relations/)与[表结构同步](https://duxweb.github.io/oro/zh-cn/guides/schema-sync/)。
 
 下一步：[后台 API 与 OpenAPI](/aula/zh-cn/backend/admin-api/) 或 [RBAC 与数据权限](/aula/zh-cn/backend/rbac-scope/)。

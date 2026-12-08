@@ -18,8 +18,10 @@ Aula 将 **Runa**（微内核 HTTP/DI 框架）、**Oro**（Go 1.27+ 泛型 ORM�
 ```bash
 git clone https://github.com/duxweb/aula-starter.git my-app
 cd my-app
-go run .
+AULA_INSTALL_TOKEN="$(openssl rand -hex 32)" go run .
 ```
+
+打开浏览器访问 `http://127.0.0.1:8080/install`，输入 `AULA_INSTALL_TOKEN` 即可完成首次数据库与管理员账号初始化。
 
 ### 目录结构
 
@@ -106,23 +108,29 @@ table_prefix = ""
 
 ### 常用环境变量
 
-| 变量名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `AULA_ADDR` | `:8080` | HTTP 监听地址（`host:port`） |
-| `AULA_ROOT` | `.` | 项目根目录，用于定位 `config/`、`storage/` 与 `plugins/` |
-| `AULA_DEV` | `false` | 设为 `true` 时跳过资源/语言缓存，直接读取本地 `pages/` 目录 |
-| `AULA_FRONTEND_DIR` | *（空）* | 使用本地前端构建目录覆盖内嵌 Lumi 外壳 |
-| `AULA_LUMI_CHECK` | *（自动）* | 手动指定 `lumi-check` 可执行文件路径 |
+`aula` 运行时本身只读取少量核心环境变量；其余启动项由 `aula-starter` 模板负责装配：
+
+| 变量名 | 作用域 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `AULA_DEV` | `aula` 运行时 | `false` | 设为 `true` 时跳过资源/语言缓存，直接读取本地 `pages/` 目录 |
+| `AULA_LUMI_CHECK` | `aula` 运行时 | *（自动）* | 手动指定 `lumi-check` 可执行文件路径 |
+| `AULA_ADDR` | `aula-starter` | `:8080` | HTTP 监听地址（`host:port`） |
+| `AULA_ROOT` | `aula-starter` | `.` | 项目根目录，用于定位 `config/`、`storage/` 与 `plugins/` |
+| `AULA_INSTALL_TOKEN` | `aula-starter` | *（空）* | 首次安装向导 `/install` 的保护令牌（生成 `install.lock` 前必需） |
+| `AULA_FRONTEND_DIR` | `aula-starter` | *（空）* | 使用本地前端构建目录覆盖内嵌 Lumi 外壳 |
+| `AULA_FRONTEND_URL` | `aula-starter` | *（空）* | 将 `/admin` 反向代理到本地前端开发服务器 |
 
 ### 默认访问路径
 
-| 路径 | 用途 |
-| :--- | :--- |
-| `/` | 默认欢迎页（任意模块在 `kit.Web()` 注册根路由时自动让位） |
-| `/install` | 首次运行可视化安装向导（生成 `storage/install.lock` 后自动关闭） |
-| `/admin` | 内嵌 Lumi Admin 后台管理界面 |
-| `/api/admin/docs` | 后台 OpenAPI 3.1 交互文档（规范地址 `/api/admin/openapi.json`） |
-| `/api/docs` | 对外 OpenAPI 3.1 文档，安装 `aula.APIOpenAPIConfig()` 后启用（`/api/openapi.json`） |
+仅使用 `aula.New()`（方式二）时，默认仅挂载 `/` 与业务模块注册的路由；`/install`、`/admin` 与 OpenAPI 文档由 `aula-starter`（方式一）默认装配：
+
+| 路径 | 来源 | 用途 |
+| :--- | :--- | :--- |
+| `/` | `aula.New()` / `aula-starter` | 默认欢迎页（任意模块在 `kit.Web()` 注册根路由时自动让位） |
+| `/install` | `aula-starter`（`aula-modules/install`） | 首次运行可视化安装向导（生成 `storage/install.lock` 后自动关闭） |
+| `/admin` | `aula-starter`（`Frontend()`） | 内嵌 Lumi Admin 后台管理界面 |
+| `/api/admin/docs` | `aula-starter`（`OpenAPI()`） | 后台 OpenAPI 3.1 交互文档（规范地址 `/api/admin/openapi.json`） |
+| `/api/docs` | 可选（`aula.APIOpenAPIConfig()`） | 对外 OpenAPI 3.1 文档（`/api/openapi.json`） |
 
 ## 常见问题与验证
 
@@ -133,9 +141,19 @@ table_prefix = ""
 验证服务是否正常响应：
 
 ```bash
-curl -s http://127.0.0.1:8080/hello
+# 方式一（aula-starter）：检查欢迎接口或直接访问 /install
 curl -s -H "Accept: application/json" http://127.0.0.1:8080/
+curl -I http://127.0.0.1:8080/install
+
+# 方式二（上方嵌入 aula.New() 示例）：
+curl -s http://127.0.0.1:8080/hello
 ```
+
+## 扩展阅读
+
+- [Runa](https://duxweb.github.io/runa/zh-cn/) — Go 微内核 HTTP、依赖注入与基础设施框架。
+- [Oro](https://duxweb.github.io/oro/zh-cn/) — 面向 SQLite、MySQL 与 PostgreSQL 的 Go 1.27+ 泛型 ORM。
+- [Lumi](https://duxweb.github.io/lumi/)（[在线演示](https://duxweb.github.io/lumi/demo/)）— 零构建 JSON/JS 后台 UI 运行时。
 
 ## 下一步
 

@@ -1,6 +1,6 @@
 ---
 title: 后台 API 与 OpenAPI
-description: 使用 kit.Admin().Resource 与 aula.TypedList/TypedPost 编写强类型后台接口，通过结构体标签自动校验入参并生成 OpenAPI 3.1 文档。
+description: 使用 kit.Admin().Resource 与 aula.TypedList/TypedPost 编写强类型后台接口，通过 Validate(v *validate.Validator) 校验入参并自动生成 OpenAPI 3.1 文档。
 ---
 
 后台管理接口统一挂载在 `/api/admin` 下，默认受管理员认证与 RBAC 路由权限保护。使用 Aula 的泛型资源辅助函数编写接口，一次声明即可同时驱动入参绑定、参数校验、统一响应封装、RBAC 权限名以及 OpenAPI 3.1 文档生成。
@@ -17,13 +17,14 @@ import (
 
 	"github.com/duxweb/aula"
 	"github.com/duxweb/runa/route"
+	"github.com/duxweb/runa/validate"
 	"shop/internal/service"
 )
 
 type OrderListInput struct {
-	Page    int    `query:"page" default:"1" validate:"min=1"`
-	PerPage int    `query:"per_page" default:"20" validate:"min=1,max=100"`
-	Status  string `query:"status" validate:"omitempty,oneof=pending paid shipped"`
+	Page    int    `query:"page"`
+	PerPage int    `query:"per_page"`
+	Status  string `query:"status"`
 }
 
 type OrderItem struct {
@@ -34,23 +35,37 @@ type OrderItem struct {
 	TotalCents   int64  `json:"total_cents"`
 }
 
+type OrderListMeta struct {
+	Total int64 `json:"total"`
+}
+
 type OrderListOutput struct {
-	Items []OrderItem `json:"items"`
-	Total int64       `json:"total"`
+	Data []OrderItem   `json:"data"`
+	Meta OrderListMeta `json:"meta"`
 }
 
 type OrderIDInput struct {
-	ID uint64 `path:"id" validate:"required,gt=0"`
+	ID uint64 `path:"id" validate:"required"`
 }
 
 type OrderCreateInput struct {
-	CustomerName string `json:"customer_name" validate:"required,min=2,max=128"`
-	TotalCents   int64  `json:"total_cents" validate:"required,gt=0"`
+	CustomerName string `json:"customer_name" validate:"required"`
+	TotalCents   int64  `json:"total_cents" validate:"required"`
+}
+
+// Validate 实现 route.InputValidator，用于运行时入参校验（失败返回 422）。
+func (in *OrderCreateInput) Validate(v *validate.Validator) {
+	v.String("customer_name", in.CustomerName).Required().MinLen(2).MaxLen(128)
+	v.Int64("total_cents", in.TotalCents).Min(1)
 }
 
 type RefundInput struct {
-	ID     uint64 `path:"id" validate:"required,gt=0"`
-	Reason string `json:"reason" validate:"required,max=255"`
+	ID     uint64 `path:"id" validate:"required"`
+	Reason string `json:"reason" validate:"required"`
+}
+
+func (in *RefundInput) Validate(v *validate.Validator) {
+	v.String("reason", in.Reason).Required().MaxLen(255)
 }
 
 type ActionResult struct {
@@ -62,7 +77,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// GET /api/admin/orders -> 权限标识："shop.order.list"
 	aula.TypedList(orders, func(ctx *route.Context, in *OrderListInput) (*OrderListOutput, error) {
-		res, err := svc.List(ctx.Request().Context(), in.Status, in.Page, in.PerPage)
+		res, err := svc.List(ctx.Context(), in.Status, in.Page, in.PerPage)
 		if err != nil {
 			return nil, err
 		}
@@ -76,12 +91,12 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 				TotalCents:   row.TotalCents,
 			})
 		}
-		return &OrderListOutput{Items: items, Total: res.Total}, nil
+		return &OrderListOutput{Data: items, Meta: OrderListMeta{Total: res.Total}}, nil
 	}).Summary("订单列表")
 
 	// GET /api/admin/orders/{id} -> 权限标识："shop.order.show"
 	aula.TypedGet(orders, "show", "/{id}", func(ctx *route.Context, in *OrderIDInput) (*OrderItem, error) {
-		row, err := svc.Get(ctx.Request().Context(), in.ID)
+		row, err := svc.Get(ctx.Context(), in.ID)
 		if err != nil {
 			return nil, ctx.Error(http.StatusNotFound, "order not found")
 		}
@@ -90,7 +105,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// POST /api/admin/orders -> 权限标识："shop.order.create"
 	aula.TypedPost(orders, "create", "", func(ctx *route.Context, in *OrderCreateInput) (*OrderItem, error) {
-		row, err := svc.Create(ctx.Request().Context(), in.CustomerName, in.TotalCents)
+		row, err := svc.Create(ctx.Context(), in.CustomerName, in.TotalCents)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +114,7 @@ func Register(kit *aula.Kit, svc *service.OrderService) {
 
 	// 自定义操作：POST /api/admin/orders/{id}/refund -> 权限标识："shop.order.refund"
 	aula.TypedPost(orders, "refund", "/{id}/refund", func(ctx *route.Context, in *RefundInput) (*ActionResult, error) {
-		if err := svc.Refund(ctx.Request().Context(), in.ID, in.Reason); err != nil {
+		if err := svc.Refund(ctx.Context(), in.ID, in.Reason); err != nil {
 			return nil, err
 		}
 		return &ActionResult{OK: true}, nil
@@ -120,22 +135,20 @@ app := aula.New().
 
 仅在基准压测或由上游网关统一接管访问日志与请求追踪时，才建议关闭 `AccessLog(false)` 或 `RequestID(false)`。
 
-## 统一响应格式与标签
+## 响应格式与入参校验
 
-泛型处理器在执行业务函数前自动调用 `ctx.Input[Input]()`，返回后自动调用 `ctx.RenderOutput(output)`，输出 Runa 统一 JSON 响应结构：
+泛型处理器在执行业务函数前自动调用 `ctx.Input[Input]()`，返回后自动调用 `ctx.RenderOutput(output)`。默认情况下 `ctx.RenderOutput(output)` 会将 `output` 直接序列化为 JSON（若显式配置了 `route.Envelope` 则按信封包装）。对接 Lumi 后台表格时，列表接口建议使用 `{"data": [...], "meta": {"total": 0}}` 结构：
 
 ```json
 {
-  "code": 200,
-  "message": "ok",
-  "data": {
-    "items": [],
+  "data": [],
+  "meta": {
     "total": 0
   }
 }
 ```
 
-当处理器返回 `ctx.Error(http.StatusBadRequest, "invalid status")` 时，框架自动输出对应的 HTTP 状态码与错误响应体。
+当处理器返回 `ctx.Error(http.StatusBadRequest, "invalid status")` 时，框架自动输出对应的 HTTP 状态码与 JSON 错误响应。
 
 ### 核心 API 与入参标签
 
@@ -148,14 +161,15 @@ app := aula.New().
 | `` `query:"name"` `` | 绑定 URL 查询参数 |
 | `` `path:"id"` `` | 绑定 URL 路径参数（如 `/{id}`） |
 | `` `json:"field"` `` | 绑定 JSON 请求体字段并定义响应字段名 |
-| `` `validate:"required,min=1"` `` | 进入处理器前自动校验入参（校验失败返回 `422`） |
+| `` `validate:"required"` `` / `` `required:"true"` `` | 仅用于标记 OpenAPI 必填字段元数据，不执行运行时校验 |
+| `Validate(v *validate.Validator)` | 实现 `route.InputValidator`，在进入处理器前执行运行时校验（失败返回 `422`） |
 | `app.AccessLog(bool)` / `app.RequestID(bool)` | 控制默认访问日志中间件与 `X-Request-Id` 注入中间件的开关 |
 | `app.OpenAPI(...)` / `aula.OpenAPIConfig(...)` | 在 `/api/admin/openapi.json` 输出 OpenAPI 3.1，并在 `/api/admin/docs` 提供 Scalar 界面 |
 
 ## 常见误区与验证
 
 - **遗漏 `.Summary(...)` 或 Schema**：后台 OpenAPI 契约测试要求每条管理端路由都声明 `.Summary(...)` 与类型化 Schema（使用 `Typed*` 函数会自动附加 `route.TypedSchema[In, Out]()`）。
-- **自定义操作缺少翻译键**：除 `list`、`show`、`create`、`edit`、`delete` 外的自定义动作必须声明 `.Meta("labelKey", "<module>.action.<name>")`（只读辅助下拉接口可使用 `.SkipPermission()`），否则 `aulatest.InspectPermissions` 会报错。
+- **自定义操作缺少翻译键**：框架内置 12 个 `aula.StandardAction`（`list`、`show`、`create`、`edit`、`store`、`delete`、`batch`、`restore`、`destroy`、`export`、`import`、`access`）并自带多语言标签；其余自定义动作必须声明 `.Meta("labelKey", "<module>.action.<name>")`（只读辅助下拉接口可使用 `.SkipPermission()`），否则 `aulatest.InspectPermissions` 会报错。
 - **对外接口请使用 `kit.API()`**：面向前端站点、小程序、App 或第三方 Webhook 的接口不要挂在 `kit.Admin()` 下，详见[对外 API 与统计引擎](/aula/zh-cn/advanced/api-stats/)。
 
 验证 OpenAPI 文档与路由契约：
@@ -164,5 +178,9 @@ app := aula.New().
 go test -race -count=1 ./...
 curl -s http://localhost:8080/api/admin/openapi.json | head -n 40
 ```
+
+## 扩展阅读
+
+- Runa 路由：[路由上下文、入参绑定与响应输出](https://duxweb.github.io/runa/zh-cn/routing/context/)。
 
 下一步：[RBAC 与数据权限](/aula/zh-cn/backend/rbac-scope/) 或 [后台元数据与导航](/aula/zh-cn/backend/admin-meta/)。

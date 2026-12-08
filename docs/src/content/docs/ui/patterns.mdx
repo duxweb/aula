@@ -234,7 +234,7 @@ Use `"variant": "image"` for image previews and `"variant": "file"` for document
 
 ## Stats Cards and Chart Overview
 
-Combine `Query`, `DashboardPage`, `DashboardCard`, `MetricCard`, and `BarChart` to build a zero-JS KPI overview backed by your Go stats endpoint (see [Open API and Stats](/aula/advanced/api-stats/)):
+Combine `Query`, `DashboardPage`, `DashboardCard`, `MetricCard`, and `BarChart` to build a zero-JS KPI overview backed by your Go stats endpoint (see [Public API & Stats](/aula/advanced/api-stats/)):
 
 ```json
 {
@@ -296,6 +296,7 @@ Modules contribute settings cards to the shared System Settings page (`SettingsP
 
 ```json
 {
+  "children": ["site"],
   "elements": {
     "site": {
       "type": "SettingsForm",
@@ -353,3 +354,8 @@ Aula dynamically assembles all registered sections per request via `kit.Transfor
 - **Use `chips` for small enum filters**: In `filterFields`, enums with ≤ 6 options should use `"widget": "chips"` instead of `"widget": "select"`.
 - **Keep `IconPicker` and `ColorSwatches` full-width**: Place them on separate rows so the custom swatch button never wraps onto an orphan line.
 - **Validate every spec**: Run `npx -y @duxweb/lumi-check pages/<file>.json --kind spec --json` and `go test -race -count=1 ./...` after edits.
+
+## Extended Reading
+
+- [Lumi Documentation](https://duxweb.github.io/lumi/) — full Catalog component schemas and action engine reference.
+- [Lumi Live Demo](https://duxweb.github.io/lumi/demo/) — live interactive component and page showcase.

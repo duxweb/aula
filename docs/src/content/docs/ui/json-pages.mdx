@@ -15,12 +15,13 @@ Traditional Go + SPA admin stacks force every backend change through a frontend 
 
 ## How Aula Resolves Module Assets
 
-Each module embeds its own `pages/` and `locales/` directories and registers them in `Register(kit *aula.Kit)`:
+Each module embeds its own `pages/`, `locales/`, `settings/`, and `ext/` directories via Go `embed.FS` and registers them in `Register(ctx context.Context, kit *aula.Kit)`:
 
 ```go
 package billing
 
 import (
+    "context"
     "embed"
 
     "github.com/duxweb/aula"
@@ -29,11 +30,11 @@ import (
 //go:embed pages locales
 var assets embed.FS
 
-func (m *Module) Register(kit *aula.Kit) error {
+func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
     if err := kit.Pages().Add(aula.PageRoute{
         Name:     "billing.invoice.list",
         Path:     "/billing/invoices",
-        Spec:     "pages/invoices.json",
+        Page:     "pages/invoices.json",
         Title:    "Invoices",
         TitleKey: "billing.page.invoices.title",
     }); err != nil {
@@ -43,9 +44,9 @@ func (m *Module) Register(kit *aula.Kit) error {
 }
 ```
 
-At runtime, Aula serves:
+At runtime, Aula serves embedded module assets directly from the Go binary (`kit.Assets(assets)`):
 
-- **Page specs**: `/admin/assets/<module>/pages/<file>.json` (can be overridden by placing a file at `public/admin/assets/<module>/pages/<file>.json`).
+- **Page specs**: `/admin/assets/<module>/pages/<file>.json` — served directly from the module's `embed.FS`. `public/admin/assets/<module>/...` is **never required**; it is strictly an optional host-side override when `FrontendConfig.Public` is configured.
 - **Merged translations**: `/admin/i18n/<locale>` merges `locales/<locale>.json` from every loaded module and supports ETag revalidation.
 - **Permission-filtered manifest**: `/admin/manifest.json` returns routes and menus filtered by the signed-in administrator's permissions.
 
@@ -392,11 +393,11 @@ Lumi provides **141 built-in components** (omitting the `Lumi` prefix in JSON) a
 
 | Category | Representative Components |
 | :--- | :--- |
-| **Page Shells & Layout (20)** | `Page`, `PageHeader`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `Fragment` |
-| **Form Inputs & Pickers (44)** | `Input`, `Textarea`, `NumberInput`, `DatePicker`, `DateTimePicker`, `DateRangePicker`, `Select`, `MultiSelect`, `Switch`, `Segmented`, `RadioGroup`, `TagsInput`, `TreeSelect`, `Cascader`, `Upload`, `AvatarPicker`, `IconPicker`, `ColorSwatches`, `Repeater`, `RichText`, `Markdown`, `CodeEditor`, `Form`, `FormField`, `FilterBar` |
-| **Data Display & Charts (38)** | `Table`, `DataGrid`, `DescriptionList`, `Pagination`, `Timeline`, `AuditLog`, `MetricCard`, `StatStrip`, `DashboardCard`, `Chart`, `BarChart`, `MatrixChart`, `Heatmap`, `Badge`, `Tag`, `Avatar`, `Progress`, `Image`, `CodeBlock` |
-| **Overlays & Feedback (15)** | `Button`, `Dialog`, `Drawer`, `Popover`, `Popconfirm`, `Tooltip`, `Alert`, `Empty`, `EmptyState`, `Skeleton`, `Spinner`, `Breadcrumb`, `Stepper` |
-| **Data, Access & AI (16)** | `Query`, `CanAccess`, `AgentSession`, `ChatThread`, `PromptInput`, `ChatMessage`, `ToolCall`, `Approval`, `AgentPlan`, `ChangeDiff`, `AssistantContext` |
+| **Page Shells & Layout** | `Page`, `PageHeader`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `Fragment` |
+| **Form Inputs & Pickers** | `Input`, `Textarea`, `NumberInput`, `DatePicker`, `DateTimePicker`, `DateRangePicker`, `Select`, `MultiSelect`, `Switch`, `Segmented`, `RadioGroup`, `TagsInput`, `TreeSelect`, `Cascader`, `Upload`, `AvatarPicker`, `IconPicker`, `ColorSwatches`, `Repeater`, `RichText`, `Markdown`, `CodeEditor`, `Form`, `FormField`, `FilterBar` |
+| **Data Display & Charts** | `Table`, `DataGrid`, `DescriptionList`, `Pagination`, `Timeline`, `AuditLog`, `MetricCard`, `StatStrip`, `DashboardCard`, `Chart`, `BarChart`, `MatrixChart`, `Heatmap`, `Badge`, `Tag`, `Avatar`, `Progress`, `Image`, `CodeBlock` |
+| **Overlays & Feedback** | `Button`, `Dialog`, `Drawer`, `Popover`, `Popconfirm`, `Tooltip`, `Alert`, `Empty`, `EmptyState`, `Skeleton`, `Spinner`, `Breadcrumb`, `Stepper` |
+| **Data, Access & AI** | `Query`, `CanAccess`, `AgentSession`, `ChatThread`, `PromptInput`, `ChatMessage`, `ToolCall`, `Approval`, `AgentPlan`, `ChangeDiff`, `AssistantContext` |
 
 | Action Group | Exact Action Names | Common Usage |
 | :--- | :--- | :--- |
@@ -428,7 +429,10 @@ In your Go module tests, call `aulatest.CheckModule` (which invokes `aulatest.Ch
 
 ```go
 func TestModulePages(t *testing.T) {
-    aulatest.CheckModule(t, New(), aulatest.Options{Module: "billing"})
+    aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{
+        Module: "invoices",
+        Kit:    app.Kit(),
+    })
 }
 ```
 
@@ -440,5 +444,10 @@ See [CLI and Testing](/aula/reference/cli-testing/) for full `aulatest` options.
 - **Falling back to plain `Input`**: Always use native Catalog pickers (`DatePicker`, `NumberInput`, `TagsInput`, `TreeSelect`, `Cascader`, `Switch`, `Upload`, `Repeater`) instead of plain text inputs.
 - **Unbound custom child controls**: When a `FormField` wraps a child control like `NumberInput` or `Upload`, bind `{ "$bindState": "/values/<field>" }` on the child control.
 - **Forgetting `invalidate`**: After a custom `request` action mutates server state, chain `{ "action": "invalidate", "params": { "resource": "<name>" } }` so the `ListPage` refreshes immediately.
+
+## Extended Reading
+
+- [Lumi Documentation](https://duxweb.github.io/lumi/) — full JSON Spec schema, 141-component Catalog, and 24-action reference.
+- [Lumi Live Demo](https://duxweb.github.io/lumi/demo/) — interactive preview of Lumi Admin pages and components.
 
 Next: explore ready-to-copy recipes in [UI Patterns](/aula/ui/patterns/) or learn when to drop down to JavaScript in [JS Extensions](/aula/ui/js-extensions/).

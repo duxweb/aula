@@ -234,7 +234,7 @@ Aula 已在 `/admin/config.json` 中将默认上传通道对接至 `kit.Storage(
 
 ## 统计卡片与图表概览页
 
-组合 `Query`、`DashboardPage`、`DashboardCard`、`MetricCard` 与 `BarChart`，可零 JS 构建对接后端统计接口（见 [Open API 与统计](/aula/zh-cn/advanced/api-stats/)）的数据看板：
+组合 `Query`、`DashboardPage`、`DashboardCard`、`MetricCard` 与 `BarChart`，可零 JS 构建对接后端统计接口（见 [开放 API 与多维统计](/aula/zh-cn/advanced/api-stats/)）的数据看板：
 
 ```json
 {
@@ -296,6 +296,7 @@ Aula 已在 `/admin/config.json` 中将默认上传通道对接至 `kit.Storage(
 
 ```json
 {
+  "children": ["site"],
   "elements": {
     "site": {
       "type": "SettingsForm",
@@ -353,3 +354,8 @@ Aula 会在每次请求 `pages/settings.json` 时通过 `kit.TransformPage` 按�
 - **小枚举筛选优先用 `chips`**：`filterFields` 中选项数 ≤ 6 的枚举应使用 `"widget": "chips"`，而非 `"widget": "select"`。
 - **图标与色板独占整行**：`IconPicker` 与 `ColorSwatches` 需分行放置，避免自定义色块按钮换行错位。
 - **变更后务必校验**：运行 `npx -y @duxweb/lumi-check pages/<file>.json --kind spec --json` 与 `go test -race -count=1 ./...`。
+
+## 延伸阅读
+
+- [Lumi 文档](https://duxweb.github.io/lumi/) — 完整 Catalog 组件 Schema 与动作引擎参考。
+- [Lumi 在线演示](https://duxweb.github.io/lumi/demo/) — 交互式预览 Lumi 组件与页面效果。

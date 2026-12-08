@@ -1,9 +1,9 @@
 ---
 title: 内置后台 AI 智能体与 MCP
-description: 使用 kit.RegisterTool 注册受 RBAC 保护的业务工具、配置人工审批流、扩展 @mention 上下文并集成知识库 RAG 与 Streamable HTTP MCP。
+description: 使用 kit.RegisterTool 注册受 RBAC 保护的业务工具、配置人工审批流、扩展 @mention 上下文，并接入出站 MCP 服务器与外部 AI API 网关。
 ---
 
-Aula 通过官方 `ai` 与 `knowledge` 模块，将企业级后台 AI 助手与 Streamable HTTP MCP 服务原生嵌入应用。业务模块无需另起一套聊天后端，直接在 `aula.Kit` 上注册类型化工具、审批策略与 `@mention` 引用源，即可自动继承当前管理员的 RBAC 权限与审计日志。
+Aula 通过官方 `ai` 与 `knowledge` 模块，将企业级后台 AI 助手、出站 MCP 客户端与外部 AI API 网关原生嵌入应用。业务模块无需另起一套聊天后端，直接在 `aula.Kit` 上注册类型化工具、审批策略与 `@mention` 引用源，即可自动继承当前管理员的 RBAC 权限与审计日志。
 
 ## 注册自定义业务工具
 
@@ -20,8 +20,8 @@ import (
 )
 
 type RefundInput struct {
-	OrderID uint64 `json:"order_id" description:"需要退款的订单 ID"`
-	Reason  string `json:"reason" description:"写入审计日志的退款原因"`
+	OrderID uint64 `json:"order_id" jsonschema:"required,description=需要退款的订单 ID"`
+	Reason  string `json:"reason" jsonschema:"description=写入审计日志的退款原因"`
 }
 
 type RefundOutput struct {
@@ -96,21 +96,29 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 - `AddAssistantMention` 底层监听 `aula.AssistantMentionsEvent`（`"aula.assistant.mentions"`），因此源码模块与进程插件均可无缝扩展 `@` 选择器。
 - 若当前管理员不具备 `Permission`，对应标签页会自动隐藏；选中记录会以 `<value>:<recordId>` 形式注入对话上下文。
 
-## 知识库（RAG）与 MCP 服务
+## 知识库、出站 MCP 与外部 API
 
 ### 知识库（`knowledge` 模块）
 
 - **多模型协议与向量后端**：基于 Eino 支持 OpenAI 兼容、Anthropic 与 Gemini 协议（`ai.model.drivers`）。默认 `database` 向量驱动在 **PostgreSQL** 上使用 `pgvector`（HNSW 索引），在 **SQLite / MySQL** 上以 BLOB 存储并在 Go 侧计算余弦相似度。
 - **文档解析与入库**：单文件上限 **20 MiB**；纯文本、Markdown 与 Office Open XML 开箱即用，PDF（`pdftotext`）与图片 OCR（`tesseract`）已预装于官方 Starter Dockerfile。
-- **统一检索工具**：`knowledge.search` 作为受权限保护的只读工具，同时供后台 AI 助手与 MCP 客户端调用。
+- **统一检索工具**：`knowledge.search` 作为受权限保护的只读工具，可供后台 AI 助手与已授权智能体调用。
 
-### Streamable HTTP MCP（`/api/mcp/ai`）
+### 出站 MCP 服务器（`/ai/mcp-servers`）
 
-在后台 **AI** 菜单中创建 MCP Token：
+在后台 **AI → MCP 服务器**（`/ai/mcp-servers`）中接入外部 MCP 服务：
 
-- 明文 Token **仅展示一次**，服务端仅存哈希并绑定至创建它的管理员账号。
-- 默认仅暴露已授权的**只读工具**；显式开启 `allow_write` 后可开放普通写操作（由 MCP 客户端确认流程把关），**破坏性工具绝不通过 MCP 暴露**。
-- 每次请求都会重新校验权限、吊销状态与有效期，并以所属管理员身份写入审计日志。
+- 支持 **`streamable_http`** 与 **`sse`** 两种传输协议，并加密存储自定义请求头。
+- 自动同步远端工具目录，并将同步的工具标记为 **`read`** 或 **`write`**。
+- 同步后的 MCP 工具按**智能体粒度**单独授权，统一纳入审批策略与调用审计。
+
+### 外部 API 密钥（`/ai/api-keys`）
+
+在后台 **AI → API 密钥**（`/ai/api-keys`）中向外部应用与 SDK 开放模型与智能体能力：
+
+- **OpenAI 兼容接口**：`GET /api/v1/models`、`POST /api/v1/chat/completions` 与 `POST /api/v1/embeddings`。
+- **原生流式智能体接口**：`POST /api/ai/v1/chat` 与 `/api/ai/v1/sessions`。
+- **细粒度管控**：支持 `openai`、`chat`、`embeddings` 作用域（scopes）、按密钥 RPM 限流以及原子化的每日/总 Token 配额。
 
 ## 核心 API 与端点速查表
 
@@ -122,8 +130,10 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 | `kit.AddAssistantMention(m)` | 注册远程搜索（`Source`）或静态选项（`Options`）`@mention` 标签页 |
 | `kit.CollectAssistantMentions(ctx, can)` | 聚合、按权限过滤、去重并排序所有模块的 `@mention` 标签页 |
 | `admin.api.{list,get,write,delete}` | 内置受 RBAC 保护的后台 API 通用工具 |
-| `knowledge.search` | 内置只读 RAG 检索工具（助手与 MCP 共用） |
-| `POST /api/mcp/ai` | 基于管理员绑定 Token 鉴权的 Streamable HTTP MCP 端点 |
+| `knowledge.search` | 内置只读 RAG 检索工具（供后台助手与已授权智能体调用） |
+| `/ai/mcp-servers` | 出站 MCP 服务器管理页（`streamable_http` / `sse`、加密请求头、按智能体授权） |
+| `/api/v1/{models,chat/completions,embeddings}` | 由 `/ai/api-keys` 鉴权的 OpenAI 兼容外部接口 |
+| `/api/ai/v1/{chat,sessions}` | 由 `/ai/api-keys` 鉴权的原生流式智能体与会话接口 |
 
 ## 常见陷阱与验证命令
 
@@ -136,5 +146,9 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 ```sh
 go test -race -run 'TestAdminAPI|TestAssistantMention|TestTool' ./...
 ```
+
+## 延伸阅读
+
+- [Runa AI 工具系统](https://duxweb.github.io/runa/zh-cn/capabilities/ai-tool/) — `tool.Define`、`jsonschema` 标签、`crudtool` 与工具注册执行机制。
 
 相关文档：[AI 辅助开发与官方 Skills](/aula/zh-cn/advanced/ai-dev/)、[官方模块目录](/aula/zh-cn/reference/modules/)、[签名进程插件](/aula/zh-cn/advanced/plugins/)。

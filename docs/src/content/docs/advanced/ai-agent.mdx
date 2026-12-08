@@ -1,9 +1,9 @@
 ---
 title: Embedded AI Agent & MCP
-description: Register RBAC-enforced business tools with kit.RegisterTool, enforce human-in-the-loop approvals, add @mention providers, and integrate RAG & MCP.
+description: Register RBAC-enforced business tools with kit.RegisterTool, enforce human-in-the-loop approvals, add @mention providers, and connect outbound MCP servers and external AI APIs.
 ---
 
-Aula embeds an enterprise AI assistant and Streamable HTTP MCP server directly into your admin application (via the official `ai` and `knowledge` modules). Rather than building a separate chatbot backend, Go modules register typed tools, approval rules, and `@mention` context providers directly on `aula.Kit`—inheriting the signed-in administrator's RBAC permissions and audit trail automatically.
+Aula embeds an enterprise AI assistant, outbound MCP client, and external AI gateway directly into your admin application (via the official `ai` and `knowledge` modules). Rather than building a separate chatbot backend, Go modules register typed tools, approval rules, and `@mention` context providers directly on `aula.Kit`—inheriting the signed-in administrator's RBAC permissions and audit trail automatically.
 
 ## Registering Custom Business Tools
 
@@ -20,8 +20,8 @@ import (
 )
 
 type RefundInput struct {
-	OrderID uint64 `json:"order_id" description:"Order ID to refund"`
-	Reason  string `json:"reason" description:"Refund reason shown in audit log"`
+	OrderID uint64 `json:"order_id" jsonschema:"required,description=Order ID to refund"`
+	Reason  string `json:"reason" jsonschema:"description=Refund reason shown in audit log"`
 }
 
 type RefundOutput struct {
@@ -96,21 +96,29 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 - `AddAssistantMention` subscribes to `aula.AssistantMentionsEvent` (`"aula.assistant.mentions"`), so both in-process modules and out-of-process plugins contribute tabs through the same contract.
 - Tabs are automatically hidden if the signed-in admin lacks `Permission`, and selected records arrive in chat context as `<value>:<recordId>`.
 
-## RAG Knowledge Base & MCP Server
+## RAG, Outbound MCP & External APIs
 
 ### Knowledge Base (`knowledge` Module)
 
 - **Model & Vector Drivers**: Supports OpenAI-compatible, Anthropic, and Gemini chat/embedding protocols via Eino (`ai.model.drivers`). The default `database` vector driver uses **PostgreSQL `pgvector` (HNSW)** or **SQLite / MySQL** (BLOB + Go cosine similarity).
 - **Document Ingestion**: Upload cap is **20 MiB**. Plain text, Markdown, and Office Open XML work out of the box; PDF (`pdftotext`) and image OCR (`tesseract`) are pre-installed in the official Starter Dockerfile.
-- **Unified Search Tool**: `knowledge.search` is registered as a permission-checked read-only tool available to both the admin assistant and MCP clients.
+- **Unified Search Tool**: `knowledge.search` is registered as a permission-checked read-only tool available to authorized agents and the admin assistant.
 
-### Streamable HTTP MCP (`/api/mcp/ai`)
+### Outbound MCP Servers (`/ai/mcp-servers`)
 
-Create MCP tokens from the admin **AI** menu:
+Connect your Aula agents to external MCP servers from **AI -> MCP Servers** (`/ai/mcp-servers`):
 
-- Plaintext tokens are **shown once** and stored hashed, bound to the creating administrator.
-- Tokens expose authorized **read-only tools** by default. Enabling `allow_write` exposes standard write tools (gated by MCP client confirmation); **destructive tools are never exposed via MCP**.
-- Every MCP request re-validates permissions, revocation status, and expiration, and writes to the admin audit log.
+- Supports **`streamable_http`** and **`sse`** transports with encrypted custom request headers (using the module's AI encryption key).
+- Syncs remote tool catalogs automatically and classifies synced tools as **`read`** or **`write`**.
+- Synced MCP tools are authorized **per agent**, inheriting approval policies and audit logging.
+
+### External API Keys (`/ai/api-keys`)
+
+Expose Aula models and agents to external apps and SDKs from **AI -> API Keys** (`/ai/api-keys`):
+
+- **OpenAI-compatible endpoints**: `GET /api/v1/models`, `POST /api/v1/chat/completions`, and `POST /api/v1/embeddings`.
+- **Native streaming agent endpoints**: `POST /api/ai/v1/chat` and `/api/ai/v1/sessions`.
+- **Fine-grained controls**: Keys support `openai`, `chat`, and `embeddings` scopes, per-key RPM rate limits, and atomic daily/total token quotas.
 
 ## Key API Reference
 
@@ -122,8 +130,10 @@ Create MCP tokens from the admin **AI** menu:
 | `kit.AddAssistantMention(m)` | Registers a server-searched (`Source`) or static (`Options`) `@mention` tab |
 | `kit.CollectAssistantMentions(ctx, can)` | Collects, permission-filters, deduplicates, and sorts all module `@mention` tabs |
 | `admin.api.{list,get,write,delete}` | Built-in RBAC-enforced back-office API tools |
-| `knowledge.search` | Built-in read-only RAG retrieval tool for Assistant & MCP |
-| `POST /api/mcp/ai` | Streamable HTTP MCP endpoint authenticated by admin-bound MCP tokens |
+| `knowledge.search` | Built-in read-only RAG retrieval tool for authorized agents |
+| `/ai/mcp-servers` | Admin UI for outbound MCP servers (`streamable_http` / `sse`, encrypted headers, per-agent tool grants) |
+| `/api/v1/{models,chat/completions,embeddings}` | OpenAI-compatible external endpoints authenticated by `/ai/api-keys` |
+| `/api/ai/v1/{chat,sessions}` | Native streaming agent & session endpoints authenticated by `/ai/api-keys` |
 
 ## Common Pitfalls & Verification
 
@@ -136,5 +146,9 @@ Verify tool registration, approval matching, and `@mention` collection:
 ```sh
 go test -race -run 'TestAdminAPI|TestAssistantMention|TestTool' ./...
 ```
+
+## Extended Reading
+
+- [Runa AI Tools](https://duxweb.github.io/runa/capabilities/ai-tool/) — `tool.Define`, `jsonschema` struct tags, `crudtool`, and registry execution rules.
 
 Related guides: [AI-Assisted Development](/aula/advanced/ai-dev/), [Official Modules](/aula/reference/modules/), [Process Plugins](/aula/advanced/plugins/).

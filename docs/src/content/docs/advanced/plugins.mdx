@@ -56,10 +56,11 @@ aula plugin keygen --out .aula/signing.key
 aula plugin build ./app/shop --version v0.1.0 --key .aula/signing.key
 
 # Cross-compile for a Linux deployment target
-aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/shop-linux-amd64 --key .aula/signing.key
 ```
 
 - Relative `--key` and `--out` paths resolve against the project root.
+- `--out` specifies the exact package directory (producing `<out>.tar.gz`); omit it to use the default `dist/<name>-<os>-<arch>` (and `dist/<name>-<os>-<arch>.tar.gz`).
 - Existing private keys and plugin archives are never overwritten.
 - Never commit or distribute the private key; distribute only the generated `.pub.json` public key file.
 

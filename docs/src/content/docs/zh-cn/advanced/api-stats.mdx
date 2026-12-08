@@ -20,10 +20,9 @@ package articles
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/duxweb/aula"
-	authmiddleware "github.com/duxweb/runa/middleware/auth"
+	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/route"
 )
 
@@ -33,7 +32,7 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 	// 受统一 HMAC-SHA256 应用签名与路由树 ACL 保护，并自动记录统计。
 	api.Get("/articles", func(ctx *route.Context) error {
 		app, _ := aula.APIAppFrom(ctx.Context())
-		return ctx.JSON(http.StatusOK, map[string]any{
+		return ctx.JSON(map[string]any{
 			"app_key": app.AppKey,
 			"items":   []string{},
 		})
@@ -192,5 +191,9 @@ points, err := kit.Stats().Query(ctx, aula.StatQuery{
 ```sh
 go test -race -run 'TestAPI|TestStats' ./...
 ```
+
+## 延伸阅读
+
+- [Runa 路由与上下文](https://duxweb.github.io/runa/zh-cn/routing/context/) — `route.Context` 请求读取、响应输出与中间件编排参考。
 
 相关文档：[管理端 API 与资源](/aula/zh-cn/backend/admin-api/)、[权限与数据范围](/aula/zh-cn/backend/rbac-scope/)、[官方模块目录](/aula/zh-cn/reference/modules/)。

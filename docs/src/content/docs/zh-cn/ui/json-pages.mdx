@@ -15,12 +15,13 @@ Aula 直接解析每个 Go 模块内嵌的声明式 **Lumi JSON Spec**（`pages/
 
 ## 模块资源与多语言解析
 
-每个模块内嵌自身的 `pages/` 与 `locales/` 目录，并在 `Register(kit *aula.Kit)` 中注册：
+每个模块通过 Go `embed.FS` 内嵌自身的 `pages/`、`locales/`、`settings/` 与 `ext/` 目录，并在 `Register(ctx context.Context, kit *aula.Kit)` 中注册：
 
 ```go
 package billing
 
 import (
+    "context"
     "embed"
 
     "github.com/duxweb/aula"
@@ -29,11 +30,11 @@ import (
 //go:embed pages locales
 var assets embed.FS
 
-func (m *Module) Register(kit *aula.Kit) error {
+func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
     if err := kit.Pages().Add(aula.PageRoute{
         Name:     "billing.invoice.list",
         Path:     "/billing/invoices",
-        Spec:     "pages/invoices.json",
+        Page:     "pages/invoices.json",
         Title:    "账单列表",
         TitleKey: "billing.page.invoices.title",
     }); err != nil {
@@ -43,9 +44,9 @@ func (m *Module) Register(kit *aula.Kit) error {
 }
 ```
 
-运行时，Aula 自动提供以下端点：
+运行时，Aula 直接从 Go 二进制内嵌的 `kit.Assets(assets)` 提供以下端点：
 
-- **页面 Spec**：`/admin/assets/<module>/pages/<file>.json`（可在 starter 的 `public/admin/assets/<module>/pages/<file>.json` 放置同名文件进行运行时覆盖）。
+- **页面 Spec**：`/admin/assets/<module>/pages/<file>.json` — 直接读取模块内嵌的 `embed.FS`。无需在宿主项目中创建 `public/admin/assets/<module>/...`；该目录仅在配置了 `FrontendConfig.Public` 时作为可选的宿主侧运行时覆盖。
 - **合并翻译表**：`/admin/i18n/<locale>` 自动汇总所有已加载模块的 `locales/<locale>.json`，并支持 ETag 协商缓存。
 - **按权限裁剪的清单**：`/admin/manifest.json` 仅返回当前登录管理员有权限访问的路由与菜单。
 
@@ -392,11 +393,11 @@ Lumi 内置 **141 个组件**（JSON 中省略 `Lumi` 前缀）与 **24 个强�
 
 | 分类 | 代表组件 |
 | :--- | :--- |
-| **页面壳层与布局（20）** | `Page`、`PageHeader`、`ListPage`、`FormPage`、`DetailPage`、`DashboardPage`、`SettingsPage`、`SettingsForm`、`Card`、`Stack`、`Grid`、`Tabs`、`Accordion`、`Fragment` |
-| **表单输入与选择器（44）** | `Input`、`Textarea`、`NumberInput`、`DatePicker`、`DateTimePicker`、`DateRangePicker`、`Select`、`MultiSelect`、`Switch`、`Segmented`、`RadioGroup`、`TagsInput`、`TreeSelect`、`Cascader`、`Upload`、`AvatarPicker`、`IconPicker`、`ColorSwatches`、`Repeater`、`RichText`、`Markdown`、`CodeEditor`、`Form`、`FormField`、`FilterBar` |
-| **数据展示与图表（38）** | `Table`、`DataGrid`、`DescriptionList`、`Pagination`、`Timeline`、`AuditLog`、`MetricCard`、`StatStrip`、`DashboardCard`、`Chart`、`BarChart`、`MatrixChart`、`Heatmap`、`Badge`、`Tag`、`Avatar`、`Progress`、`Image`、`CodeBlock` |
-| **弹层、导航与反馈（15）** | `Button`、`Dialog`、`Drawer`、`Popover`、`Popconfirm`、`Tooltip`、`Alert`、`Empty`、`EmptyState`、`Skeleton`、`Spinner`、`Breadcrumb`、`Stepper` |
-| **数据、权限与 AI（16）** | `Query`、`CanAccess`、`AgentSession`、`ChatThread`、`PromptInput`、`ChatMessage`、`ToolCall`、`Approval`、`AgentPlan`、`ChangeDiff`、`AssistantContext` |
+| **页面壳层与布局** | `Page`、`PageHeader`、`ListPage`、`FormPage`、`DetailPage`、`DashboardPage`、`SettingsPage`、`SettingsForm`、`Card`、`Stack`、`Grid`、`Tabs`、`Accordion`、`Fragment` |
+| **表单输入与选择器** | `Input`、`Textarea`、`NumberInput`、`DatePicker`、`DateTimePicker`、`DateRangePicker`、`Select`、`MultiSelect`、`Switch`、`Segmented`、`RadioGroup`、`TagsInput`、`TreeSelect`、`Cascader`、`Upload`、`AvatarPicker`、`IconPicker`、`ColorSwatches`、`Repeater`、`RichText`、`Markdown`、`CodeEditor`、`Form`、`FormField`、`FilterBar` |
+| **数据展示与图表** | `Table`、`DataGrid`、`DescriptionList`、`Pagination`、`Timeline`、`AuditLog`、`MetricCard`、`StatStrip`、`DashboardCard`、`Chart`、`BarChart`、`MatrixChart`、`Heatmap`、`Badge`、`Tag`、`Avatar`、`Progress`、`Image`、`CodeBlock` |
+| **弹层、导航与反馈** | `Button`、`Dialog`、`Drawer`、`Popover`、`Popconfirm`、`Tooltip`、`Alert`、`Empty`、`EmptyState`、`Skeleton`、`Spinner`、`Breadcrumb`、`Stepper` |
+| **数据、权限与 AI** | `Query`、`CanAccess`、`AgentSession`、`ChatThread`、`PromptInput`、`ChatMessage`、`ToolCall`、`Approval`、`AgentPlan`、`ChangeDiff`、`AssistantContext` |
 
 | 动作分组 | 准确动作名 | 典型用途 |
 | :--- | :--- | :--- |
@@ -428,7 +429,10 @@ npx -y @duxweb/lumi-check pages/api-apps.json --kind spec --json
 
 ```go
 func TestModulePages(t *testing.T) {
-    aulatest.CheckModule(t, New(), aulatest.Options{Module: "billing"})
+    aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{
+        Module: "invoices",
+        Kit:    app.Kit(),
+    })
 }
 ```
 
@@ -440,5 +444,10 @@ func TestModulePages(t *testing.T) {
 - **退回纯文本 `Input`**：日期、数字、标签数组、树多选、级联选择、开关、上传和明细表必须使用对应的原生 Catalog 组件（`DatePicker`、`NumberInput`、`TagsInput`、`TreeSelect`、`Cascader`、`Switch`、`Upload`、`Repeater`）。
 - **自定义子控件漏写绑定**：当 `FormField` 包裹 `NumberInput`、`Upload` 等子控件时，务必在子控件上声明 `value: { "$bindState": "/values/<field>" }`。
 - **自定义请求后忘记刷新**：通过 `request` 修改后端数据后，链式追加 `{ "action": "invalidate", "params": { "resource": "<name>" } }`，列表会自动重新拉取。
+
+## 延伸阅读
+
+- [Lumi 文档](https://duxweb.github.io/lumi/) — 完整 JSON Spec 规范、141 个内置组件与 24 个动作参考。
+- [Lumi 在线演示](https://duxweb.github.io/lumi/demo/) — 交互式体验 Lumi Admin 页面与组件效果。
 
 下一步：查看可直接复用的常见模式 [UI 常见模式](/aula/zh-cn/ui/patterns/)，或了解何时降级到 JS 页面 [JS 扩展与自定义前端](/aula/zh-cn/ui/js-extensions/)。
