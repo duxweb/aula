@@ -10,9 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/duxweb/runa/ai/tool"
@@ -260,72 +258,9 @@ type adminRouteApproval bool
 
 func (adminRouteApproval) ServeHTTP(http.ResponseWriter, *http.Request) {}
 
-type approvalMuxCache struct {
-	mu       sync.RWMutex
-	built    bool
-	count    int
-	first    *route.Route
-	last     *route.Route
-	mux      *http.ServeMux
-	fallback *http.ServeMux
-}
-
 func (kit *Kit) approvalMatchMux() (*http.ServeMux, *http.ServeMux) {
-	routes := kit.routes.Routes()
-	n := len(routes)
-	var first, last *route.Route
-	if n > 0 {
-		first = routes[0]
-		last = routes[n-1]
-	}
-	cache := kit.approvalMux
-	if cache != nil {
-		cache.mu.RLock()
-		if cache.built && cache.count == n && cache.first == first && cache.last == last {
-			mux, fallback := cache.mux, cache.fallback
-			cache.mu.RUnlock()
-			return mux, fallback
-		}
-		cache.mu.RUnlock()
-	}
-
-	mux, fallback := http.NewServeMux(), http.NewServeMux()
-	seenMux := make(map[string]struct{}, n)
-	seenFallback := make(map[string]struct{}, 8)
-	for _, r := range routes {
-		if r == nil || !strings.HasPrefix(r.Path, adminAPIPrefix) {
-			continue
-		}
-		pattern := r.Path
-		if r.Method != "ANY" {
-			pattern = r.Method + " " + r.Path
-		}
-		if r.FallbackRoute {
-			if _, dup := seenFallback[pattern]; dup {
-				continue
-			}
-			seenFallback[pattern] = struct{}{}
-			fallback.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
-			continue
-		}
-		if _, dup := seenMux[pattern]; dup {
-			continue
-		}
-		seenMux[pattern] = struct{}{}
-		mux.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
-	}
-
-	if cache != nil {
-		cache.mu.Lock()
-		cache.built = true
-		cache.count = n
-		cache.first = first
-		cache.last = last
-		cache.mux = mux
-		cache.fallback = fallback
-		cache.mu.Unlock()
-	}
-	return mux, fallback
+	idx := kit.capabilityIndex()
+	return idx.approvalMux, idx.approvalFallback
 }
 
 // ToolRequiresApproval checks the module's declaration for a tool call, including
@@ -376,66 +311,25 @@ func (kit *Kit) listAdminAPIs(ctx context.Context, input AdminAPIListInput) (Adm
 	}
 	keyword := strings.ToLower(strings.TrimSpace(input.Keyword))
 
-	type candidate struct {
-		route *route.Route
-		entry AdminAPIEndpoint
-	}
-	matches := make([]candidate, 0)
-	for _, r := range kit.routes.Routes() {
-		if r == nil || r.FallbackRoute || !strings.HasPrefix(r.Path, adminAPIPrefix) {
-			continue
-		}
-		if isBlockedAdminAPIPath(r.Path) || adminRouteSkipAuth(r) {
-			continue
-		}
-		method := strings.ToUpper(strings.TrimSpace(r.Method))
-		switch method {
-		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		default:
-			continue
-		}
-		if !adminRouteSkipPermission(r) {
-			if r.RouteName == "" || checker.Check(ctx, info, r.RouteName) != nil {
+	compiled := kit.capabilityIndex().adminAPIs
+	matches := make([]compiledAdminAPIRoute, 0, len(compiled))
+	for _, item := range compiled {
+		if !item.skipPermission {
+			if item.name == "" || checker.Check(ctx, info, item.name) != nil {
 				continue
 			}
 		}
-		if methodFilter != "" && method != methodFilter {
+		if methodFilter != "" && item.method != methodFilter {
 			continue
 		}
-		if prefixFilter != "" && !strings.HasPrefix(r.Path, prefixFilter) {
+		if prefixFilter != "" && !strings.HasPrefix(item.path, prefixFilter) {
 			continue
 		}
-		if keyword != "" {
-			haystack := strings.ToLower(strings.Join([]string{
-				r.Path,
-				r.RouteName,
-				r.SummaryText,
-				r.DescriptionText,
-				strings.Join(r.TagList, " "),
-			}, " "))
-			if !strings.Contains(haystack, keyword) {
-				continue
-			}
+		if keyword != "" && !strings.Contains(item.haystack, keyword) {
+			continue
 		}
-		matches = append(matches, candidate{
-			route: r,
-			entry: AdminAPIEndpoint{
-				Method:      method,
-				Path:        r.Path,
-				Name:        r.RouteName,
-				Summary:     r.SummaryText,
-				Description: r.DescriptionText,
-				Risk:        adminMethodRisk(method),
-			},
-		})
+		matches = append(matches, item)
 	}
-
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].entry.Path != matches[j].entry.Path {
-			return matches[i].entry.Path < matches[j].entry.Path
-		}
-		return matches[i].entry.Method < matches[j].entry.Method
-	})
 
 	total := len(matches)
 	limit := input.Limit

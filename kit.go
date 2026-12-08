@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -60,7 +62,7 @@ type Kit struct {
 	resources      *resourceRegistry
 	dataScopes     *dataScopeRegistry
 	branding       *brandingCache
-	approvalMux    *approvalMuxCache
+	capabilities   *capabilityCache
 	dbExtensions   []setup.DatabaseExtension
 	restart        *restartSignal
 	schema         *schemaRegistry
@@ -114,7 +116,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		resources:          &resourceRegistry{items: map[string]ResourceDefinition{}},
 		dataScopes:         &dataScopeRegistry{items: map[string]dataScopeResource{}},
 		branding:           &brandingCache{},
-		approvalMux:        &approvalMuxCache{},
+		capabilities:       &capabilityCache{},
 		restart:            &restartSignal{requests: make(chan struct{}, 1)},
 		schema:             &schemaRegistry{locker: locker},
 		realtime:           newRealtimeHub(),
@@ -499,4 +501,157 @@ func (service *kitService) Shutdown(ctx context.Context, _ provider.Context) err
 		err = service.kit.schema.db.Close(ctx)
 	}
 	return errors.Join(err, service.kit.storage.Close(ctx), service.kit.cache.Close(ctx))
+}
+
+type compiledAdminAPIRoute struct {
+	route          *route.Route
+	method         string
+	path           string
+	name           string
+	skipPermission bool
+	entry          AdminAPIEndpoint
+	haystack       string
+}
+
+type capabilityIndex struct {
+	permissionInfos  []auth.PermissionInfo
+	permissioned     map[string]bool
+	adminAPIs        []compiledAdminAPIRoute
+	approvalMux      *http.ServeMux
+	approvalFallback *http.ServeMux
+}
+
+type capabilityCache struct {
+	mu    sync.RWMutex
+	built bool
+	count int
+	first *route.Route
+	last  *route.Route
+	index *capabilityIndex
+}
+
+func (kit *Kit) capabilityIndex() *capabilityIndex {
+	if kit == nil || kit.routes == nil {
+		return &capabilityIndex{
+			permissioned:     map[string]bool{},
+			approvalMux:      http.NewServeMux(),
+			approvalFallback: http.NewServeMux(),
+		}
+	}
+	routes := kit.routes.Routes()
+	n := len(routes)
+	var first, last *route.Route
+	if n > 0 {
+		first = routes[0]
+		last = routes[n-1]
+	}
+	cache := kit.capabilities
+	if cache != nil {
+		cache.mu.RLock()
+		if cache.built && cache.count == n && cache.first == first && cache.last == last && cache.index != nil {
+			idx := cache.index
+			cache.mu.RUnlock()
+			return idx
+		}
+		cache.mu.RUnlock()
+	}
+
+	idx := compileCapabilityIndex(routes)
+	if cache != nil {
+		cache.mu.Lock()
+		if cache.built && cache.count == n && cache.first == first && cache.last == last && cache.index != nil {
+			existing := cache.index
+			cache.mu.Unlock()
+			return existing
+		}
+		cache.built = true
+		cache.count = n
+		cache.first = first
+		cache.last = last
+		cache.index = idx
+		cache.mu.Unlock()
+	}
+	return idx
+}
+
+func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
+	permissionInfos := authmiddleware.PermissionInfo(routes)
+	permissioned := make(map[string]bool, len(permissionInfos))
+	for _, permission := range permissionInfos {
+		if permission.ID != "" {
+			permissioned[permission.ID] = true
+		}
+	}
+
+	mux, fallback := http.NewServeMux(), http.NewServeMux()
+	seenMux := make(map[string]struct{}, len(routes))
+	seenFallback := make(map[string]struct{}, 8)
+	adminAPIs := make([]compiledAdminAPIRoute, 0, len(routes))
+
+	for _, r := range routes {
+		if r == nil || !strings.HasPrefix(r.Path, adminAPIPrefix) {
+			continue
+		}
+		pattern := r.Path
+		if r.Method != "ANY" {
+			pattern = r.Method + " " + r.Path
+		}
+		if r.FallbackRoute {
+			if _, dup := seenFallback[pattern]; !dup {
+				seenFallback[pattern] = struct{}{}
+				fallback.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+			}
+			continue
+		}
+		if _, dup := seenMux[pattern]; !dup {
+			seenMux[pattern] = struct{}{}
+			mux.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+		}
+		if isBlockedAdminAPIPath(r.Path) || adminRouteSkipAuth(r) {
+			continue
+		}
+		method := strings.ToUpper(strings.TrimSpace(r.Method))
+		switch method {
+		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			continue
+		}
+		adminAPIs = append(adminAPIs, compiledAdminAPIRoute{
+			route:          r,
+			method:         method,
+			path:           r.Path,
+			name:           r.RouteName,
+			skipPermission: adminRouteSkipPermission(r),
+			entry: AdminAPIEndpoint{
+				Method:      method,
+				Path:        r.Path,
+				Name:        r.RouteName,
+				Summary:     r.SummaryText,
+				Description: r.DescriptionText,
+				Risk:        adminMethodRisk(method),
+			},
+			haystack: strings.ToLower(strings.Join([]string{
+				r.Path,
+				r.RouteName,
+				r.SummaryText,
+				r.DescriptionText,
+				strings.Join(r.TagList, " "),
+			}, " ")),
+		})
+	}
+
+	sort.Slice(adminAPIs, func(i, j int) bool {
+		if adminAPIs[i].path != adminAPIs[j].path {
+			return adminAPIs[i].path < adminAPIs[j].path
+		}
+		return adminAPIs[i].method < adminAPIs[j].method
+	})
+
+	return &capabilityIndex{
+		permissionInfos:  permissionInfos,
+		permissioned:     permissioned,
+		adminAPIs:        adminAPIs,
+		approvalMux:      mux,
+		approvalFallback: fallback,
+	}
 }

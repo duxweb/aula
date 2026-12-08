@@ -401,12 +401,7 @@ func (kit *Kit) ManifestContext(ctx context.Context, config FrontendConfig, node
 }
 
 func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, nodes []*menu.Node, can func(string) bool, homeCandidates ...string) (map[string]any, error) {
-	permissioned := make(map[string]bool)
-	for _, permission := range authmiddleware.PermissionInfo(kit.routes.Routes()) {
-		if permission.ID != "" {
-			permissioned[permission.ID] = true
-		}
-	}
+	permissioned := kit.capabilityIndex().permissioned
 	installing := false
 	if kit.setup != nil {
 		state, err := kit.setup.State()

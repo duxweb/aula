@@ -566,3 +566,79 @@ func TestPageRouteExplicitPermissionGating(t *testing.T) {
 		t.Fatalf("unexpected access metadata: %#v", found["access"])
 	}
 }
+
+func TestCapabilityIndexInvalidatesOnDynamicRouteRegistration(t *testing.T) {
+	app := aula.New()
+	if err := app.Kit().PageRegistry().Add(aula.PageRoute{
+		Name:   "dynamic.items.list",
+		Path:   "/dynamic/items",
+		Module: "pages/items.js",
+		Title:  "Dynamic Items",
+		Owner:  "dynamic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prime the capability cache before the permissioned route exists:
+	// the page has no explicit Permission and no matching route yet, so it is public.
+	before, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBefore := false
+	for _, r := range before["routes"].([]map[string]any) {
+		if r["name"] == "dynamic.items.list" {
+			foundBefore = true
+			if _, hasAccess := r["access"]; hasAccess {
+				t.Fatalf("expected no access metadata before route registration, got %#v", r["access"])
+			}
+		}
+	}
+	if !foundBefore {
+		t.Fatalf("expected dynamic.items.list before permissioned route registration, got %#v", before["routes"])
+	}
+	if app.Kit().ToolRequiresApproval("admin.api.write", json.RawMessage(`{"method":"POST","path":"/api/admin/dynamic/items"}`)) {
+		t.Fatal("expected approval=false before dynamic route registration")
+	}
+
+	// Dynamically register a permissioned GET route and an approval-gated POST route.
+	app.Kit().Admin().Get("/dynamic/items", func(c *route.Context) error { return nil }).Name("dynamic.items.list")
+	app.Kit().Admin().Post("/dynamic/items", func(c *route.Context) error { return nil }).Name("dynamic.items.create").Meta(aula.AdminAPIRequireApproval, true)
+
+	// Capability cache must automatically invalidate: denied user no longer sees the page.
+	denied, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range denied["routes"].([]map[string]any) {
+		if r["name"] == "dynamic.items.list" {
+			t.Fatalf("expected dynamic.items.list to be hidden after route registration, got %#v", r)
+		}
+	}
+
+	// Granted user sees the page with access metadata populated.
+	allowed, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(p string) bool { return p == "dynamic.items.list" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAfter := false
+	for _, r := range allowed["routes"].([]map[string]any) {
+		if r["name"] == "dynamic.items.list" {
+			foundAfter = true
+			if got, _ := r["access"].(map[string]string); got["resource"] != "dynamic.items" || got["action"] != "list" {
+				t.Fatalf("unexpected access metadata after invalidation: %#v", r["access"])
+			}
+		}
+	}
+	if !foundAfter {
+		t.Fatalf("expected dynamic.items.list when granted after invalidation, got %#v", allowed["routes"])
+	}
+
+	// Approval mux in the same capability index must also reflect the new POST route.
+	if !app.Kit().ToolRequiresApproval("admin.api.write", json.RawMessage(`{"method":"POST","path":"/api/admin/dynamic/items"}`)) {
+		t.Fatal("expected approval=true after dynamic route registration")
+	}
+}

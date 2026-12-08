@@ -8,7 +8,6 @@ import (
 
 	"github.com/duxweb/aula/menu"
 	"github.com/duxweb/runa/auth"
-	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/core"
 	"github.com/duxweb/runa/route"
 )
@@ -138,7 +137,7 @@ func (permissions *Permissions) List() []Permission {
 }
 
 func (permissions *Permissions) all() []permission {
-	infos := authmiddleware.PermissionInfo(permissions.kit.routes.Routes())
+	infos := permissions.kit.capabilityIndex().permissionInfos
 	items := make([]permission, 0, len(infos))
 	seen := map[string]bool{}
 	for _, info := range infos {
