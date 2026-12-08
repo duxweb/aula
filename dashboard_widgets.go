@@ -49,9 +49,9 @@ type DashboardWidget struct {
 
 // DashboardWidgets is the event payload modules append their summary widgets to.
 type DashboardWidgets struct {
-	Days  int                     `json:"days"`
-	Can   func(string) bool       `json:"-"`
-	Items []DashboardWidget       `json:"items"`
+	Days  int               `json:"days"`
+	Can   func(string) bool `json:"-"`
+	Items []DashboardWidget `json:"items"`
 }
 
 // AddDashboardWidget registers a dynamic summary card for the default admin dashboard.

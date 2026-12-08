@@ -44,7 +44,8 @@ Tested with Bearer auth, RBAC checks, `aula.Cache` singleflight, and a 64-connec
 - **Cached RBAC Dashboard**: peaks at **138,394 RPS** (`c = 512`, P99 `10.35 ms`, **0 errors**), holding **135,218 RPS** at `c = 1024` (**0 errors**).
 - **MySQL 8.4 Paginated Read**: sustains **25,395 RPS** at `c = 512` (P99 `61.49 ms`, **0 errors**).
 - **60s Mixed R/W Soak (`c = 128`)**: **227,877 requests**, **0 errors**; after 5s cooldown + GC, Goroutines returned cleanly to `70`, `HeapInuse` to `15.35 MB`, `RSS` stayed flat at `159.25 MB`, and `DB InUse` returned to `0` (zero leaks).
-- Full 4-phase report & reproduction: [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md).
+- **Core Go `-benchmem`**: `MenuTrail` (1,024 nodes) **99.6 ns / 312 B / 4 allocs** · `LocaleHTTP 304` (4,096 keys) **2,548 ns / 3,068 B / 32 allocs** · `AdminReadCycle` **241.7 µs**.
+- Full performance, `-benchmem`, and 4-phase stress reports: [`docs/performance.md`](./docs/performance.md) · [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md).
 
 ---
 
@@ -118,6 +119,7 @@ go run . serve
 
 ## Documentation
 
+- [Performance, benchmarks & stress guide](./docs/performance.md)
 - [Modules, permissions, and commands](./docs/modules.md)
 - [Admin JSON pages & custom JS extensions](./docs/admin-pages.md)
 - [Frontend base builds and paths](./docs/frontend.md)

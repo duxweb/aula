@@ -44,7 +44,8 @@
 - **带鉴权缓存看板（`aula.Cache` Singleflight）**：`c = 512` 峰值 **138,394 RPS**（P99 `10.35 ms`，**0 错误**），`c = 1024` 仍稳定 **135,218 RPS**（**0 错误**）。
 - **MySQL 8.4 分页查询**：`c = 16 → 512` 全程 **0 错误**，最高 **25,395 RPS**（P99 `61.49 ms`）。
 - **60 秒混合读写长稳（`c = 128`）**：累计 **227,877 次请求、0 错误**；停止压测冷却 5 秒 + GC 后，Goroutine 干净回落至 `70`、`HeapInuse` 回落至 `15.35 MB`、RSS 全程稳定在 `159.25 MB`、`DB InUse` 归零（零泄漏）。
-- 完整 4 阶段压测报告与一键复现脚本见 [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md)。
+- **核心 Go `-benchmem` 微基准**：`MenuTrail`（1,024 节点）**99.6 ns / 312 B / 4 allocs** · `LocaleHTTP 304`（4,096 词条）**2,548 ns / 3,068 B / 32 allocs** · `AdminReadCycle` **241.7 µs**。
+- 完整性能对比、`-benchmem` 与 4 阶段压测指南见 [`docs/performance.md`](./docs/performance.md) · [`benchmarks/stress-bench/README.md`](./benchmarks/stress-bench/README.md)。
 
 ---
 
@@ -118,6 +119,7 @@ go run . serve
 
 ## 开发文档
 
+- [性能基准、`-benchmem` 与并发压测指南](./docs/performance.md)
 - [模块、权限与命令](./docs/modules.md)
 - [管理端 JSON 页面与自定义 JS 扩展](./docs/admin-pages.md)
 - [前端基础包构建与路径](./docs/frontend.md)

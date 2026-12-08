@@ -17,4 +17,3 @@ func (kit *Kit) registerCoreUI() error {
 	}
 	return kit.assets.Register("aula", files)
 }
-

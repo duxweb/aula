@@ -29,15 +29,15 @@ import (
 type Option func(*providerConfig)
 
 type providerConfig struct {
-	app        *App
-	setup      *SetupConfig
-	db         *oro.DB
-	plugins    *PluginConfig
-	frontend   *FrontendConfig
-	modules    []Module
-	autoSync   *bool
-	welcome    *bool
-	docsURL    string
+	app      *App
+	setup    *SetupConfig
+	db       *oro.DB
+	plugins  *PluginConfig
+	frontend *FrontendConfig
+	modules  []Module
+	autoSync *bool
+	welcome  *bool
+	docsURL  string
 }
 
 // WithSetup configures Aula's installation lifecycle and persistent config root.
@@ -132,7 +132,9 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*event.Registry, error) { return event.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*cache.Registry, error) { return cache.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*lock.Registry, error) { return lock.New(), nil })
-	runaprovider.ProvideDefault(ctx, func(do.Injector) (*storage.Registry, error) { return storage.New(storage.Root(runaApp.DataPath("storage"))), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*storage.Registry, error) {
+		return storage.New(storage.Root(runaApp.DataPath("storage"))), nil
+	})
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*runalog.Registry, error) { return runalog.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*task.Registry, error) { return task.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*queue.Registry, error) { return queue.New(), nil })

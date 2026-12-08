@@ -42,8 +42,8 @@ const (
 
 // FrontendConfig configures the Lumi admin entry point.
 type FrontendConfig struct {
-	ID     string
-	Title  string
+	ID    string
+	Title string
 	// Home sets the default admin landing page by frontend path (e.g.
 	// "/system/files") or registered page route name (e.g. "system.file.list").
 	// A saved "site.home" setting overrides this at runtime.
