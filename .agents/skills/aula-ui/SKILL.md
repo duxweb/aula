@@ -1,13 +1,30 @@
 ---
 name: aula-ui
-description: Design and build Aula / Lumi Admin pages (JSON specs and JS pages) following the unified Lumi layout, FilterBar, overlay, typography, and component rules. Use whenever creating, redesigning, or reviewing any admin list, search, form, modal, or drawer page.
+description: Design, build, validate, and review Aula / Lumi Admin pages (JSON specs and JS pages) following the unified Lumi layout, FilterBar, overlay, typography, component, i18n, and lumi-check rules. Use whenever creating, redesigning, or reviewing any admin list, search, form, modal, drawer, or settings page.
 ---
 
-# Aula / Lumi Admin UI Design Rules
+# Aula / Lumi Admin UI Design & Validation Rules
 
 Follow these rules strictly whenever creating, editing, or reviewing any Aula / Lumi Admin page (JSON Spec or JS module page).
 
-## 1. List & Search Pages — Strictly Two Layouts Only
+## 1. Look Up & Validate with `lumi-check` (Never Guess Props)
+
+Before authoring or editing any JSON Spec (`pages/*.json` or `settings/*.json`), look up real Catalog components and actions with `@duxweb/lumi-check`:
+
+```sh
+# List all components and actions in the default Lumi Admin Catalog
+npx -y @duxweb/lumi-check catalog
+# Inspect one component's JSON Schema props, slots, and events
+npx -y @duxweb/lumi-check describe Table
+# Inspect one action (including built-ins like setState / submitForm) with params schema
+npx -y @duxweb/lumi-check catalog --kind actions --name submitForm
+# Validate a JSON Spec, manifest, theme, or base config
+npx -y @duxweb/lumi-check pages/<page>.json --kind spec --json
+```
+
+Tip: In a local workspace with `dux-js` checked out, set `AULA_LUMI_CHECK=/path/to/dux-js/packages/check/dist/cli.js` (or `aulatest.CheckModule` auto-discovers `dux-js/packages/check/dist/cli.js`).
+
+## 2. List & Search Pages — Strictly Two Layouts Only
 
 Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiListPage` in JS or `ListPage` in JSON) in **one of two layouts only**. Never hand-roll custom top filter boxes or custom CSS Grid split layouts.
 
@@ -28,7 +45,7 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 - Always use `LumiListPage`'s native `aside` slot (fixed-width left panel that stacks automatically on narrow screens) paired with `grid` or `results`.
 - Never build a custom two-column CSS Grid page shell, and never stack glowing `variant="card"` switches inside a filter sidebar.
 
-## 2. Create, Edit & Overlays
+## 3. Create, Edit & Overlays
 
 | Form size | Container |
 | :--- | :--- |
@@ -38,12 +55,13 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 
 - Form controls inside modals, drawers, and `FormPage`/`SettingsForm` ALWAYS use default `md` size and `100%` width — never `size="sm"`.
 - `LumiSegmented` inside modals/drawers must set `fullWidth`.
-- Hierarchical choices (menus, departments, categories, folders) MUST use `ui.LumiCascader` with tree `{ value, label, children }` options — never flatten paths with `" / "` in `LumiSelect`.
+- Hierarchical choices (menus, departments, categories, folders) MUST use `ui.LumiCascader` with tree `{ value, label, children }` options (clears stale values and renders an empty state automatically) — never flatten paths with `" / "` in `LumiSelect`.
+- `ui.LumiSelect` natively renders localized empty and loading states inside its dropdown popover; never build ad-hoc empty overlays around selects.
 - Prefer `ui.LumiRepeater` over raw JSON textareas or hand-rolled `.map(...)` lists: use `layout="table"` (default) for inline tabular rows, and `layout="card"` (wrapped in `ui.LumiFormField`, with `span: 2` on full-width inputs/textareas) for repeatable form-card blocks.
 - Place `LumiIconPicker` and `LumiColorSwatches` on two separate full-width rows — never side-by-side in a 2-column grid (which wraps the `+` custom swatch onto a stray second line).
 - Confirm destructive deletes with `ui.LumiPopconfirm`.
 
-## 3. Visual, Component & Typography Guardrails
+## 4. Visual, Component & Typography Guardrails
 
 - **Monochrome shell:** Color marks status only. Use borderless rounded tinted containers (`rounded-panel bg-subtle`) for secondary cards/lists inside modals, drawers, and result surfaces; avoid double-bordered nested cards. One solid primary button per view.
 - **Never bold non-body UI chrome:** Navigation items, tabs, segmented controls, breadcrumbs, buttons, badges, table headers, field labels, filter chips, dropdown options, and toasts stay `font-normal` (400). Reserve heavier weights for headings, titles, and KPI metrics.
@@ -54,10 +72,11 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 - **Valid `LumiButton` sizes only:** `'sm' | 'md' | 'lg'` (never `'xs'`).
 - **Empty states:** Always use `admin.LumiEmptyState` (standalone page/surface) or `ui.LumiEmpty` (inside cards/drawers/popovers) — never bare `<p>`/`<div>` text.
 - **Public Tailwind safelist only:** In JS/JSON pages, only integer utilities compiled in `public-utilities.css` exist (`{0,1,2,3,4,5,6,8,10,12}` spacing, `border`, `border-{t,b,l,r}`, `rounded-*`, `bg-subtle`, `bg-card`, `gap-*`). Never use fractional utilities (`px-3.5`, `py-2.5`, `gap-1.5`), `divide-*`, opacity modifiers like `border-border/60`, or arbitrary brackets (`max-h-[60vh]`) — use scoped CSS with `--lumi-*` variables instead.
-- **i18n parity:** Every user-facing string must use `t('key', 'fallback')` or `{ "$t": "key" }`, keeping `zh-CN.json` and `en-US.json` in 100% key parity.
+- **i18n parity:** Every user-facing string must use `t('key', 'fallback')` or `{ "$t": "key" }`, keeping `zh-CN.json` and `en-US.json` in 100% key parity and compatible with `AssetRegistry` runtime overrides.
 
-## 4. Verification Gate
+## 5. Verification Gate
 
 Before finishing any module page change:
 1. Run `node --check <changed-js-files>` on every modified JS page.
-2. Run the module's Go test suite (`go test -race -count=1 ./...`) and ensure `TestModulePages` (`aulatest.CheckModule`) passes with zero warnings or errors.
+2. Run `npx -y @duxweb/lumi-check <changed-json-file> --kind spec --json` on modified JSON Specs.
+3. Run the module's Go test suite (`go test -race -count=1 ./...`) and ensure `TestModulePages` (`aulatest.CheckModule`) passes with zero warnings or errors.

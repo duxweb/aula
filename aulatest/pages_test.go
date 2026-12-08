@@ -217,3 +217,17 @@ func TestEditDrawerChecksStateAndBoundFields(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogChecksSettingsFragments(t *testing.T) {
+	if _, ok := catalogCommand(); !ok {
+		t.Skip("node/lumi-check unavailable")
+	}
+	files := fstest.MapFS{
+		"pages/ok.json":     &fstest.MapFile{Data: []byte(`{"root":"page","elements":{"page":{"type":"Alert","props":{"message":"ok"}}}}`)},
+		"settings/bad.json": &fstest.MapFile{Data: []byte(`{"children":["card"],"elements":{"card":{"type":"NonExistentComponent","props":{}}}}`)},
+	}
+	issues := catalogIssues(t, files)
+	if !hasIssue(issues, "catalog_validation") {
+		t.Fatalf("expected catalog_validation issue for settings/bad.json, got %v", issues)
+	}
+}

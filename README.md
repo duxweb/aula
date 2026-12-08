@@ -130,6 +130,16 @@ go run . serve
 - [Installation and database setup](./docs/installation.md)
 - [Development dependencies & verification](./docs/development.md)
 
+### AI Agent Skills
+
+Install the complete Aula full-stack skills chain (`aula`, `aula-ui`, `oro`, `runa`) in one command:
+
+```sh
+npx skills add duxweb/aula
+```
+
+Validate Lumi JSON pages and manifests from the CLI with `npx -y @duxweb/lumi-check <page.json> --kind spec --json`.
+
 ## License
 
 MIT

@@ -130,6 +130,16 @@ go run . serve
 - [安装引导与数据库准备](./docs/installation.md)
 - [开发依赖与本地验证](./docs/development.md)
 
+### AI Agent Skills
+
+一键安装完整的 Aula 全栈 Skills 链路（`aula`、`aula-ui`、`oro`、`runa`）：
+
+```sh
+npx skills add duxweb/aula
+```
+
+JSON 页面与 Manifest 校验工具：`npx -y @duxweb/lumi-check <page.json> --kind spec --json`。
+
 ## 开源协议
 
 MIT
