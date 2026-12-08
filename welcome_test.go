@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/assets"
 	"github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/openapi"
 	"github.com/duxweb/runa/route"
@@ -113,5 +114,30 @@ func TestWelcomeDetectsAcceptLanguageHeader(t *testing.T) {
 	app.Kit().RouteRegistry().Handler().ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `lang="zh-CN"`) || !strings.Contains(w.Body.String(), "进入管理后台") {
 		t.Fatalf("zh welcome=%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWelcomeUsesAssetLocalesAndOverrides(t *testing.T) {
+	app := aula.New().Frontend(aula.FrontendConfig{Title: "Aula"}).OpenAPI()
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Runa().Shutdown(context.Background())
+
+	app.Kit().AssetRegistry().SetLanguages(assets.Languages{
+		Added: []string{"ja-JP"},
+		Overrides: map[string]map[string]string{
+			"ja-JP": {"aula.welcome.actionAdmin": "管理画面を開く"},
+		},
+	})
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Accept", "text/html")
+	r.Header.Set("Accept-Language", "ja-JP,ja;q=0.9")
+	w := httptest.NewRecorder()
+	app.Kit().RouteRegistry().Handler().ServeHTTP(w, r)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `value="ja-JP"`) || !strings.Contains(body, "日本語") || !strings.Contains(body, "管理画面を開く") {
+		t.Fatalf("ja welcome=%d %s", w.Code, body)
 	}
 }

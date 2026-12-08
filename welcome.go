@@ -5,90 +5,109 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/duxweb/aula/assets"
 	"github.com/duxweb/aula/setup"
 	"github.com/duxweb/runa/route"
 )
 
+type welcomeLocaleChoice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 type welcomeData struct {
-	Name       string            `json:"name"`
-	Status     string            `json:"status"`
-	AdminURL   string            `json:"admin,omitempty"`
-	DocsURL    string            `json:"docs,omitempty"`
-	InstallURL string            `json:"install,omitempty"`
-	Locale     string            `json:"-"`
-	HasAccept  bool              `json:"-"`
-	Text       map[string]string `json:"-"`
+	Name       string                `json:"name"`
+	Status     string                `json:"status"`
+	AdminURL   string                `json:"admin,omitempty"`
+	DocsURL    string                `json:"docs,omitempty"`
+	InstallURL string                `json:"install,omitempty"`
+	Locale     string                `json:"-"`
+	Locales    []welcomeLocaleChoice `json:"-"`
+	Text       map[string]string     `json:"-"`
+	Boot       map[string]any        `json:"-"`
 }
 
-var welcomeMessages = map[string]map[string]string{
-	"en-US": {
-		"langLabel":       "Language",
-		"themeToggle":     "Toggle color theme",
-		"ledeReady":       "Your modular Go application is live. Open the administration panel to manage content, modules, and settings, or browse the OpenAPI reference.",
-		"ledeSetup":       "Your project is ready for setup. Connect a database and create the first administrator account — it takes about a minute.",
-		"actionAdmin":     "Open administration",
-		"actionInstall":   "Continue installation",
-		"actionDocs":      "API documentation",
-		"step1Title":      "Database",
-		"step1Desc":       "SQLite, MySQL, or PostgreSQL storage",
-		"step2Title":      "Administrator",
-		"step2Desc":       "Owner account and permissions",
-		"step3Title":      "Launch",
-		"step3Desc":       "HTTP server, queue, and OpenAPI",
-		"statusConnected": "Connected",
-		"statusCreated":   "Created",
-		"statusLive":      "Live",
-		"statusNext":      "Next step",
-		"statusWaiting":   "Waiting",
-		"footerPowered":   "Powered by Aula",
-		"footerDocs":      "OpenAPI Reference",
-		"ariaNav":         "Application links",
-		"ariaProgress":    "Setup progress",
-	},
-	"zh-CN": {
-		"langLabel":       "选择语言",
-		"themeToggle":     "切换深浅色主题",
-		"ledeReady":       "模块化 Go 应用平台已就绪。前往管理后台配置内容、扩展模块与系统服务，或直接查阅 OpenAPI 接口文档。",
-		"ledeSetup":       "项目已准备就绪。连接数据库并创建首个管理员账号，约一分钟即可完成初始化。",
-		"actionAdmin":     "进入管理后台",
-		"actionInstall":   "继续初始化安装",
-		"actionDocs":      "API 接口文档",
-		"step1Title":      "数据库",
-		"step1Desc":       "SQLite / MySQL / PostgreSQL 存储",
-		"step2Title":      "管理员",
-		"step2Desc":       "超级管理员账号与权限",
-		"step3Title":      "启动就绪",
-		"step3Desc":       "HTTP 服务、队列与 OpenAPI",
-		"statusConnected": "已连接",
-		"statusCreated":   "已创建",
-		"statusLive":      "运行中",
-		"statusNext":      "下一步",
-		"statusWaiting":   "待完成",
-		"footerPowered":   "Powered by Aula",
-		"footerDocs":      "OpenAPI 文档",
-		"ariaNav":         "应用入口",
-		"ariaProgress":    "初始化进度",
-	},
+const welcomeKeyPrefix = "aula.welcome."
+
+var welcomeFallbackEN = map[string]string{
+	"langLabel":       "Language",
+	"themeToggle":     "Toggle color theme",
+	"ledeReady":       "Your modular Go application is live. Open the administration panel to manage content, modules, and settings, or browse the OpenAPI reference.",
+	"ledeSetup":       "Your project is ready for setup. Connect a database and create the first administrator account — it takes about a minute.",
+	"actionAdmin":     "Open administration",
+	"actionInstall":   "Continue installation",
+	"actionDocs":      "API documentation",
+	"step1Title":      "Database",
+	"step1Desc":       "SQLite, MySQL, or PostgreSQL storage",
+	"step2Title":      "Administrator",
+	"step2Desc":       "Owner account and permissions",
+	"step3Title":      "Launch",
+	"step3Desc":       "HTTP server, queue, and OpenAPI",
+	"statusConnected": "Connected",
+	"statusCreated":   "Created",
+	"statusLive":      "Live",
+	"statusNext":      "Next step",
+	"statusWaiting":   "Waiting",
+	"footerPowered":   "Powered by Aula",
+	"footerDocs":      "OpenAPI Reference",
+	"ariaNav":         "Application links",
+	"ariaProgress":    "Setup progress",
 }
 
-func detectWelcomeLocale(r *http.Request) (locale string, explicit bool) {
-	accept := strings.TrimSpace(r.Header.Get("Accept-Language"))
-	if accept == "" {
-		return "en-US", false
-	}
-	for _, part := range strings.Split(accept, ",") {
-		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
-		if tag == "" || tag == "*" {
-			continue
-		}
-		if strings.HasPrefix(tag, "zh") {
-			return "zh-CN", true
-		}
-		if strings.HasPrefix(tag, "en") {
-			return "en-US", true
+func (kit *Kit) welcomeMessagesFor(locale string) map[string]string {
+	out := make(map[string]string, len(welcomeFallbackEN))
+	if locale == assets.FallbackLocale {
+		for k, v := range welcomeFallbackEN {
+			out[k] = v
 		}
 	}
-	return "en-US", false
+	if kit != nil && kit.assets != nil {
+		if msgs, err := kit.assets.Messages(locale); err == nil {
+			for k, v := range msgs {
+				if short, ok := strings.CutPrefix(k, welcomeKeyPrefix); ok && v != "" {
+					out[short] = v
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (kit *Kit) welcomeBundle(acceptLanguage string) (locale string, choices []welcomeLocaleChoice, messages map[string]map[string]string, text map[string]string, hasAccept bool) {
+	enabled := kit.Locales()
+	if len(enabled) == 0 {
+		enabled = []string{assets.FallbackLocale}
+	}
+	choices = make([]welcomeLocaleChoice, 0, len(enabled))
+	messages = make(map[string]map[string]string, len(enabled)+1)
+	messages[assets.FallbackLocale] = kit.welcomeMessagesFor(assets.FallbackLocale)
+	for _, loc := range enabled {
+		choices = append(choices, welcomeLocaleChoice{
+			Value: loc,
+			Label: kit.LocaleLabel(loc),
+		})
+		if loc != assets.FallbackLocale {
+			messages[loc] = kit.welcomeMessagesFor(loc)
+		}
+	}
+	hasAccept = strings.TrimSpace(acceptLanguage) != ""
+	if hasAccept {
+		locale = kit.Locale(acceptLanguage)
+	} else {
+		locale = assets.FallbackLocale
+	}
+	text = make(map[string]string, len(welcomeFallbackEN))
+	for k, v := range messages[assets.FallbackLocale] {
+		text[k] = v
+	}
+	if localized, ok := messages[locale]; ok {
+		for k, v := range localized {
+			if v != "" {
+				text[k] = v
+			}
+		}
+	}
+	return locale, choices, messages, text, hasAccept
 }
 
 // installPageRoute is the route name a standalone installer registers.
@@ -111,14 +130,20 @@ func (app *App) Welcome() *App {
 				}
 			}
 		}
-		locale, explicit := detectWelcomeLocale(ctx.Request())
+		locale, choices, messages, text, hasAccept := app.kit.welcomeBundle(ctx.Request().Header.Get("Accept-Language"))
 		data := welcomeData{
-			Name:      "Aula",
-			Status:    string(setup.Ready),
-			DocsURL:   docsURL,
-			Locale:    locale,
-			HasAccept: explicit,
-			Text:      welcomeMessages[locale],
+			Name:    "Aula",
+			Status:  string(setup.Ready),
+			DocsURL: docsURL,
+			Locale:  locale,
+			Locales: choices,
+			Text:    text,
+			Boot: map[string]any{
+				"locale":    locale,
+				"hasAccept": hasAccept,
+				"locales":   choices,
+				"messages":  messages,
+			},
 		}
 		if app.frontend != nil {
 			data.Name, data.AdminURL = app.frontend.Title, "/admin"
@@ -322,8 +347,9 @@ footer a:hover{color:var(--ink-2);text-decoration:underline}
         <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.5"/><path d="M2.8 10h14.4M10 2.5c2 2.1 3 4.6 3 7.5s-1 5.4-3 7.5c-2-2.1-3-4.6-3-7.5s1-5.4 3-7.5Z"/></svg>
       </span>
       <select class="lang-select" id="lang-select" aria-label="{{index .Text "langLabel"}}">
-        <option value="zh-CN"{{if eq .Locale "zh-CN"}} selected{{end}}>简体中文</option>
-        <option value="en-US"{{if eq .Locale "en-US"}} selected{{end}}>English</option>
+        {{- range .Locales}}
+        <option value="{{.Value}}"{{if eq $.Locale .Value}} selected{{end}}>{{.Label}}</option>
+        {{- end}}
       </select>
       <span class="lang-chevron" aria-hidden="true">
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5L8 10l3.5-3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -396,85 +422,38 @@ footer a:hover{color:var(--ink-2);text-decoration:underline}
 
 <script>
 (() => {
-  const dict = {
-    'en-US': {
-      langLabel: 'Language',
-      themeToggle: 'Toggle color theme',
-      ledeReady: 'Your modular Go application is live. Open the administration panel to manage content, modules, and settings, or browse the OpenAPI reference.',
-      ledeSetup: 'Your project is ready for setup. Connect a database and create the first administrator account — it takes about a minute.',
-      actionAdmin: 'Open administration',
-      actionInstall: 'Continue installation',
-      actionDocs: 'API documentation',
-      step1Title: 'Database',
-      step1Desc: 'SQLite, MySQL, or PostgreSQL storage',
-      step2Title: 'Administrator',
-      step2Desc: 'Owner account and permissions',
-      step3Title: 'Launch',
-      step3Desc: 'HTTP server, queue, and OpenAPI',
-      statusConnected: 'Connected',
-      statusCreated: 'Created',
-      statusLive: 'Live',
-      statusNext: 'Next step',
-      statusWaiting: 'Waiting',
-      footerPowered: 'Powered by Aula',
-      footerDocs: 'OpenAPI Reference',
-      ariaNav: 'Application links',
-      ariaProgress: 'Setup progress'
-    },
-    'zh-CN': {
-      langLabel: '选择语言',
-      themeToggle: '切换深浅色主题',
-      ledeReady: '模块化 Go 应用平台已就绪。前往管理后台配置内容、扩展模块与系统服务，或直接查阅 OpenAPI 接口文档。',
-      ledeSetup: '项目已准备就绪。连接数据库并创建首个管理员账号，约一分钟即可完成初始化。',
-      actionAdmin: '进入管理后台',
-      actionInstall: '继续初始化安装',
-      actionDocs: 'API 接口文档',
-      step1Title: '数据库',
-      step1Desc: 'SQLite / MySQL / PostgreSQL 存储',
-      step2Title: '管理员',
-      step2Desc: '超级管理员账号与权限',
-      step3Title: '启动就绪',
-      step3Desc: 'HTTP 服务、队列与 OpenAPI',
-      statusConnected: '已连接',
-      statusCreated: '已创建',
-      statusLive: '运行中',
-      statusNext: '下一步',
-      statusWaiting: '待完成',
-      footerPowered: 'Powered by Aula',
-      footerDocs: 'OpenAPI 文档',
-      ariaNav: '应用入口',
-      ariaProgress: '初始化进度'
-    }
-  }
-  const serverLang = {{printf "%q" .Locale}}
-  const hasAccept = {{.HasAccept}}
+  const boot = {{.Boot}}
+  const available = (boot.locales || []).map(item => item.value)
   const stored = (() => { try { return localStorage.getItem('aula.lang') || localStorage.getItem('aula.install.lang') } catch { return null } })()
-  function detectBrowser() {
+  function matchBrowser() {
     const list = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || '']
-    for (const item of list) {
-      const low = String(item || '').toLowerCase()
-      if (low.startsWith('zh')) return 'zh-CN'
-      if (low.startsWith('en')) return 'en-US'
+    for (const raw of list) {
+      const low = String(raw || '').toLowerCase()
+      const exact = available.find(code => code.toLowerCase() === low)
+      if (exact) return exact
+      const base = low.split('-')[0]
+      const prefix = available.find(code => code.toLowerCase().split('-')[0] === base)
+      if (prefix) return prefix
     }
-    return 'en-US'
+    return available.includes('en-US') ? 'en-US' : (available[0] || 'en-US')
   }
-  let lang = dict[stored] ? stored : (hasAccept ? serverLang : detectBrowser())
+  let lang = (stored && available.includes(stored)) ? stored : (boot.hasAccept ? boot.locale : matchBrowser())
+  const t = key => boot.messages?.[lang]?.[key] ?? boot.messages?.['en-US']?.[key] ?? ''
   const select = document.getElementById('lang-select')
   const themeBtn = document.getElementById('theme-toggle')
 
   function applyLang(next) {
-    lang = dict[next] ? next : 'en-US'
-    const msgs = dict[lang]
+    lang = available.includes(next) ? next : (available[0] || 'en-US')
     document.documentElement.lang = lang
     select.value = lang
-    select.setAttribute('aria-label', msgs.langLabel)
-    themeBtn.setAttribute('aria-label', msgs.themeToggle)
-    themeBtn.setAttribute('title', msgs.themeToggle)
-    document.getElementById('welcome-nav')?.setAttribute('aria-label', msgs.ariaNav)
-    document.getElementById('welcome-progress')?.setAttribute('aria-label', msgs.ariaProgress)
+    select.setAttribute('aria-label', t('langLabel'))
+    themeBtn.setAttribute('aria-label', t('themeToggle'))
+    themeBtn.setAttribute('title', t('themeToggle'))
+    document.getElementById('welcome-nav')?.setAttribute('aria-label', t('ariaNav'))
+    document.getElementById('welcome-progress')?.setAttribute('aria-label', t('ariaProgress'))
     document.querySelectorAll('[data-t]').forEach(el => {
-      const val = msgs[el.dataset.t]
-      if (val !== undefined) el.textContent = val
+      const val = t(el.dataset.t)
+      if (val) el.textContent = val
     })
   }
 
