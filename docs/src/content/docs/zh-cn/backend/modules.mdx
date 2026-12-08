@@ -1,0 +1,170 @@
+---
+title: 模块与生命周期
+description: 规范组织 Aula 模块、声明依赖与生命周期钩子、通过 *aula.Kit 装配能力，并用 aulatest 强制校验包边界。
+---
+
+Aula 将每个业务域（如 `system`、`cms` 或自定义的 `shop` 模块）组织为独立的 Go 模块，具备清晰的生命周期钩子与严格的包边界约束。模块不依赖全局单例，运行时会将带模块作用域的 `*aula.Kit` 注入到各个钩子中。
+
+## 生命周期接口
+
+每个模块必须实现 `aula.Module`，并可按需实现 5 个可选接口来声明依赖、初始化/启动/关闭钩子、数据库扩展与插件兼容性：
+
+```go
+package shop
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/aula/setup"
+	"shop/admin"
+	"shop/internal/model"
+	"shop/internal/seed"
+	"shop/internal/service"
+)
+
+type Module struct {
+	svc *service.OrderService
+}
+
+func New() *Module { return &Module{} }
+
+// 必选：稳定的小写模块名。
+func (m *Module) Name() string { return "shop" }
+
+// 可选（aula.ModuleDepends）：声明硬依赖，运行时按拓扑序加载。
+func (m *Module) Depends() []string { return []string{"system"} }
+
+// 可选（aula.PluggableModule）：声明仅使用插件兼容 API。
+func (m *Module) Pluggable() bool { return true }
+
+// 可选（aula.ModuleDatabaseExtensions）：在数据库打开前声明内置 Oro 扩展。
+func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
+	return []setup.DatabaseExtension{{Name: "softdelete"}}
+}
+
+// 可选（aula.ModuleInitializer）：在 Register 前执行（db:sync --plan 预览模式跳过）。
+func (m *Module) Init(_ context.Context, kit *aula.Kit) error {
+	m.svc = service.NewOrderService(kit.DB())
+	return nil
+}
+
+// 必选（aula.Module）：仅做声明式装配，禁止在 module.go 内写 HTTP 处理逻辑。
+func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
+	if err := kit.Models(model.Order{}); err != nil {
+		return err
+	}
+	if err := kit.Seed(seed.DefaultData); err != nil {
+		return err
+	}
+	if err := kit.Assets(Assets); err != nil {
+		return err
+	}
+	if err := kit.Pages().Add(aula.PageRoute{
+		Name:  "shop.order.list",
+		Path:  "/shop/orders",
+		Page:  "pages/orders.json",
+		Title: "Orders",
+		Icon:  "shopping-bag",
+	}); err != nil {
+		return err
+	}
+	if err := kit.Menus().Add(
+		menu.Dir("shop", "Shop").Icon("store").Sort(30).Children(
+			menu.Preset("shop.order.list"),
+		),
+	); err != nil {
+		return err
+	}
+	admin.Register(kit, m.svc)
+	return nil
+}
+
+// 可选（aula.ModuleBooter）：所有模块完成 Register 且路由冻结后执行。
+func (m *Module) Boot(ctx context.Context, kit *aula.Kit) error {
+	kit.Logger().InfoContext(ctx, "shop module booted")
+	return nil
+}
+
+// 可选（aula.ModuleShutdown）：应用退出时按依赖逆序执行。
+func (m *Module) Shutdown(_ context.Context, _ *aula.Kit) error {
+	return nil
+}
+```
+
+### 执行顺序
+
+Runa 会先根据 `Depends()` 构建拓扑顺序，再依次推进各阶段：
+
+1. **`DatabaseExtensions()`**：在打开数据库前通过 `aula.DatabaseExtensionsEvent` 收集扩展声明。
+2. **`Init(ctx, kit)`**：按依赖正序执行；`db:sync --plan` 预览模式跳过。
+3. **`Register(ctx, kit)`**：按依赖正序执行。保持纯声明式：注册模型、种子数据、升级脚本、路由、页面、菜单、字典、配置与事件监听。
+4. **`Boot(ctx, kit)`**：在 Schema 同步与路由冻结完成后按依赖正序执行；预览模式跳过。
+5. **`Shutdown(ctx, kit)`**：优雅停机时按依赖逆序执行。
+
+## `*aula.Kit` 核心能力总览
+
+每个模块收到的 `*aula.Kit` 均绑定了当前模块上下文（`kit.ModuleName()` 返回模块名），所有框架能力通过强类型访问器暴露：
+
+| 访问器 | 返回类型 | 用途 |
+| :--- | :--- | :--- |
+| `kit.DB()` | `*oro.DB` | 泛型 Oro ORM 实例（详见[数据库与 Oro ORM](/aula/zh-cn/backend/database/)） |
+| `kit.Models(...)` / `kit.Seed(...)` / `kit.Upgrade(...)` | `error` | 注册 Oro 模型、一次性种子数据与版本化升级脚本 |
+| `kit.Admin()` / `kit.API()` / `kit.Web()` | 路由组 | 注册 `/api/admin`、`/api` 与 `/` 路由（详见[后台 API 与 OpenAPI](/aula/zh-cn/backend/admin-api/)） |
+| `kit.Auth()` | `*auth.Registry` | 认证守卫与 RBAC 权限校验器（详见[RBAC 与数据权限](/aula/zh-cn/backend/rbac-scope/)） |
+| `kit.Pages()` / `kit.Menus()` / `kit.Assets(fs)` | 模块注册表 | 注册 Lumi 页面路由、预设菜单与内嵌的 `pages/`、`locales/` 资源 |
+| `kit.Dictionaries()` / `kit.Settings()` | 模块注册表 | 声明后台可编辑数据字典与强类型模块配置 |
+| `kit.AddDashboardWidget(...)` | `error` | 向默认后台首页贡献按权限过滤的概览卡片 |
+| `kit.Events()` | `*aula.Events` | 类型化事件发布订阅、请求/响应与事务提交事件 `EmitOnCommit` |
+| `kit.Tasks()` / `kit.Queues()` | Runa 注册表 | 定时任务与异步多 Worker 队列（详见[基础设施能力](/aula/zh-cn/backend/infra/)） |
+| `kit.Cache()` / `kit.Locker()` / `kit.Storage()` | Runa 注册表 | 命名缓存池、分布式锁与本地/S3 对象存储 |
+| `kit.Stats()` / `kit.Tools()` | 共享引擎 | 多域多维统计引擎与 AI 工具注册表 |
+| `kit.Logger()` / `kit.Config()` | `*slog.Logger`、`*config.Store` | 结构化日志与运行时配置 |
+
+## 强制目录规范
+
+`aulatest.InspectStructure(root)` 通过解析模块 Go AST 强制执行目录与导入边界，确保模块可维护且兼容插件化：
+
+```text
+<module>/
+├── module.go               # 仅包含 Module 结构体与 Register(ctx, kit) 装配
+├── assets.go               # //go:embed all:pages all:locales（可选 settings/views）
+├── admin/                  # 后台 HTTP 控制器与 *_test.go（含 pages_test.go）
+├── api/                    # 对外 /api 控制器
+├── web/                    # 公开站点 / SSR 控制器
+├── contract/               # 跨模块 DTO、接口与事件载荷定义
+├── event/                  # 事件监听器
+├── internal/
+│   ├── model/              # 模块私有 Oro 模型
+│   ├── service/            # 业务逻辑层（禁止耦合 HTTP 传输层）
+│   ├── seed/               # 一次性初始化种子数据
+│   └── upgrade/            # 幂等数据升级脚本
+├── pages/                  # Lumi JSON 规范（*.json）与 JS 模块页（*.js）
+├── settings/               # 可选系统设置分段（*.json）
+└── locales/                # en-US.json 与 zh-CN.json（100% 键对齐）
+```
+
+| 规则代码 | 强制约束 |
+| :--- | :--- |
+| `module_root` | 模块根目录仅允许放置 `module.go` 与 `assets.go`，其余 `.go` 和测试文件必须放入子目录。 |
+| `module_routes` | `module.go` 禁止调用 `.Get`、`.Post`、`.Put`、`.Patch`、`.Delete`、`.Handle`、`.Any`，路由必须在 `admin/`、`api/` 或 `web/` 中注册。 |
+| `module_crud` | `module.go` 禁止调用 `crud.New` 或 `resource.New`，应在控制器子包中构造。 |
+| `service_transport` | `internal/service/` 禁止导入 `github.com/duxweb/runa/route`。 |
+| `controller_root_import` | `admin/` 与 `api/` 禁止导入模块根包，依赖必须通过参数显式传入。 |
+| `contract_dependency` | `contract/` 禁止依赖本模块根包或任何实现子包。 |
+
+## 常见误区与验证
+
+- **在 `Register` 中执行副作用**：`db:sync --plan` 会以预览模式运行 `Register` 收集模型，但不会运行 `Init` 或 `Boot`。切勿在 `Register` 中发起网络连接、启动后台协程或查询数据库。
+- **模块停用行为**：当模块在项目配置中被禁用时，`Depends()`、`Init`、`Register`、`Boot` 与 `Shutdown` 会自动跳过。
+- **跨模块耦合**：不要导入其他模块的 `internal/` 包，跨模块协作请统一通过 `contract/` 与 `kit.Events()` 完成。
+
+运行以下命令一次验证目录规范、权限声明、页面契约与 Go 测试：
+
+```sh
+go test -race -count=1 ./...
+go vet ./...
+```
+
+下一步：[数据库与 Oro ORM](/aula/zh-cn/backend/database/) 或 [CLI 与模块测试](/aula/zh-cn/reference/cli-testing/)。

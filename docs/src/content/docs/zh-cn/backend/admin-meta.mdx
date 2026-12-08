@@ -1,0 +1,172 @@
+---
+title: 后台元数据与导航
+description: 通过 *aula.Kit 声明递归预设菜单、后台可编辑数据字典、仪表盘卡片、模块配置项与多语言资源包。
+---
+
+Aula 让每个模块保持高度自包含：导航菜单、数据字典、仪表盘卡片、模块配置与多语言文案均通过 `*aula.Kit` 在 Go 代码中声明。安装 `system` 模块后，管理员可以在后台界面直接覆盖菜单结构、编辑字典标签与保存配置，既不影响代码升级，也不破坏模块边界。
+
+## 页面路由与递归菜单
+
+Aula 将**页面路由**与**侧边栏菜单**严格解耦：
+- `kit.Pages().Add(...)` 注册前端页面地址及其 JSON/JS 源文件（`aula.PageRoute`）。即使管理员从菜单中移除了某入口，页面地址本身依然可达。
+- `kit.Menus().Add(...)` 与 `kit.Menus().AddTo(parent, ...)` 使用 `menu.Dir(alias, title)` 和 `menu.Preset(routeName)` 声明默认预设导航树。
+
+```go
+if err := kit.Pages().Add(
+	aula.PageRoute{
+		Name:     "shop.order.list",
+		Path:     "/shop/orders",
+		Page:     "pages/orders.json",
+		Title:    "Orders",
+		TitleKey: "shop.menu.orders",
+		Icon:     "shopping-bag",
+	},
+	aula.PageRoute{
+		Name:     "shop.order.show",
+		Path:     "/shop/orders/{id}", // 自动转换为 React Router 的 /shop/orders/:id
+		Page:     "pages/order-detail.json",
+		Title:    "Order Detail",
+		TitleKey: "shop.menu.orderDetail",
+	},
+); err != nil {
+	return err
+}
+
+// 注册顶层目录与任意层级子菜单
+if err := kit.Menus().Add(
+	menu.Dir("shop", "Shop").LabelKey("shop.menu.root").Icon("store").Sort(30).Children(
+		menu.Dir("shop.sales", "Sales").LabelKey("shop.menu.sales").Children(
+			menu.Preset("shop.order.list"),
+		),
+	),
+); err != nil {
+	return err
+}
+
+// 或挂载到其他模块已声明的任意层级目录下
+_ = kit.Menus().AddTo("system.config", menu.Preset("shop.settings"))
+```
+
+## 数据字典
+
+数据字典用于声明业务代码依赖的命名选项列表（例如订单状态、客户来源）。代码声明的字典编码与选项值受保护不可删除，而管理员可在后台修改标签文案、徽章色、排序、停用状态或追加新选项：
+
+```go
+if err := kit.Dictionaries().Register(aula.DictionaryDefinition{
+	Code:     "shop.order_status",
+	Label:    "Order Status",
+	LabelKey: "shop.dict.orderStatus",
+	Entries: []aula.DictionaryEntry{
+		{Value: "pending", Label: "Pending", LabelKey: "shop.status.pending", Tone: "warning", Sort: 10},
+		{Value: "paid", Label: "Paid", LabelKey: "shop.status.paid", Tone: "success", Sort: 20},
+		{Value: "refunded", Label: "Refunded", LabelKey: "shop.status.refunded", Tone: "danger", Sort: 30},
+	},
+}); err != nil {
+	return err
+}
+```
+
+在 Go 服务中校验表单提交的值是否属于启用中的字典项：
+
+```go
+ok, err := kit.Dictionaries().Has(ctx, "shop.order_status", input.Status)
+```
+
+在 Lumi JSON 页面中，下拉框或表格徽章列可直接按字典编码绑定：
+
+```json
+{
+  "type": "Select",
+  "props": {
+    "name": "status",
+    "source": { "dictionary": "shop.order_status" }
+  }
+}
+```
+
+允许的 `Tone` 取值（`aula.DictionaryTones`）：`neutral`、`primary`、`success`、`warning`、`danger`、`info`。
+
+## 仪表盘卡片
+
+通过 `kit.AddDashboardWidget` 向默认后台首页贡献按权限过滤的动态统计卡片。若构建函数返回错误，框架会记录告警日志并跳过该卡片，确保单个模块异常不会拖垮首页：
+
+```go
+if err := kit.AddDashboardWidget("shop.summary", "shop.order.list", func(ctx context.Context, days int) (*aula.DashboardWidget, error) {
+	count, err := svc.CountRecent(ctx, days)
+	if err != nil {
+		return nil, err
+	}
+	return &aula.DashboardWidget{
+		TitleKey:       "shop.widget.title",
+		Icon:           "shopping-bag",
+		Sort:           20,
+		Href:           "/shop/orders",
+		ActionLabelKey: "shop.widget.viewAll",
+		Items: []aula.DashboardWidgetItem{
+			{
+				Key:      "orders",
+				LabelKey: "shop.widget.recentOrders",
+				Value:    fmt.Sprintf("%d", count),
+				Tone:     "primary",
+			},
+		},
+	}, nil
+}); err != nil {
+	return err
+}
+```
+
+## 模块配置与多语言资源
+
+使用 `kit.Settings().Register` 声明模块配置与默认值。键名采用 `<group>.<field>` 格式，支持 `aula.SettingText`（默认）、`aula.SettingBool`、`aula.SettingNumber` 与 `aula.SettingImage` 四种类型：
+
+```go
+if err := kit.Settings().Register(
+	aula.SettingDefinition{Key: "shop.currency", Label: "Currency", Default: "CNY", Type: aula.SettingText},
+	aula.SettingDefinition{Key: "shop.auto_cancel_hours", Label: "Auto Cancel Hours", Default: "24", Type: aula.SettingNumber},
+	aula.SettingDefinition{Key: "shop.allow_refund", Label: "Allow Refund", Default: "true", Type: aula.SettingBool},
+); err != nil {
+	return err
+}
+
+// 读取已保存配置（自动合并默认值，即使未加载 system 模块也可正常工作）
+vals, err := kit.Settings().Get(ctx, "shop.currency", "shop.auto_cancel_hours")
+```
+
+在 `assets.go` 中内嵌 `pages/` 与 `locales/`，并在 `Register` 中调用 `kit.Assets(Assets)`：
+
+```go
+package shop
+
+import "embed"
+
+//go:embed all:pages all:locales
+var Assets embed.FS
+```
+
+保持 `locales/en-US.json` 与 `locales/zh-CN.json` 的键 100% 对齐。本地开发时设置环境变量 `AULA_DEV=true`，`kit.Assets` 会直接从源码目录热读取页面与语言文件，无需重新编译。
+
+## 核心 API 速查
+
+| API | 用途说明 |
+| :--- | :--- |
+| `kit.Pages().Add(aula.PageRoute{...})` | 注册前端页面路由（JSON 规范 `Page` 或 ES 模块 `Module`） |
+| `kit.Menus().Add(...)` / `AddTo(parent, ...)` | 声明递归预设菜单树（`menu.Dir`、`menu.Preset`） |
+| `kit.Dictionaries().Register(...)` / `Get` / `Has` | 注册、合并读取与校验后台可编辑数据字典 |
+| `kit.AddDashboardWidget(id, perm, build)` | 向默认首页注册受权限控制的概览卡片 |
+| `kit.Settings().Register(...)` / `Get` / `Set` | 声明强类型配置默认值并读写运行时持久化值 |
+| `kit.Assets(fs)` / `kit.Locales()` / `kit.Translator(ctx)` | 注册内嵌页面/语言包并获取运行时翻译器 |
+
+## 常见误区与验证
+
+- **带路径参数的页面不能加入预设菜单**：包含 `{id}` 的页面路由（如 `/shop/orders/{id}`）只需通过 `kit.Pages().Add` 注册，不要传入 `menu.Preset(...)`。
+- **字典编码与值的格式约束**：字典编码需满足 `^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`（≤ 64 字节）；选项值需满足 `^[A-Za-z0-9_.:-]+$`（≤ 64 字节）。
+- **多语言键完整对齐**：`pages/*.json` 中所有 `{ "$t": "..." }` 键及自定义操作 `labelKey` 都必须在 `en-US.json` 与 `zh-CN.json` 中成对存在。
+
+使用 `aulatest` 一键校验页面、菜单、权限与多语言一致性：
+
+```sh
+go test -race -run TestModulePages ./...
+```
+
+下一步：[基础设施能力](/aula/zh-cn/backend/infra/) 或 [JSON 声明式页面](/aula/zh-cn/ui/json-pages/)。

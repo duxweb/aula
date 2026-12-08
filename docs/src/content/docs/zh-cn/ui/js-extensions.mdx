@@ -1,0 +1,193 @@
+---
+title: JS 扩展与自定义前端
+description: 编写免打包 ES Module JS 页面、声明命名抽屉、使用 TransformPage 与 AppConfig 钩子以及替换内置 Lumi 前端基座。
+---
+
+所有后台页面都应优先用纯 JSON Spec（`pages/*.json`）实现。仅当页面需要 JSON 无法表达的复杂交互编排（如拖拽画布、多步骤可视化配置器或实时流式看板）时，再降级到 JavaScript 模块页面（`pages/*.js`）。
+
+## 何时降级到 JS 页面
+
+| 业务需求 | 推荐方案 |
+| :--- | :--- |
+| 标准 CRUD 列表、树形表、抽屉表单、详情页、系统设置 | JSON Spec（`pages/*.json`） |
+| 交互式图表切换、实时日志流、自定义文件管理器、拖拽编排 | JS 模块页面（`pages/*.js`） |
+| 需要在多个 JSON 页面复用的自定义 React 组件 | 自定义 Lumi 前端基座（`FrontendConfig.Base`） |
+
+## 编写与托管模块 JS 页面
+
+在 Go 中通过 `PageRoute.Module`（而非 `Spec`）注册 JS 页面路由：
+
+```go
+err := kit.Pages().Add(aula.PageRoute{
+    Name:     "system.notice.page",
+    Path:     "/system/notices",
+    Module:   "pages/notices.js",
+    Title:    "通知中心",
+    TitleKey: "system.notices",
+})
+```
+
+Aula 会在 `/admin/assets/<module>/pages/<file>.js` 直接提供该文件。Lumi 以原生浏览器 ES Module 加载并注入共享 `runtime`，**无需任何打包器或 JSX 编译步骤**：
+
+```js
+export default function (runtime) {
+  const { createElement: h, useCallback, useEffect, useState } = runtime.React
+  const ui = runtime.ui
+  const admin = runtime.admin
+
+  return function OverviewPage() {
+    const lumi = runtime.lumi.useLumi()
+    const { t } = ui.useUiText()
+    const [data, setData] = useState(null)
+    const [loading, setLoading] = useState(true)
+
+    const load = useCallback(async () => {
+      setLoading(true)
+      try {
+        const res = await lumi.getDataProvider().custom({
+          url: 'system/dashboard',
+          method: 'GET',
+        })
+        setData(res?.data ?? null)
+      } finally {
+        setLoading(false)
+      }
+    }, [lumi])
+
+    useEffect(() => { void load() }, [load])
+
+    return h(admin.LumiPage, {
+      title: t('system.dashboard.title', '数据概览'),
+    }, loading
+      ? h(ui.LumiSkeleton, { rows: 4 })
+      : h(admin.LumiMetricCard, {
+          label: t('system.dashboard.requests', '请求数'),
+          value: data?.requests ?? 0,
+        }))
+  }
+}
+```
+
+### 命名抽屉与 `aulatest` 校验
+
+当 JSON 页面通过静态名称打开由 JS 实现的抽屉（`openDrawer` 使用 `"name"` 而非 `"src"`）时，请在 `aulatest.Options.NamedDrawers` 中声明名称到内嵌 JS 文件的映射，使 `aulatest.CheckModule` / `aulatest.CheckPages` 自动校验每个命名抽屉均有对应实现：
+
+```go
+func TestModulePages(t *testing.T) {
+    aulatest.CheckModule(t, New(), aulatest.Options{
+        Module: "workorder",
+        NamedDrawers: map[string]string{
+            "workorder.item.detail": "ext/work-order-details.js",
+        },
+    })
+}
+```
+
+## 运行时钩子：`TransformPage` 与 `AppConfig`
+
+Aula 在 `frontend_extensions.go` 中提供了两个 Go 扩展钩子，使模块与插件能够按当前登录管理员动态调整前端输出：
+
+### `kit.TransformPage`
+
+`kit.TransformPage(name, fn)` 会在每次请求当前模块的指定资源文件（例如 `"pages/settings.json"`）时执行实时改写，并传入权限判断函数 `can func(permission string) bool`。Aula 会自动为改写后的响应附加 `Cache-Control: no-store` 与 `Vary: Authorization, Cookie`：
+
+```go
+err := kit.TransformPage("pages/settings.json", func(ctx context.Context, page []byte, can func(string) bool) ([]byte, error) {
+    sections, err := kit.CollectSettingsSections(ctx)
+    if err != nil {
+        return nil, err
+    }
+    return assembleSettingsPage(page, sections, can)
+})
+```
+
+### `kit.AppConfig`
+
+`kit.AppConfig(contributor)` 用于向 `/admin/manifest.json` 的 `app` 字段按权限注入运行时配置（例如仅在模块启用且用户具备权限时开启顶栏通知铃铛或 AI 助手面板）：
+
+```go
+kit.AppConfig(func(ctx context.Context, can func(string) bool) map[string]any {
+    if !can("system.notice.read") {
+        return nil
+    }
+    return map[string]any{
+        "notices": map[string]any{
+            "resource": "system/notices",
+            "page":     "/system/notices",
+        },
+    }
+})
+```
+
+由于 `kit.AppConfig` 底层基于 `aula.AppConfigEvent` 事件收集，独立进程运行的插件也可以用完全相同的方式贡献配置。
+
+## 自定义与替换内置 Lumi 前端基座
+
+默认情况下，Aula 直接内嵌预编译的 Lumi Admin 外壳（`base/lumi-admin.js`、`base/lumi-admin.css` 与懒加载 `chunks/`）并挂载于 `/admin/lumi`。你可以通过 `FrontendConfig.Base` 与 `FrontendConfig.BaseURL` 替换为项目自定义构建或外部 CDN，无需修改框架源码：
+
+| 配置方式 | 使用的构建产物 | 公开 URL |
+| :--- | :--- | :--- |
+| 两个字段均未设置（默认） | Aula 内置构建（`base/`） | `/admin/lumi` |
+| 设置 `Base` | 本地 `os.DirFS` 或项目 `embed.FS` | `/admin/lumi` 或自定义的根相对 `BaseURL` |
+| 仅设置根相对 `BaseURL` | Aula 内置构建 | 配置的路径前缀 |
+| 仅设置绝对 HTTP(S) `BaseURL` | 外部 CDN 构建（需允许跨域 ES Module） | 配置的 URL |
+
+### 加载本地或内嵌自定义构建
+
+```go
+// 从本地磁盘加载（适合前端联调）
+app.Frontend(aula.FrontendConfig{
+    ID:      "my-project",
+    Title:   "My Admin",
+    Base:    os.DirFS(filepath.Join(projectRoot, "web", "dist")),
+    BaseURL: "/project-ui",
+})
+```
+
+如需单文件二进制部署，可将 `web/dist` 直接内嵌进 starter：
+
+```go
+//go:embed all:web/dist
+var projectFrontend embed.FS
+
+files, err := fs.Sub(projectFrontend, "web/dist")
+// 将 files 赋给 FrontendConfig.Base
+```
+
+Starter 项目也支持通过环境变量配置：
+- `AULA_FRONTEND_DIR`：构建产物目录（相对路径基于 `AULA_ROOT` 解析）。
+- `AULA_FRONTEND_URL`：根相对静态前缀（默认 `/admin/lumi`）或绝对 HTTP(S) CDN 地址。
+
+自定义构建目录根路径必须包含 `lumi-admin.js` 与 `lumi-admin.css`（打包时需使用相对路径 `./`，确保分包与字体在任意前缀下正常加载）。Aula 会在启动时校验两个入口文件；自定义 `Base` 会完整替换内置构建，不会回退到内置文件。
+
+### 覆盖单个模块页面文件
+
+如果只需要微调某个模块的 JSON 或 JS 页面，无需重新编译模块或前端基座，直接将文件放到 starter 的 `public/` 目录（通过 `FrontendConfig.Public` 传入）：
+
+```text
+public/admin/assets/system/pages/administrators.json
+```
+
+Aula 会优先从 `FrontendConfig.Public` 读取，未命中时再回退到模块内嵌的 `kit.Assets`。
+
+## 扩展接口速查与常见陷阱
+
+| 钩子 / 配置项 | 签名 / 类型 | 行为说明 |
+| :--- | :--- | :--- |
+| `kit.TransformPage` | `(name string, fn PageTransform) error` | 按访问者动态改写 `<module>/<name>`，自动附加 `no-store` |
+| `kit.AppConfig` | `(contributor AppConfigContributor)` | 按权限向 `/admin/manifest.json` 合并 `app` 配置 |
+| `FrontendConfig.Base` | `fs.FS` | 自定义 Lumi 构建文件系统，根目录须含 `lumi-admin.js` 与 `lumi-admin.css` |
+| `FrontendConfig.BaseURL` | `string` | 本地前缀（不可与 `/api/admin`、`/admin/assets`、`/admin/i18n`、`/admin/uploads`、`/admin/config.json`、`/admin/manifest.json` 重叠）或 HTTP(S) CDN URL |
+| `FrontendConfig.Public` | `fs.FS` | 运行时单文件覆盖目录（`admin/assets/<module>/...`） |
+
+### 常见陷阱与校验
+
+- **禁止在 JS 页面中使用 `.text-body`**：该类编译为 `color: var(--background)`（在明暗主题下均与背景同色不可见），请改用 `text-sm text-foreground` 与 `text-caption text-muted-foreground`。
+- **仅使用 Lumi 公开 Tailwind 白名单工具类**：仅 `public-utilities.css` 中的类可用（`gap-{0..6,8,10,12}`、`p-{0..6,8,10,12}`、`rounded-panel`、`bg-subtle`、`bg-card`、`{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`），禁止使用 `max-h-[60vh]` 等任意值或 `px-3.5` 等小数间距。
+- **不可同时配置 `Base` 与外部 HTTP(S) `BaseURL`**：Aula 会在启动阶段直接报错拦截。
+- **校验 JS 语法与模块契约**：
+
+```sh
+node --check pages/*.js
+go test -race -count=1 ./...
+```

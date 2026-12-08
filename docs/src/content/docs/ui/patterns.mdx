@@ -1,0 +1,355 @@
+---
+title: UI Patterns
+description: Copy-pasteable Lumi JSON patterns for dictionaries, tree tables, batch actions, file uploads, dashboard stats, and system settings.
+---
+
+This cookbook collects the six most common admin UI patterns in Aula. Every example uses verified Lumi Catalog components and matches Aula's backend conventions in [Admin Meta](/aula/backend/admin-meta/) and [Infrastructure](/aula/backend/infra/).
+
+## Dictionary-Bound Select and Status Badges
+
+When administrators need to rename, reorder, or color options at runtime (such as lead sources or ticket types), bind both table columns and form selects directly to an Aula dictionary key (`<module>.<name>`):
+
+```json
+{
+  "columns": [
+    {
+      "field": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "kind": "badge",
+      "dictionary": "sales.sources"
+    }
+  ],
+  "filterFields": [
+    {
+      "field": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "widget": "select",
+      "source": { "dictionary": "sales.sources" }
+    }
+  ]
+}
+```
+
+In a `FormPage`, bind a `Select` control to the same dictionary:
+
+```json
+{
+  "channel": {
+    "type": "FormField",
+    "props": {
+      "name": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "value": { "$bindState": "/values/channel" },
+      "fieldType": "custom"
+    },
+    "children": ["channelSelect"]
+  },
+  "channelSelect": {
+    "type": "Select",
+    "props": {
+      "value": { "$bindState": "/values/channel" },
+      "clearable": true,
+      "source": { "dictionary": "sales.sources" }
+    },
+    "children": []
+  }
+}
+```
+
+Reserve dictionaries for admin-managed option lists. Use `Switch` for booleans and `source: { "resource": "..." }` for foreign-key relations.
+
+## Tree Table and Tree Selector
+
+For hierarchical resources like departments or categories, set `"tree": true` and `"defaultExpandDepth": 1` on `ListPage` (from `system/pages/departments.json`):
+
+```json
+{
+  "list": {
+    "type": "ListPage",
+    "props": {
+      "resource": "departments",
+      "title": { "$t": "system.page.departments.title" },
+      "statePath": "/list",
+      "tree": true,
+      "defaultExpandDepth": 1,
+      "activeRow": { "$bindState": "/list/row" },
+      "columns": [
+        { "field": "name", "label": { "$t": "system.field.name" }, "editable": { "$can": "system.department.edit" } },
+        { "field": "parent_id", "label": { "$t": "system.field.parent_id" }, "labelField": "parent_name" },
+        { "field": "sort", "label": { "$t": "system.field.sort" }, "editable": { "$can": "system.department.edit" }, "editor": "number" },
+        { "field": "actions", "kind": "actions", "label": { "$t": "system.label.actions" } }
+      ]
+    },
+    "children": [],
+    "slots": {
+      "actions": ["create"],
+      "rowActions": ["edit", "confirmDelete"]
+    }
+  }
+}
+```
+
+Inside forms, choose between:
+- **`TreeSelect`** for multi-select permission or route trees (`"multiple": true`, `"checkable": true`, `"checkStrategy": "leaf"`).
+- **`Cascader`** for single hierarchical parent selection (never flatten paths with `" / "` in a `Select`).
+
+```json
+{
+  "parentSelect": {
+    "type": "TreeSelect",
+    "props": {
+      "value": { "$bindState": "/values/parent_id" },
+      "clearable": true,
+      "searchable": true,
+      "source": {
+        "resource": "departments",
+        "labelField": "name",
+        "valueField": "id",
+        "childrenField": "children"
+      },
+      "ariaLabel": { "$t": "system.field.parent_id" }
+    },
+    "children": []
+  }
+}
+```
+
+## Batch Row Actions and Confirm Dialogs
+
+Enable row selection on `ListPage` with `selectable`, `bulkActions`, `selectedKeys`, and `activeAction`. Use a themed `Dialog` (not browser-native `confirm`) to confirm destructive batch operations, then call `request` + `invalidate`:
+
+```json
+{
+  "root": "list",
+  "state": {
+    "bulk": { "open": false }
+  },
+  "elements": {
+    "list": {
+      "type": "ListPage",
+      "props": {
+        "resource": "orders",
+        "title": { "$t": "shop.page.orders.title" },
+        "statePath": "/list",
+        "selectable": true,
+        "selectedKeys": { "$bindState": "/list/selected" },
+        "activeAction": { "$bindState": "/list/action" },
+        "bulkActions": [
+          { "value": "archived", "label": { "$t": "shop.bulk.archive" } },
+          { "value": "delete", "label": { "$t": "shop.bulk.delete" }, "tone": "danger" }
+        ],
+        "columns": [
+          { "field": "order_no", "label": { "$t": "shop.field.orderNo" } },
+          { "field": "status", "kind": "badge", "label": { "$t": "shop.field.status" } }
+        ]
+      },
+      "on": {
+        "bulkAction": {
+          "action": "setState",
+          "params": { "statePath": "/bulk/open", "value": true }
+        }
+      },
+      "slots": {
+        "actions": ["bulk-dialog"]
+      },
+      "children": []
+    },
+    "bulk-dialog": {
+      "type": "Dialog",
+      "props": {
+        "open": { "$bindState": "/bulk/open" },
+        "title": { "$t": "shop.bulk.confirmTitle" },
+        "description": { "$t": "shop.bulk.confirmDesc" },
+        "tone": "danger",
+        "confirmText": { "$t": "shop.bulk.apply" },
+        "cancelText": { "$t": "common.cancel" }
+      },
+      "on": {
+        "cancel": {
+          "action": "setState",
+          "params": { "statePath": "/bulk/open", "value": false }
+        },
+        "confirm": [
+          {
+            "action": "setState",
+            "params": { "statePath": "/bulk/open", "value": false }
+          },
+          {
+            "action": "request",
+            "params": {
+              "url": "orders/batch",
+              "method": "POST",
+              "payload": {
+                "action": { "$state": "/list/action" },
+                "selected": { "$state": "/list/selected" }
+              }
+            },
+            "onSuccess": {
+              "action": "invalidate",
+              "params": { "resource": "orders" }
+            }
+          }
+        ]
+      },
+      "children": []
+    }
+  }
+}
+```
+
+For single-row destructive actions, wrap the row button in `Popconfirm` (as shown in [JSON Pages](/aula/ui/json-pages/)).
+
+## File and Image Upload Bound to Storage
+
+Aula wires the default upload handler in `/admin/config.json` to `kit.Storage()` (serving public uploads under `/admin/uploads/{file...}`). In any `FormPage` or `SettingsForm`, wrap `Upload` inside a `FormField` with `"fieldType": "custom"`:
+
+```json
+{
+  "site-logo": {
+    "type": "FormField",
+    "props": {
+      "name": "logo",
+      "label": { "$t": "system.preferences.logo" },
+      "value": { "$bindState": "/site/logo" },
+      "help": { "$t": "system.preferences.logoHelp" },
+      "fieldType": "custom"
+    },
+    "children": ["site-logo-control"]
+  },
+  "site-logo-control": {
+    "type": "Upload",
+    "props": {
+      "value": { "$bindState": "/site/logo" },
+      "variant": "image",
+      "accept": ".png,.jpg,.jpeg,.webp",
+      "hint": { "$t": "system.preferences.logoUploadHint" },
+      "maxFiles": 1
+    },
+    "children": []
+  }
+}
+```
+
+Use `"variant": "image"` for image previews and `"variant": "file"` for documents. Set `"multiple": true` and `"maxFiles": 5` when binding an array of uploaded URLs.
+
+## Stats Cards and Chart Overview
+
+Combine `Query`, `DashboardPage`, `DashboardCard`, `MetricCard`, and `BarChart` to build a zero-JS KPI overview backed by your Go stats endpoint (see [Open API and Stats](/aula/advanced/api-stats/)):
+
+```json
+{
+  "root": "shell",
+  "state": {
+    "stats": { "data": { "metrics": [], "daily": [] } }
+  },
+  "elements": {
+    "shell": {
+      "type": "Fragment",
+      "props": {},
+      "children": ["loadStats", "dashboard"]
+    },
+    "loadStats": {
+      "type": "Query",
+      "props": {
+        "resource": "analytics",
+        "operation": "custom",
+        "url": "analytics/overview",
+        "resultPath": "/stats"
+      },
+      "children": []
+    },
+    "dashboard": {
+      "type": "DashboardPage",
+      "props": {
+        "title": { "$t": "analytics.page.title" },
+        "description": { "$t": "analytics.page.description" },
+        "metrics": { "$state": "/stats/data/metrics" }
+      },
+      "children": ["trendCard"]
+    },
+    "trendCard": {
+      "type": "DashboardCard",
+      "props": {
+        "title": { "$t": "analytics.card.dailyRequests" },
+        "span": "full"
+      },
+      "children": ["dailyChart"]
+    },
+    "dailyChart": {
+      "type": "BarChart",
+      "props": {
+        "points": { "$state": "/stats/data/daily" },
+        "showValues": true,
+        "ariaLabel": { "$t": "analytics.card.dailyRequests" }
+      },
+      "children": []
+    }
+  }
+}
+```
+
+Each entry in `daily` follows `{ "key": "2026-04-01", "label": "04-01", "value": 1240, "tone": "primary" }`. For dense interactive dashboards with custom time-window toggles or live refresh events (`lumi:data-mutated`), see [JS Extensions](/aula/ui/js-extensions/).
+
+## System Settings Form Section
+
+Modules contribute settings cards to the shared System Settings page (`SettingsPage`) using `kit.AddSettingsSection` and a JSON fragment built with `SettingsForm` (modeled on `system/settings/site.json`):
+
+```json
+{
+  "elements": {
+    "site": {
+      "type": "SettingsForm",
+      "props": {
+        "resource": "system/preferences",
+        "id": "site",
+        "title": { "$t": "system.preferences.siteCard" },
+        "description": { "$t": "system.preferences.siteCardDescription" },
+        "icon": "global",
+        "valuesPath": "/site"
+      },
+      "children": ["site-title", "site-copyright"]
+    },
+    "site-title": {
+      "type": "FormField",
+      "props": {
+        "name": "title",
+        "label": { "$t": "system.preferences.siteTitle" },
+        "value": { "$bindState": "/site/title" },
+        "checks": [
+          { "type": "required", "message": { "$t": "system.preferences.siteTitleRequired" } }
+        ]
+      },
+      "children": []
+    },
+    "site-copyright": {
+      "type": "FormField",
+      "props": {
+        "name": "copyright",
+        "label": { "$t": "system.preferences.copyright" },
+        "value": { "$bindState": "/site/copyright" }
+      },
+      "children": []
+    }
+  }
+}
+```
+
+Aula dynamically assembles all registered sections per request via `kit.TransformPage("pages/settings.json", ...)` and filters them by the viewer's permissions.
+
+## Pattern Reference and Guardrails
+
+| Pattern | Primary Components | Key Props |
+| :--- | :--- | :--- |
+| **Dictionary** | `ListPage` column, `Select` | `dictionary`, `source: { "dictionary": "..." }` |
+| **Tree** | `ListPage`, `TreeSelect`, `Cascader` | `tree: true`, `defaultExpandDepth`, `checkStrategy: "leaf"` |
+| **Batch Actions** | `ListPage`, `Dialog`, `Popconfirm` | `selectable`, `bulkActions`, `selectedKeys`, `activeAction` |
+| **Upload** | `FormField`, `Upload` | `fieldType: "custom"`, `variant: "image" \| "file"`, `maxFiles` |
+| **Overview** | `DashboardPage`, `DashboardCard`, `MetricCard`, `BarChart` | `metrics`, `points`, `showValues` |
+| **Settings** | `SettingsPage`, `SettingsForm` | `resource`, `id`, `valuesPath` |
+
+### Common Pitfalls and Verification
+
+- **No counts in tab or view labels**: Keep `views` and `Tabs` labels plain text without `(12)` suffixes.
+- **Use `chips` for small enum filters**: In `filterFields`, enums with ≤ 6 options should use `"widget": "chips"` instead of `"widget": "select"`.
+- **Keep `IconPicker` and `ColorSwatches` full-width**: Place them on separate rows so the custom swatch button never wraps onto an orphan line.
+- **Validate every spec**: Run `npx -y @duxweb/lumi-check pages/<file>.json --kind spec --json` and `go test -race -count=1 ./...` after edits.

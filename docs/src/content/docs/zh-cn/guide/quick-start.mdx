@@ -1,24 +1,51 @@
 ---
 title: 快速开始
-description: 使用 Go 1.27+、Runa、Oro 与 Lumi Admin 在几分钟内运行一个 Aula 模块化 Go 应用。
+description: 使用 Go 1.27+、Runa、Oro 与零构建 Lumi Admin 在几分钟内运行一个 Aula 模块化 Go 应用。
 ---
 
-Aula 是基于 **Runa**（微内核 HTTP/DI 框架）、**Oro**（Go 1.27+ 泛型 ORM）与 **Lumi**（JSON 驱动的后台管理界面）构建的模块化 Go 应用框架。
+Aula 将 **Runa**（微内核 HTTP/DI 框架）、**Oro**（Go 1.27+ 泛型 ORM）与 **Lumi**（零构建 JSON/JS 后台外壳）组合为单一 Go 二进制文件。默认后台界面已内嵌于 Go 二进制中，运行后台无需安装 Node.js 或配置前端构建链。
 
 ## 环境要求
 
-- **Go 1.27+**
-- 默认后台管理界面无需安装 Node.js 或执行前端构建——Aula 已将编译好的 Lumi Admin 外壳直接嵌入 Go 二进制文件中。
+- **Go 1.27+**（通过 `go version` 确认）
+- **数据库**：SQLite（零配置默认）、MySQL 8+ 或 PostgreSQL 15+
+- **Node.js**（可选）：仅在 CI 运行 `@duxweb/lumi-check` 或开发自定义 JS 扩展页面时需要
 
-## 安装依赖
+## 方式一：Starter 模板
+
+生产项目推荐直接克隆 `aula-starter`，开箱集成 Runa 基础设施、可视化安装向导、插件加载与默认模块。
+
+```bash
+git clone https://github.com/duxweb/aula-starter.git my-app
+cd my-app
+go run .
+```
+
+### 目录结构
+
+```text
+my-app/
+├── main.go               # Runa 运行时与 aula.Provider(...) 装配
+├── modules.gen.go        # 自动生成的模块注册文件（由 aula CLI 维护）
+├── aula.modules.json     # 已安装模块清单
+├── frontend.go           # 内嵌 Lumi 外壳与本地开发目录覆盖
+├── plugins.go            # 插件加载与签名策略
+├── config/
+│   ├── app.toml          # 应用名称与运行环境
+│   └── database.toml     # 数据库驱动、DSN 与表前缀
+├── storage/              # 本地 SQLite、上传文件与 install.lock
+└── app/                  # 业务源码模块目录（由 aula gen module 生成）
+```
+
+## 方式二：嵌入现有项目
+
+如果要在已有 Go 项目中集成 Aula 或快速启动轻量服务，直接安装依赖并使用 `aula.New()`：
 
 ```bash
 go get github.com/duxweb/aula
 ```
 
-## 最小可运行应用
-
-创建 `main.go`，定义一个最小模块并通过 `kit.Web()` 注册一个公开路由：
+创建 `main.go`，编写最小模块并通过 `kit.Web()` 注册公开路由：
 
 ```go
 package main
@@ -36,31 +63,83 @@ type HelloModule struct{}
 func (HelloModule) Name() string { return "hello" }
 
 func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
-	kit.Web().Get("/api/hello", func(c *route.Context) error {
-		return c.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
-	})
+	kit.Web().Get("/hello", func(ctx *route.Context) error {
+		return ctx.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
+	}).SkipAuth().SkipPermission()
 	return nil
 }
 
 func main() {
-	app := aula.New().Module(HelloModule{})
+	app := aula.New().
+		HTTPServer(":8080").
+		Module(HelloModule{})
 	if err := app.Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-## 启动服务
-
-直接运行应用：
+启动服务：
 
 ```bash
-go run . serve
+go run .
+```
+
+## 配置与环境变量
+
+`aula-starter` 启动时从 `config/` 目录（由 `runa.ConfigPath("config")` 指定）加载 TOML 配置，并读取环境变量。
+
+### 配置文件
+
+```toml
+# config/app.toml
+name = "my-app"
+environment = "production"
+```
+
+```toml
+# config/database.toml
+driver = "sqlite" # sqlite | mysql | postgres
+dsn = "storage/aula.db"
+table_prefix = ""
+```
+
+### 常用环境变量
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `AULA_ADDR` | `:8080` | HTTP 监听地址（`host:port`） |
+| `AULA_ROOT` | `.` | 项目根目录，用于定位 `config/`、`storage/` 与 `plugins/` |
+| `AULA_DEV` | `false` | 设为 `true` 时跳过资源/语言缓存，直接读取本地 `pages/` 目录 |
+| `AULA_FRONTEND_DIR` | *（空）* | 使用本地前端构建目录覆盖内嵌 Lumi 外壳 |
+| `AULA_LUMI_CHECK` | *（自动）* | 手动指定 `lumi-check` 可执行文件路径 |
+
+### 默认访问路径
+
+| 路径 | 用途 |
+| :--- | :--- |
+| `/` | 默认欢迎页（任意模块在 `kit.Web()` 注册根路由时自动让位） |
+| `/install` | 首次运行可视化安装向导（生成 `storage/install.lock` 后自动关闭） |
+| `/admin` | 内嵌 Lumi Admin 后台管理界面 |
+| `/api/admin/docs` | 后台 OpenAPI 3.1 交互文档（规范地址 `/api/admin/openapi.json`） |
+| `/api/docs` | 对外 OpenAPI 3.1 文档，安装 `aula.APIOpenAPIConfig()` 后启用（`/api/openapi.json`） |
+
+## 常见问题与验证
+
+- **Go 版本不匹配**：Oro 使用 Go 1.27+ 泛型方法（`kit.DB().Use[T]()`），运行前请先确认 `go version`。
+- **多仓 `go.work` 干扰**：在多仓库工作区下运行测试时，建议加上 `GOWORK=off` 确保模块依赖独立。
+- **修改页面 JSON 实时生效**：开发时设置 `AULA_DEV=true`，修改 `pages/*.json` 和 `locales/*.json` 后刷新浏览器即可生效，无需重新编译。
+
+验证服务是否正常响应：
+
+```bash
+curl -s http://127.0.0.1:8080/hello
+curl -s -H "Accept: application/json" http://127.0.0.1:8080/
 ```
 
 ## 下一步
 
-- [安装与数据库准备](/aula/zh-cn/guide/installation/) — 了解独立安装器对 SQLite、MySQL 和 PostgreSQL 的数据库连接检测与自动建库行为。
-- [HTTP 与响应](/aula/zh-cn/guide/http/) — 了解默认欢迎页回退、模块自定义首页、三大路由组（`kit.Admin()`、`kit.API()`、`kit.Web()`）以及内容协商。
-- [模块与 CLI](/aula/zh-cn/core/modules/) — 使用 `aula` CLI 生成与管理模块、权限边界、事件扩展以及数据库生命周期命令。
-- [开放 API 与多维统计](/aula/zh-cn/core/api-and-stats/) — 了解统一 HMAC-SHA256 签名规范、路由树自动授权与多域统计引擎。
+- [开发第一个模块](/aula/zh-cn/guide/first-module/) — 10 分钟端到端 CRUD 实战：Oro 模型、泛型 API 与 Lumi JSON 页面。
+- [部署与 HTTP 规范](/aula/zh-cn/guide/deployment/) — 安装向导、路由约定、单二进制编译、Docker 与 Nginx 反向代理。
+- [模块与生命周期](/aula/zh-cn/backend/modules/) — 深入了解模块边界、依赖声明与生命周期钩子。
+- [JSON 页面规范](/aula/zh-cn/ui/json-pages/) — 使用 `$state`、`$t` 与 `$can` 编写零构建 Lumi 后台页面。

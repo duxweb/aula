@@ -1,0 +1,530 @@
+---
+title: 开发第一个模块
+description: 10 分钟从零构建完整的 products CRUD 模块，涵盖 Oro 模型、泛型后台 API、零构建 Lumi JSON 页面与 aulatest 契约验证。
+---
+
+本教程带你从零构建一个符合生产规范的 `products` 商品模块：数据模型、业务服务层、泛型后台 CRUD 接口、零构建 Lumi JSON 页面、双语国际化与自动化契约测试。
+
+## 1. 生成模块骨架
+
+在项目根目录运行 `aula` CLI，在 `app/products` 下生成标准模块并自动写入 `aula.modules.json`：
+
+```bash
+aula gen module products
+```
+
+### 标准目录结构
+
+`aulatest.InspectStructure` 会强制校验以下目录与依赖边界：
+
+```text
+app/products/
+├── module.go                  # 仅放 Module 结构体与 Register(ctx, kit) 装配
+├── assets.go                  # //go:embed all:pages all:locales
+├── internal/
+│   ├── model/product.go       # Oro 数据模型与 Schema 定义
+│   └── service/product.go     # 业务逻辑层（禁止导入 runa/route）
+├── admin/
+│   ├── register.go            # 后台注册入口
+│   ├── products.go            # 泛型 CRUD 路由、页面、权限与菜单注册
+│   └── pages_test.go          # aulatest.CheckModule 契约测试
+├── pages/
+│   ├── products.json          # 列表页 JSON Spec
+│   ├── products-create.json   # 新增表单 JSON Spec
+│   └── products-edit.json     # 编辑表单 JSON Spec
+└── locales/
+    ├── en-US.json             # 英文语言包
+    └── zh-CN.json             # 简体中文语言包（键必须 100% 对齐）
+```
+
+> **边界规则**：模块根目录只允许放置 `module.go` 与 `assets.go`；HTTP 处理器放在 `admin/` 中；`internal/service/` 严禁导入 `github.com/duxweb/runa/route`。
+
+## 2. 定义 Oro 模型
+
+创建 `app/products/internal/model/product.go`，嵌入 `oro.Model`（自带 `ID`、`CreatedAt`、`UpdatedAt`）并在 `Define(*oro.SchemaBuilder)` 中声明字段：
+
+```go
+package model
+
+import "github.com/duxweb/oro"
+
+type Product struct {
+	oro.Model
+	Name        string `json:"name"`
+	SKU         string `json:"sku"`
+	PriceCents  int64  `json:"price_cents"`
+	Stock       int    `json:"stock"`
+	Enabled     bool   `json:"enabled"`
+	Description string `json:"description"`
+}
+
+func (Product) Define(s *oro.SchemaBuilder) {
+	s.Table("products")
+	s.Field("Name").String().Size(128)
+	s.Field("SKU").String().Size(64).Unique()
+	s.Field("PriceCents").BigInt().Default(0)
+	s.Field("Stock").Int().Default(0)
+	s.Field("Enabled").Bool().Default(true)
+	s.Field("Description").Text()
+}
+```
+
+在第 6 步的 `module.go` 中通过 `kit.Models(model.Product{})` 注册模型。Aula 会在启动时（开启 `AutoSync`）或执行 `go run . db:sync` 时自动同步表结构。
+
+## 3. 编写业务服务层
+
+创建 `app/products/internal/service/product.go`，使用 `kit.DB().Use[model.Product]()` 执行类型安全的 Oro 查询，保持服务层不依赖 HTTP 路由上下文：
+
+```go
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/oro"
+	"my-app/app/products/internal/model"
+)
+
+type ProductInput struct {
+	Name        string `json:"name" validate:"required"`
+	SKU         string `json:"sku" validate:"required"`
+	PriceCents  int64  `json:"price_cents"`
+	Stock       int    `json:"stock"`
+	Enabled     bool   `json:"enabled"`
+	Description string `json:"description"`
+}
+
+type ProductService struct {
+	kit *aula.Kit
+}
+
+func NewProductService(kit *aula.Kit) *ProductService {
+	return &ProductService{kit: kit}
+}
+
+func (s *ProductService) List(ctx context.Context, keyword string, page, pageSize int) ([]model.Product, int, error) {
+	q := s.kit.DB().Use[model.Product]()
+	if kw := strings.TrimSpace(keyword); kw != "" {
+		q = q.Where("Name", "LIKE", "%"+kw+"%")
+	}
+	rows, err := q.OrderByDesc("ID").Get(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(rows)
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize > 0 {
+		start := (page - 1) * pageSize
+		if start >= total {
+			rows = []model.Product{}
+		} else {
+			rows = rows[start:min(start+pageSize, total)]
+		}
+	}
+	return rows, total, nil
+}
+
+func (s *ProductService) Get(ctx context.Context, id uint64) (*model.Product, error) {
+	return s.kit.DB().Use[model.Product]().Where("ID", id).First(ctx)
+}
+
+func (s *ProductService) Create(ctx context.Context, in ProductInput) (*model.Product, error) {
+	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.SKU) == "" {
+		return nil, errors.New("name and sku are required")
+	}
+	row := &model.Product{
+		Name:        strings.TrimSpace(in.Name),
+		SKU:         strings.TrimSpace(in.SKU),
+		PriceCents:  in.PriceCents,
+		Stock:       in.Stock,
+		Enabled:     in.Enabled,
+		Description: in.Description,
+	}
+	if _, err := s.kit.DB().Use[model.Product]().Create(ctx, row); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (s *ProductService) Update(ctx context.Context, id uint64, in ProductInput) (*model.Product, error) {
+	updates := oro.Map{
+		"Name":        strings.TrimSpace(in.Name),
+		"SKU":         strings.TrimSpace(in.SKU),
+		"PriceCents":  in.PriceCents,
+		"Stock":       in.Stock,
+		"Enabled":     in.Enabled,
+		"Description": in.Description,
+	}
+	if _, err := s.kit.DB().Use[model.Product]().Where("ID", id).Update(ctx, updates); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
+func (s *ProductService) Delete(ctx context.Context, id uint64) error {
+	_, err := s.kit.DB().Use[model.Product]().Where("ID", id).Delete(ctx)
+	return err
+}
+```
+
+## 4. 注册泛型 CRUD
+
+创建 `app/products/admin/products.go`。使用 `kit.Admin().Resource("/products").Name("products.product")` 配合 `aula.TypedList`、`aula.TypedGet`、`aula.TypedPost`、`aula.TypedPut`、`aula.TypedDelete`，即可自动派生 OpenAPI 3.1 Schema 并绑定 RBAC 权限（`products.product.list` / `show` / `create` / `edit` / `delete`）：
+
+```go
+package admin
+
+import (
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/runa/route"
+	"my-app/app/products/internal/model"
+	"my-app/app/products/internal/service"
+)
+
+type listQuery struct {
+	Keyword  string `query:"keyword"`
+	Page     int    `query:"page"`
+	PageSize int    `query:"pageSize"`
+}
+
+type idInput struct {
+	ID uint64 `param:"id"`
+}
+
+type updateInput struct {
+	ID uint64 `param:"id"`
+	service.ProductInput
+}
+
+type listOutput struct {
+	Data []model.Product `json:"data"`
+	Meta map[string]any  `json:"meta"`
+}
+
+type itemOutput struct {
+	Data *model.Product `json:"data"`
+}
+
+type deleteOutput struct {
+	Deleted bool `json:"deleted"`
+}
+
+func Register(kit *aula.Kit, svc *service.ProductService) error {
+	if err := kit.Permissions().Resource("products.product", "Products", "products.title"); err != nil {
+		return err
+	}
+	if err := kit.Pages().Add(aula.PageRoute{
+		Name:     "products.product.list",
+		Path:     "/products",
+		Page:     "pages/products.json",
+		Title:    "Products",
+		TitleKey: "products.title",
+	}); err != nil {
+		return err
+	}
+	if err := kit.Menus().Add(menu.Preset("products.product.list").Icon("package").Sort(20)); err != nil {
+		return err
+	}
+
+	res := kit.Admin().Resource("/products").Name("products.product")
+
+	aula.TypedList[listQuery, listOutput](res, func(ctx *route.Context, in *listQuery) (*listOutput, error) {
+		items, total, err := svc.List(ctx.Context(), in.Keyword, in.Page, in.PageSize)
+		if err != nil {
+			return nil, err
+		}
+		return &listOutput{
+			Data: items,
+			Meta: map[string]any{"total": total, "page": max(in.Page, 1)},
+		}, nil
+	}).Summary("List products")
+
+	aula.TypedGet[idInput, itemOutput](res, "show", "/{id}", func(ctx *route.Context, in *idInput) (*itemOutput, error) {
+		item, err := svc.Get(ctx.Context(), in.ID)
+		if err != nil {
+			return nil, err
+		}
+		return &itemOutput{Data: item}, nil
+	}).Summary("Show product")
+
+	aula.TypedPost[service.ProductInput, itemOutput](res, "create", "", func(ctx *route.Context, in *service.ProductInput) (*itemOutput, error) {
+		item, err := svc.Create(ctx.Context(), *in)
+		if err != nil {
+			return nil, err
+		}
+		return &itemOutput{Data: item}, nil
+	}).Summary("Create product")
+
+	aula.TypedPut[updateInput, itemOutput](res, "edit", "/{id}", func(ctx *route.Context, in *updateInput) (*itemOutput, error) {
+		item, err := svc.Update(ctx.Context(), in.ID, in.ProductInput)
+		if err != nil {
+			return nil, err
+		}
+		return &itemOutput{Data: item}, nil
+	}).Summary("Update product")
+
+	aula.TypedDelete[idInput, deleteOutput](res, "delete", "/{id}", func(ctx *route.Context, in *idInput) (*deleteOutput, error) {
+		if err := svc.Delete(ctx.Context(), in.ID); err != nil {
+			return nil, err
+		}
+		return &deleteOutput{Deleted: true}, nil
+	}).Summary("Delete product")
+
+	return nil
+}
+```
+
+## 5. 编写页面与语言包
+
+Lumi 直接渲染内嵌的 JSON 页面规范，无需任何 React 或 Vite 编译步骤。所有界面文案必须使用 `{ "$t": "key" }`。
+
+### 列表页（`pages/products.json`）
+
+```json
+{
+  "root": "list",
+  "elements": {
+    "list": {
+      "type": "ListPage",
+      "props": {
+        "resource": "products",
+        "title": { "$t": "products.title" },
+        "statePath": "/list",
+        "columns": [
+          { "field": "id", "label": { "$t": "products.field.id" }, "hidden": true },
+          { "field": "name", "label": { "$t": "products.field.name" } },
+          { "field": "sku", "label": { "$t": "products.field.sku" } },
+          { "field": "price_cents", "label": { "$t": "products.field.price" } },
+          { "field": "stock", "label": { "$t": "products.field.stock" } },
+          { "field": "actions", "kind": "actions", "label": { "$t": "products.label.actions" } }
+        ],
+        "activeRow": { "$bindState": "/list/row" }
+      },
+      "children": [],
+      "slots": {
+        "actions": ["create"],
+        "rowActions": ["edit", "confirmDelete"]
+      }
+    },
+    "create": {
+      "type": "Button",
+      "props": { "label": { "$t": "aula.action.create" }, "icon": "plus" },
+      "visible": { "$can": "products.product.create" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/products/pages/products-create.json",
+            "mode": "modal",
+            "size": "md"
+          }
+        }
+      },
+      "children": []
+    },
+    "edit": {
+      "type": "Button",
+      "props": { "label": { "$t": "aula.action.edit" }, "icon": "edit" },
+      "visible": { "$can": "products.product.edit" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/products/pages/products-edit.json",
+            "id": { "$state": "/list/row/id" },
+            "mode": "modal",
+            "size": "md"
+          }
+        }
+      },
+      "children": []
+    },
+    "delete": {
+      "type": "Button",
+      "props": { "label": { "$t": "aula.action.delete" }, "icon": "delete-02" },
+      "children": []
+    },
+    "confirmDelete": {
+      "type": "Popconfirm",
+      "props": { "title": { "$t": "products.deleteConfirm" } },
+      "visible": { "$can": "products.product.delete" },
+      "children": ["delete"],
+      "on": {
+        "confirm": {
+          "action": "delete",
+          "params": {
+            "resource": "products",
+            "id": { "$state": "/list/row/id" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+### 新增与编辑表单（`products-create.json` / `products-edit.json`）
+
+```json
+{
+  "root": "form",
+  "elements": {
+    "form": {
+      "type": "FormPage",
+      "props": {
+        "resource": "products",
+        "title": { "$t": "products.createTitle" },
+        "valuesPath": "/values"
+      },
+      "children": ["name", "sku", "price_cents", "stock"],
+      "on": { "saved": { "action": "closeDrawer", "params": {} } }
+    },
+    "name": {
+      "type": "FormField",
+      "props": { "name": "name", "label": { "$t": "products.field.name" }, "value": { "$bindState": "/values/name" } },
+      "children": []
+    },
+    "sku": {
+      "type": "FormField",
+      "props": { "name": "sku", "label": { "$t": "products.field.sku" }, "value": { "$bindState": "/values/sku" } },
+      "children": []
+    },
+    "price_cents": {
+      "type": "FormField",
+      "props": { "name": "price_cents", "label": { "$t": "products.field.price" }, "value": { "$bindState": "/values/price_cents" }, "fieldType": "number", "widget": "NumberInput" },
+      "children": []
+    },
+    "stock": {
+      "type": "FormField",
+      "props": { "name": "stock", "label": { "$t": "products.field.stock" }, "value": { "$bindState": "/values/stock" }, "fieldType": "number", "widget": "NumberInput" },
+      "children": []
+    }
+  }
+}
+```
+
+`pages/products-edit.json` 只需复制 `products-create.json`，将 `title` 改为 `{ "$t": "products.editTitle" }`，并在 `form.props` 中增加 `"id": { "$state": "/drawer/id" }`。
+
+### 嵌入资源与双语文件
+
+`app/products/assets.go`：
+
+```go
+package products
+
+import "embed"
+
+//go:embed all:pages all:locales
+var assets embed.FS
+```
+
+`app/products/locales/zh-CN.json`（同时创建键完全一致的 `en-US.json`）：
+
+```json
+{
+  "products.title": "商品管理",
+  "products.createTitle": "新增商品",
+  "products.editTitle": "编辑商品",
+  "products.deleteConfirm": "确认删除该商品吗？",
+  "products.label.actions": "操作",
+  "products.field.id": "ID",
+  "products.field.name": "商品名称",
+  "products.field.sku": "SKU 编码",
+  "products.field.price": "价格（分）",
+  "products.field.stock": "库存"
+}
+```
+
+## 6. 装配与契约验证
+
+在 `app/products/module.go` 中完成模块装配：
+
+```go
+package products
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"my-app/app/products/admin"
+	"my-app/app/products/internal/model"
+	"my-app/app/products/internal/service"
+)
+
+type Module struct{}
+
+func (Module) Name() string { return "products" }
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	if err := kit.Models(model.Product{}); err != nil {
+		return err
+	}
+	svc := service.NewProductService(kit)
+	if err := admin.Register(kit, svc); err != nil {
+		return err
+	}
+	return kit.Assets(assets)
+}
+```
+
+在 `main.go` 中挂载 `products.Module{}`（或由 `aula gen module` 自动写入 `modules.gen.go`），随后添加 `app/products/admin/pages_test.go`：
+
+```go
+package admin_test
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/aulatest"
+	"my-app/app/products"
+)
+
+func TestModulePages(t *testing.T) {
+	app := aula.New().Module(products.Module{})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	aulatest.CheckModule(t, "..", os.DirFS(".."), []string{"en-US", "zh-CN"}, aulatest.Options{
+		Module: "products",
+		Kit:    app.Kit(),
+	})
+}
+```
+
+## 核心 API 速查
+
+| API | 用途 |
+| :--- | :--- |
+| `kit.Models(models...)` | 注册 Oro 模型，供 `AutoSync` 与 `db:sync` 同步表结构 |
+| `kit.DB().Use[T]()` | 获取模型 `T` 的泛型查询构造器 |
+| `kit.Admin().Resource(path).Name(perm)` | 声明带权限前缀的后台资源路由组 |
+| `aula.TypedList[In, Out](res, fn)` | 注册泛型列表接口并自动生成 OpenAPI Schema |
+| `aula.TypedGet/Post/Put/Delete` | 注册泛型 `show` / `create` / `edit` / `delete` 接口 |
+| `kit.Pages().Add(aula.PageRoute{...})` | 将后台路由映射到 Lumi JSON 页面 |
+| `kit.Menus().Add(menu.Preset(...))` | 注册与页面关联的侧边栏菜单 |
+| `kit.Assets(embedFS)` | 注册内嵌的 `pages/` 与 `locales/` 资源 |
+
+## 常见坑与验证命令
+
+- **漏写 `.Summary(...)`**：所有后台路由都必须声明 `.Summary(...)` 与类型 Schema，否则 OpenAPI 契约测试会失败。
+- **语言包键缺失**：`pages/*.json` 中引用的每个 `{ "$t": "..." }` 键都必须同时存在于 `locales/en-US.json` 与 `locales/zh-CN.json`。
+- **服务层误导 `runa/route`**：`aulatest.CheckModule` 会拦截 `internal/service/` 对 `github.com/duxweb/runa/route` 的导入。
+
+运行完整验证门禁：
+
+```bash
+gofmt -l .
+GOWORK=off go test -race -count=1 ./...
+npx -y @duxweb/lumi-check app/products/pages
+```
+
+接下来可继续阅读 [部署与 HTTP 规范](/aula/zh-cn/guide/deployment/)，或深入 [后台 API 与泛型 CRUD](/aula/zh-cn/backend/admin-api/) 与 [Lumi UI 交互模式](/aula/zh-cn/ui/patterns/)。

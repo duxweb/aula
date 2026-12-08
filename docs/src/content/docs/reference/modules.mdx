@@ -1,0 +1,100 @@
+---
+title: Official Modules Catalog
+description: Reference for the 6 official duxweb/aula-modules Go modules (system, install, ai, knowledge, data, extensions) and how to mount, customize, or eject them in aula-starter.
+---
+
+[`duxweb/aula-modules`](https://github.com/duxweb/aula-modules) provides 6 independently versioned, production-ready Go modules (`github.com/duxweb/aula-modules/<name>`) that plug directly into any Aula application. Each module encapsulates its database models under `internal/`, exposes cross-module interfaces via `contract/`, embeds Lumi Admin pages, and ships with `aulatest.CheckModule` verification.
+
+## Mounting Official Modules
+
+Import only the modules your application needs and pass them to `aula.App`:
+
+```go
+package main
+
+import (
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula-modules/ai"
+	"github.com/duxweb/aula-modules/data"
+	"github.com/duxweb/aula-modules/extensions"
+	"github.com/duxweb/aula-modules/install"
+	"github.com/duxweb/aula-modules/knowledge"
+	"github.com/duxweb/aula-modules/system"
+)
+
+func modules() []aula.Module {
+	return []aula.Module{
+		system.Module{},
+		install.Module{},
+		ai.Module{},
+		knowledge.Module{},
+		data.Module{},
+		extensions.Module{},
+	}
+}
+```
+
+## The 6 Official Modules
+
+| Module | Go Import Path | Key Responsibilities & Admin Pages | Public Contracts |
+| :--- | :--- | :--- | :--- |
+| **`system`** | `github.com/duxweb/aula-modules/system` | Dashboard, RBAC (`administrators`, `roles`, `departments`), API Apps (`/system/api-apps`, AES-256-GCM secrets, `system_stats`), dual-pane File Library (`files.js`), menus, dictionaries, i18n, notifications, queues, schedules, storage, logs, system settings | `system/contract/admin`, `system/contract/files` |
+| **`install`** | `github.com/duxweb/aula-modules/install` | Standalone `/install` setup wizard (`POST /api/admin/install/{database,complete}`), guarded by high-entropy `AULA_INSTALL_TOKEN` Bearer token (defaults to `403`, permanently locked after setup) | — |
+| **`ai`** | `github.com/duxweb/aula-modules/ai` | Providers, chat/embedding models, assistants, server-authoritative sessions, skills, Streamable HTTP MCP (`/api/mcp/ai`), search engines, API keys, SQL-first `UsageStats`, tool audit logs, atomic `used_tokens` quotas | `ai/contract/{caller,drivers,embedding,models,search}` |
+| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | Knowledge bases (`index.js`), documents (`documents.js`), chunk inspector (`chunks-drawer.js`), search & logs (`search.js`); Bleve + GSE hybrid indexing, `ReconcileDocumentIndex`, async `knowledge` queue (`?async=1`), SHA-256 dedup, scheduled URL sync | `knowledge/contract/drivers` |
+| **`data`** | `github.com/duxweb/aula-modules/data` | Custom content collections (`/data/collections`, `/data/collections/builder`) & public forms, universal reports (`/data/reports`, `/data/reports/v/:slug`, 16-slot LRU snapshot cache), cursor-based export jobs (`/data/exports`) | — |
+| **`extensions`** | `github.com/duxweb/aula-modules/extensions` | Plugin marketplace (`extensions/pages/index.js`) & market source settings (`settings/sources.json`), 60s TTL + `singleflight` index cache (`?refresh=1`), SSRF-safe fetching via `aula.SafeHTTPClient` | — |
+
+### Subpackage Layout
+
+| Module | Primary Subpackages |
+| :--- | :--- |
+| `system` | `admin`, `contract`, `event`, `ext/file-browser.js`, `pages` |
+| `install` | `admin`, `web`, `pages` |
+| `ai` | `admin`, `api`, `contract`, `event`, `pages` |
+| `knowledge` | `admin`, `contract`, `event`, `pages` |
+| `data` | `admin`, `api`, `pages/cms`, `pages/report` |
+| `extensions` | `admin`, `pages`, `settings` |
+
+## Customizing & Ejecting in `aula-starter`
+
+[`duxweb/aula-starter`](https://github.com/duxweb/aula-starter) comes pre-wired with all 6 official modules, trusted plugin keys (`config/plugin-keys.json` / `AULA_PLUGIN_KEYS`), market index (`AULA_MODULE_MARKET`), and a production Dockerfile pre-installed with Poppler (`pdftotext`) and Tesseract OCR.
+
+Manage official modules directly with the `aula` CLI:
+
+```sh
+# Inspect currently installed modules
+aula module list
+
+# Add a module from the configured market index
+aula module add knowledge
+
+# Remove an unused module cleanly
+aula module remove data
+
+# Eject an official module into local source for full customization
+aula module eject system
+```
+
+- **Prefer `contract/` before ejecting**: If you only need to integrate with admin users, files, AI callers/drivers, or knowledge parsers, import the module's `contract/` package or subscribe to its `event` package instead of ejecting.
+- **Eject when you own the domain**: Ejecting copies the module into your repository so you can modify internal models, handlers, and Lumi pages freely.
+
+## Architecture Guarantees & Release Order
+
+- **Strict encapsulation**: Models live in `internal/model`; cross-module collaboration happens only through `contract/` and `aula.Kit` registries.
+- **SQL-first & unified cache**: Pagination, filtering, and `GROUP BY`/`COUNT`/`SUM` aggregations run in SQL; hot metadata uses `aula.Cache`.
+- **SSRF protection & graceful shutdown**: Outbound fetches in `knowledge`, `ai`, `data`, and `extensions` use `aula.SafeHTTPClient`; `knowledge.Module` implements `aula.ModuleShutdown`.
+- **Independent module tags**: Each module has its own `go.mod` and directory-prefixed Git tags (`system/v0.1.0`, `install/v0.1.0`, `ai/v0.1.0`, `knowledge/v0.1.0`, `data/v0.1.0`, `extensions/v0.1.0`). Publish `ai` before `knowledge` when updating shared contracts.
+
+## Common Pitfalls & Verification
+
+- **Importing `internal/` across modules**: Go prevents importing another module's `internal/` packages—always program against `contract/` interfaces.
+- **Testing each module independently**: Because every directory in `aula-modules` has its own `go.mod`, run `go test` inside each module directory:
+
+```sh
+for mod in system install ai knowledge data extensions; do
+  (cd "$mod" && go test -race -count=1 ./...)
+done
+```
+
+Related guides: [Quick Start](/aula/guide/quick-start/), [CLI & Testing Reference](/aula/reference/cli-testing/), [Embedded AI Agent & MCP](/aula/advanced/ai-agent/).

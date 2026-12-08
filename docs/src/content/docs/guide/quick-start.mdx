@@ -1,24 +1,51 @@
 ---
 title: Quick Start
-description: Get an Aula modular Go application running in minutes with Go 1.27+, Runa, Oro, and Lumi Admin.
+description: Run a modular Aula Go application with Go 1.27+, Runa, Oro, and the zero-build Lumi Admin shell in minutes.
 ---
 
-Aula is a modular Go application framework built on **Runa** (micro-kernel HTTP/DI framework), **Oro** (Go 1.27+ generic ORM), and **Lumi** (JSON-driven Admin UI).
+Aula composes **Runa** (microkernel HTTP/DI), **Oro** (Go 1.27+ generic ORM), and **Lumi** (zero-build JSON/JS admin shell) into a single Go binary. The admin UI is embedded in Go, so you do not need Node.js or a frontend build pipeline to run the default back office.
 
 ## Prerequisites
 
-- **Go 1.27+**
-- No Node.js installation or frontend build step is required for the default Admin UI — Aula embeds the compiled Lumi Admin shell directly in the Go binary.
+- **Go 1.27+** (`go version`)
+- **Database**: SQLite (zero-config default), MySQL 8+, or PostgreSQL 15+
+- **Node.js** (optional): Only needed when running `@duxweb/lumi-check` during CI or developing custom JS extensions
 
-## Install the Package
+## Option 1: Starter Template
+
+For production applications, clone `aula-starter`. It wires Runa providers, the visual first-run installer, plugin loading, and default modules out of the box.
+
+```bash
+git clone https://github.com/duxweb/aula-starter.git my-app
+cd my-app
+go run .
+```
+
+### Project Layout
+
+```text
+my-app/
+├── main.go               # Runa runtime + aula.Provider(...) wiring
+├── modules.gen.go        # Generated module registry (managed by aula CLI)
+├── aula.modules.json     # Installed module manifest
+├── frontend.go           # Embedded Lumi shell or dev-dir override
+├── plugins.go            # Plugin loader & signature policy
+├── config/
+│   ├── app.toml          # Application name and environment
+│   └── database.toml     # Driver, DSN, and table prefix
+├── storage/              # Local SQLite DB, uploads, and install.lock
+└── app/                  # Your local business modules (via aula gen module)
+```
+
+## Option 2: Embed in Go
+
+If you want to add Aula to an existing Go project or spin up a compact service, install the package and use `aula.New()`:
 
 ```bash
 go get github.com/duxweb/aula
 ```
 
-## Minimal Application
-
-Create a `main.go` file with a minimal module that registers a public route via `kit.Web()`:
+Create `main.go` with a minimal module registering a public route via `kit.Web()`:
 
 ```go
 package main
@@ -36,31 +63,83 @@ type HelloModule struct{}
 func (HelloModule) Name() string { return "hello" }
 
 func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
-	kit.Web().Get("/api/hello", func(c *route.Context) error {
-		return c.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
-	})
+	kit.Web().Get("/hello", func(ctx *route.Context) error {
+		return ctx.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
+	}).SkipAuth().SkipPermission()
 	return nil
 }
 
 func main() {
-	app := aula.New().Module(HelloModule{})
+	app := aula.New().
+		HTTPServer(":8080").
+		Module(HelloModule{})
 	if err := app.Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-## Run the Server
-
-Start the application directly:
+Start the HTTP server:
 
 ```bash
-go run . serve
+go run .
+```
+
+## Configuration Reference
+
+`aula-starter` reads TOML files from `config/` (configured via `runa.ConfigPath("config")`) and environment variables at startup.
+
+### Config Files
+
+```toml
+# config/app.toml
+name = "my-app"
+environment = "production"
+```
+
+```toml
+# config/database.toml
+driver = "sqlite" # sqlite | mysql | postgres
+dsn = "storage/aula.db"
+table_prefix = ""
+```
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `AULA_ADDR` | `:8080` | HTTP listen address (`host:port`) |
+| `AULA_ROOT` | `.` | Project root for `config/`, `storage/`, and `plugins/` |
+| `AULA_DEV` | `false` | Set `true` to bypass asset/locale caches and read local `pages/` directly |
+| `AULA_FRONTEND_DIR` | *(empty)* | Override embedded Lumi shell with a local build directory |
+| `AULA_LUMI_CHECK` | *(auto)* | Explicit path to the `lumi-check` CLI binary |
+
+### Default URLs
+
+| URL | Purpose |
+| :--- | :--- |
+| `/` | Built-in welcome page (automatically yields to any module `kit.Web()` root route) |
+| `/install` | First-run visual setup wizard (active until `storage/install.lock` exists) |
+| `/admin` | Embedded Lumi Admin back-office UI |
+| `/api/admin/docs` | Admin OpenAPI 3.1 interactive docs (`/api/admin/openapi.json`) |
+| `/api/docs` | Public/client OpenAPI 3.1 docs when `aula.APIOpenAPIConfig()` is installed (`/api/openapi.json`) |
+
+## Pitfalls & Verification
+
+- **Wrong Go version**: Oro relies on Go 1.27+ generic methods (`kit.DB().Use[T]()`). Verify `go version` before running.
+- **Workspace interference**: If you run tests inside a multi-repo `go.work`, pass `GOWORK=off` to validate module isolation.
+- **Hot reload during UI edits**: Set `AULA_DEV=true` so changes to `pages/*.json` and `locales/*.json` take effect on refresh without recompiling.
+
+Verify your running instance:
+
+```bash
+curl -s http://127.0.0.1:8080/hello
+curl -s -H "Accept: application/json" http://127.0.0.1:8080/
 ```
 
 ## Next Steps
 
-- [Installation](/aula/guide/installation/) — database preparation and standalone installer behavior for SQLite, MySQL, and PostgreSQL.
-- [HTTP & Responses](/aula/guide/http/) — welcome page fallback, module-owned homepages, route groups (`kit.Admin()`, `kit.API()`, `kit.Web()`), and content negotiation.
-- [Modules & CLI](/aula/core/modules/) — scaffolding modules with the `aula` CLI, permissions, events, and database lifecycle commands.
-- [Public API & Stats](/aula/core/api-and-stats/) — unified HMAC-SHA256 client signing, automatic route-tree ACLs, and multi-domain stats.
+- [Build Your First Module](/aula/guide/first-module/) — 10-minute end-to-end CRUD tutorial with Oro, typed APIs, and Lumi JSON pages.
+- [Deployment & HTTP](/aula/guide/deployment/) — Setup wizard, HTTP conventions, single-binary builds, Docker, and Nginx.
+- [Modules & Lifecycle](/aula/backend/modules/) — Deep dive into module boundaries, dependencies, and lifecycle hooks.
+- [JSON Pages](/aula/ui/json-pages/) — Author zero-build Lumi admin interfaces with `$state`, `$t`, and `$can`.

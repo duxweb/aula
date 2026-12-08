@@ -1,0 +1,140 @@
+---
+title: 内置后台 AI 智能体与 MCP
+description: 使用 kit.RegisterTool 注册受 RBAC 保护的业务工具、配置人工审批流、扩展 @mention 上下文并集成知识库 RAG 与 Streamable HTTP MCP。
+---
+
+Aula 通过官方 `ai` 与 `knowledge` 模块，将企业级后台 AI 助手与 Streamable HTTP MCP 服务原生嵌入应用。业务模块无需另起一套聊天后端，直接在 `aula.Kit` 上注册类型化工具、审批策略与 `@mention` 引用源，即可自动继承当前管理员的 RBAC 权限与审计日志。
+
+## 注册自定义业务工具
+
+在模块的 `Register` 方法中使用 `kit.RegisterTool`（底层写入 `kit.Tools()` 并附加 `aula.ToolMeta`）注册业务工具。每个工具都需明确声明 `Permission` 与风险等级 `Risk`（`tool.Read`、`tool.Write` 或 `tool.Destructive`）：
+
+```go
+package orders
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/ai/tool"
+)
+
+type RefundInput struct {
+	OrderID uint64 `json:"order_id" description:"需要退款的订单 ID"`
+	Reason  string `json:"reason" description:"写入审计日志的退款原因"`
+}
+
+type RefundOutput struct {
+	Refunded bool   `json:"refunded"`
+	Status   string `json:"status"`
+}
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	return kit.RegisterTool(tool.Define[RefundInput, RefundOutput]{
+		Name:        "orders.refund",
+		Description: "为已支付订单执行退款。",
+		Permission:  "orders.refund",
+		Risk:        tool.Write,
+		Handler: func(ctx context.Context, input RefundInput) (RefundOutput, error) {
+			// 处理器自动运行在当前登录管理员的认证上下文中。
+			return RefundOutput{Refunded: true, Status: "refunded"}, nil
+		},
+	}, aula.ToolMeta{
+		Audience:        aula.ToolAudienceAdmin,
+		Group:           "orders",
+		Label:           "订单退款",
+		RequireApproval: true, // 即使在 auto 模式下也强制弹出人工确认。
+	})
+}
+```
+
+你也可以使用 `runa/ai/tool/crudtool` 将既有 CRUD 路由暴露为工具，或直接复用 Aula 内置的后台 API 工具（`admin.api.list`、`admin.api.get`、`admin.api.write`、`admin.api.delete`）。这些调用均经由真实 HTTP 路由分发，完整保留中间件、参数校验与权限拦截。
+
+## RBAC 权限校验与人工审批流
+
+Aula 在工具列举与执行两个阶段实施双重安全防护：
+
+- **双重权限校验**：模型列举工具时按管理员权限过滤，执行前再次校验权限，并将审计记录与 Token 消耗持久化至服务端。
+- **服务端权威会话**：会话历史以 Eino 消息格式持久化在服务端，不信任浏览器提交的历史记录。
+- **人工审批策略（`kit.ToolRequiresApproval`）**：
+  - **`ask` 模式**：所有 `tool.Write` 工具均需管理员明确审批后才执行。
+  - **`auto` 模式**：普通 `tool.Write` 工具自动执行，但声明了 `ToolMeta.RequireApproval: true` 的工具，或命中需审批目标路由的 `admin.api.write` 调用，仍会暂停等待确认。
+  - **`tool.Destructive` 工具**（如 `admin.api.delete`）**始终**要求人工审批。
+
+```go
+// 判断待执行的工具调用是否必须等待管理员确认：
+if kit.ToolRequiresApproval(call.Name, call.Arguments) {
+	// 下发 Approval 交互节点并挂起等待审批结果。
+}
+```
+
+## 扩展 `@mention` 上下文引用
+
+调用 `kit.AddAssistantMention` 即可在后台助手输入框中注册 `@` 引用标签页，让管理员直接检索并引用业务记录（如用户、订单、知识库）：
+
+```go
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	return kit.AddAssistantMention(aula.AssistantMention{
+		Value:      "orders",
+		Label:      "订单",
+		LabelKey:   "orders.mention.label",
+		Icon:       "shopping-bag",
+		Sort:       20,
+		Permission: "orders.list",
+		Source: &aula.AssistantMentionSource{
+			Resource:         "orders",
+			LabelField:       "order_no",
+			ValueField:       "id",
+			DescriptionField: "customer_name",
+			SearchField:      "keyword",
+			PageSize:         20,
+		},
+	})
+}
+```
+
+- `AddAssistantMention` 底层监听 `aula.AssistantMentionsEvent`（`"aula.assistant.mentions"`），因此源码模块与进程插件均可无缝扩展 `@` 选择器。
+- 若当前管理员不具备 `Permission`，对应标签页会自动隐藏；选中记录会以 `<value>:<recordId>` 形式注入对话上下文。
+
+## 知识库（RAG）与 MCP 服务
+
+### 知识库（`knowledge` 模块）
+
+- **多模型协议与向量后端**：基于 Eino 支持 OpenAI 兼容、Anthropic 与 Gemini 协议（`ai.model.drivers`）。默认 `database` 向量驱动在 **PostgreSQL** 上使用 `pgvector`（HNSW 索引），在 **SQLite / MySQL** 上以 BLOB 存储并在 Go 侧计算余弦相似度。
+- **文档解析与入库**：单文件上限 **20 MiB**；纯文本、Markdown 与 Office Open XML 开箱即用，PDF（`pdftotext`）与图片 OCR（`tesseract`）已预装于官方 Starter Dockerfile。
+- **统一检索工具**：`knowledge.search` 作为受权限保护的只读工具，同时供后台 AI 助手与 MCP 客户端调用。
+
+### Streamable HTTP MCP（`/api/mcp/ai`）
+
+在后台 **AI** 菜单中创建 MCP Token：
+
+- 明文 Token **仅展示一次**，服务端仅存哈希并绑定至创建它的管理员账号。
+- 默认仅暴露已授权的**只读工具**；显式开启 `allow_write` 后可开放普通写操作（由 MCP 客户端确认流程把关），**破坏性工具绝不通过 MCP 暴露**。
+- 每次请求都会重新校验权限、吊销状态与有效期，并以所属管理员身份写入审计日志。
+
+## 核心 API 与端点速查表
+
+| 符号 / 端点 | 用途 |
+| :--- | :--- |
+| `kit.Tools()` | 获取共享的 `*tool.Registry` 工具注册表 |
+| `kit.RegisterTool(def, meta...)` | 注册类型化工具及 `aula.ToolMeta`（`Audience`、`Group`、`Label`、`RequireApproval`） |
+| `kit.ToolRequiresApproval(name, args)` | 判定工具调用（含 `admin.api.write` 目标路由）是否需要人工审批 |
+| `kit.AddAssistantMention(m)` | 注册远程搜索（`Source`）或静态选项（`Options`）`@mention` 标签页 |
+| `kit.CollectAssistantMentions(ctx, can)` | 聚合、按权限过滤、去重并排序所有模块的 `@mention` 标签页 |
+| `admin.api.{list,get,write,delete}` | 内置受 RBAC 保护的后台 API 通用工具 |
+| `knowledge.search` | 内置只读 RAG 检索工具（助手与 MCP 共用） |
+| `POST /api/mcp/ai` | 基于管理员绑定 Token 鉴权的 Streamable HTTP MCP 端点 |
+
+## 常见陷阱与验证命令
+
+- **持久化加密密钥**：务必备份 `config/ai.key`（或在多实例间统一设置 `AULA_AI_ENCRYPTION_KEY`），否则重启后无法解密服务商 API 密钥。
+- **PostgreSQL 缺少 `pgvector`**：创建基于数据库的知识库前，请确认已执行 `CREATE EXTENSION vector;`。
+- **无付费密钥本地测试**：自动化测试采用 HTTP 模型桩（stub），CI 与本地测试无需真实服务商 API Key。
+
+运行以下命令验证工具注册、审批路由匹配与 `@mention` 聚合：
+
+```sh
+go test -race -run 'TestAdminAPI|TestAssistantMention|TestTool' ./...
+```
+
+相关文档：[AI 辅助开发与官方 Skills](/aula/zh-cn/advanced/ai-dev/)、[官方模块目录](/aula/zh-cn/reference/modules/)、[签名进程插件](/aula/zh-cn/advanced/plugins/)。

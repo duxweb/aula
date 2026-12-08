@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero.svg" alt="Aula — Modern AI-native modular Go admin platform built on Runa, Oro, and Lumi" width="100%" />
+  <img src="assets/readme/hero.svg" alt="Aula — AI-Driven Go Admin Framework built on Runa, Oro, and Lumi" width="100%" />
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## Why Aula
 
-*Aula* (Latin for the hall where affairs are governed) is a **modern, AI-native modular Go admin & application platform** shipped as a **single binary**:
+*Aula* (Latin for the hall where affairs are governed) is an **AI-Driven Go Admin Framework** shipped as a **single binary**:
 
 1. **Out-of-the-Box Full Stack** — Combines a standardized admin workspace with the high-performance **[Runa](https://github.com/duxweb/runa)** Go micro-kernel, **[Oro](https://github.com/duxweb/oro)** generic ORM, and embedded zero-build **[Lumi](https://github.com/duxweb/lumi)** React admin (`4.8 MB`) in one deployable binary.
 2. **Modern AI Agent Workspace** — An AI Agent is deeply integrated inside the admin interface with RBAC-scoped MCP tools, a live UI bridge, and approval workflows — so querying, filtering, editing, and daily admin operations can all be delegated to AI safely.
@@ -47,7 +47,7 @@ Requires **Go 1.27+**. Zero Node.js build setup needed.
 
 ```bash
 git clone https://github.com/duxweb/aula-starter.git && cd aula-starter
-go run . serve
+go run .
 ```
 
 Open `http://localhost:8080` to complete the visual database & admin setup wizard, then enter `/admin`, `/api/admin/docs`, and the built-in AI Agent.
@@ -104,7 +104,7 @@ Validate Lumi JSON pages and manifests from the CLI:
 npx -y @duxweb/lumi-check <page.json> --kind spec --json
 ```
 
-See the [AI Agent Skills Guide](https://duxweb.github.io/aula/extending/skills/) for the full 141-component catalog and development workflow.
+See the [AI-Assisted Dev Guide](https://duxweb.github.io/aula/advanced/ai-dev/) for the full 141-component catalog and development workflow.
 
 ---
 
@@ -129,14 +129,12 @@ See the [AI Agent Skills Guide](https://duxweb.github.io/aula/extending/skills/)
 
 Full bilingual documentation site powered by `@duxweb/vela`: **[duxweb.github.io/aula](https://duxweb.github.io/aula/)** · **[中文文档](https://duxweb.github.io/aula/zh-cn/)**.
 
-- [Quick Start](https://duxweb.github.io/aula/guide/quick-start/) · [Installation & Setup](https://duxweb.github.io/aula/guide/installation/) · [HTTP & Home Page](https://duxweb.github.io/aula/guide/http/)
-- [Modules, Permissions & Menus](https://duxweb.github.io/aula/core/modules/)
-- [Public API (`kit.API()`) & Multi-Domain Stats (`kit.Stats()`)](https://duxweb.github.io/aula/core/api-and-stats/)
-- [Lumi JSON Admin Pages & Custom JS](https://duxweb.github.io/aula/core/admin-pages/) · [Frontend Base Assets](https://duxweb.github.io/aula/core/frontend/)
-- [Storage Drivers & Uploads](https://duxweb.github.io/aula/core/storage/)
-- [Signed Plugins & Market](https://duxweb.github.io/aula/extending/plugins/) · [AI, Knowledge & MCP](https://duxweb.github.io/aula/extending/ai/) · [AI Agent Skills](https://duxweb.github.io/aula/extending/skills/)
-- [Official Modules (`aula-modules`)](https://duxweb.github.io/aula/ecosystem/modules/)
-- [Performance & Benchmarks](https://duxweb.github.io/aula/performance/) · [Development & Verification](https://duxweb.github.io/aula/reference/development/)
+- [Quick Start](https://duxweb.github.io/aula/guide/quick-start/) · [First CRUD Module](https://duxweb.github.io/aula/guide/first-module/) · [Install & Deploy](https://duxweb.github.io/aula/guide/deployment/)
+- [Modules & Lifecycle](https://duxweb.github.io/aula/backend/modules/) · [Models & ORM](https://duxweb.github.io/aula/backend/database/) · [Admin API & CRUD](https://duxweb.github.io/aula/backend/admin-api/)
+- [RBAC & Data Scope](https://duxweb.github.io/aula/backend/rbac-scope/) · [Menus, Dicts & Widgets](https://duxweb.github.io/aula/backend/admin-meta/) · [Events, Jobs & Storage](https://duxweb.github.io/aula/backend/infra/)
+- [JSON Pages](https://duxweb.github.io/aula/ui/json-pages/) · [Common UI Patterns](https://duxweb.github.io/aula/ui/patterns/) · [JS Extensions & Base](https://duxweb.github.io/aula/ui/js-extensions/)
+- [Open API & Stats](https://duxweb.github.io/aula/advanced/api-stats/) · [Signed Plugins](https://duxweb.github.io/aula/advanced/plugins/) · [AI-Assisted Dev](https://duxweb.github.io/aula/advanced/ai-dev/) · [Built-in AI & MCP](https://duxweb.github.io/aula/advanced/ai-agent/)
+- [CLI & Testing](https://duxweb.github.io/aula/reference/cli-testing/) · [Official Modules](https://duxweb.github.io/aula/reference/modules/) · [Performance Benchmarks](https://duxweb.github.io/aula/performance/)
 
 ## Performance & Stress Verification
 

@@ -1,0 +1,172 @@
+---
+title: Admin Metadata & Navigation
+description: Declare recursive preset menus, admin-editable dictionaries, dashboard widgets, module settings, and i18n locale bundles through *aula.Kit.
+---
+
+Aula keeps every module self-contained by letting Go code declare its navigation presets, dictionaries, dashboard cards, settings, and locale bundles through `*aula.Kit`. When the `system` module is installed, administrators can customize menu trees, dictionary labels, and settings values at runtime without touching code or breaking module upgrades.
+
+## Pages & Recursive Menus
+
+Aula decouples **page routes** from **navigation menus**:
+- `kit.Pages().Add(...)` registers the frontend address and JSON/JS source (`aula.PageRoute`). Pages remain reachable even if an administrator removes them from the sidebar.
+- `kit.Menus().Add(...)` and `kit.Menus().AddTo(parent, ...)` declare the default preset tree using `menu.Dir(alias, title)` and `menu.Preset(routeName)`.
+
+```go
+if err := kit.Pages().Add(
+	aula.PageRoute{
+		Name:     "shop.order.list",
+		Path:     "/shop/orders",
+		Page:     "pages/orders.json",
+		Title:    "Orders",
+		TitleKey: "shop.menu.orders",
+		Icon:     "shopping-bag",
+	},
+	aula.PageRoute{
+		Name:     "shop.order.show",
+		Path:     "/shop/orders/{id}", // translated to /shop/orders/:id for React Router
+		Page:     "pages/order-detail.json",
+		Title:    "Order Detail",
+		TitleKey: "shop.menu.orderDetail",
+	},
+); err != nil {
+	return err
+}
+
+// Register a top-level directory with nested children
+if err := kit.Menus().Add(
+	menu.Dir("shop", "Shop").LabelKey("shop.menu.root").Icon("store").Sort(30).Children(
+		menu.Dir("shop.sales", "Sales").LabelKey("shop.menu.sales").Children(
+			menu.Preset("shop.order.list"),
+		),
+	),
+); err != nil {
+	return err
+}
+
+// Or attach an entry under another module's existing directory at any depth
+_ = kit.Menus().AddTo("system.config", menu.Preset("shop.settings"))
+```
+
+## Data Dictionaries
+
+Dictionaries define named option lists (such as order statuses or customer sources) whose codes and values are protected in code, while administrators can rename, recolor, reorder, disable, or add entries in the UI:
+
+```go
+if err := kit.Dictionaries().Register(aula.DictionaryDefinition{
+	Code:     "shop.order_status",
+	Label:    "Order Status",
+	LabelKey: "shop.dict.orderStatus",
+	Entries: []aula.DictionaryEntry{
+		{Value: "pending", Label: "Pending", LabelKey: "shop.status.pending", Tone: "warning", Sort: 10},
+		{Value: "paid", Label: "Paid", LabelKey: "shop.status.paid", Tone: "success", Sort: 20},
+		{Value: "refunded", Label: "Refunded", LabelKey: "shop.status.refunded", Tone: "danger", Sort: 30},
+	},
+}); err != nil {
+	return err
+}
+```
+
+Validate incoming values against enabled dictionary entries in your Go service:
+
+```go
+ok, err := kit.Dictionaries().Has(ctx, "shop.order_status", input.Status)
+```
+
+In Lumi JSON pages, bind any Select field or Table badge column directly by dictionary code:
+
+```json
+{
+  "type": "Select",
+  "props": {
+    "name": "status",
+    "source": { "dictionary": "shop.order_status" }
+  }
+}
+```
+
+Valid `Tone` values (`aula.DictionaryTones`): `neutral`, `primary`, `success`, `warning`, `danger`, `info`.
+
+## Dashboard Widgets
+
+Register permission-filtered summary cards for the default admin dashboard via `kit.AddDashboardWidget`. If the builder returns an error, Aula logs a warning and skips the card so one module never breaks the home page:
+
+```go
+if err := kit.AddDashboardWidget("shop.summary", "shop.order.list", func(ctx context.Context, days int) (*aula.DashboardWidget, error) {
+	count, err := svc.CountRecent(ctx, days)
+	if err != nil {
+		return nil, err
+	}
+	return &aula.DashboardWidget{
+		TitleKey:       "shop.widget.title",
+		Icon:           "shopping-bag",
+		Sort:           20,
+		Href:           "/shop/orders",
+		ActionLabelKey: "shop.widget.viewAll",
+		Items: []aula.DashboardWidgetItem{
+			{
+				Key:      "orders",
+				LabelKey: "shop.widget.recentOrders",
+				Value:    fmt.Sprintf("%d", count),
+				Tone:     "primary",
+			},
+		},
+	}, nil
+}); err != nil {
+	return err
+}
+```
+
+## Module Settings & i18n Bundles
+
+Declare module-owned settings with defaults using `kit.Settings().Register`. Keys follow `<group>.<field>` and support `aula.SettingText` (default), `aula.SettingBool`, `aula.SettingNumber`, and `aula.SettingImage`:
+
+```go
+if err := kit.Settings().Register(
+	aula.SettingDefinition{Key: "shop.currency", Label: "Currency", Default: "USD", Type: aula.SettingText},
+	aula.SettingDefinition{Key: "shop.auto_cancel_hours", Label: "Auto Cancel Hours", Default: "24", Type: aula.SettingNumber},
+	aula.SettingDefinition{Key: "shop.allow_refund", Label: "Allow Refund", Default: "true", Type: aula.SettingBool},
+); err != nil {
+	return err
+}
+
+// Read merged saved values + defaults (works even without the system module)
+vals, err := kit.Settings().Get(ctx, "shop.currency", "shop.auto_cancel_hours")
+```
+
+Embed `pages/` and `locales/` in `assets.go` and register them with `kit.Assets(Assets)`:
+
+```go
+package shop
+
+import "embed"
+
+//go:embed all:pages all:locales
+var Assets embed.FS
+```
+
+Keep `locales/en-US.json` and `locales/zh-CN.json` at 100% key parity. During local development, set `AULA_DEV=true` so `kit.Assets` serves files directly from disk without recompiling.
+
+## Key API Reference
+
+| API | Purpose |
+| :--- | :--- |
+| `kit.Pages().Add(aula.PageRoute{...})` | Registers frontend page routes (`Page` JSON or `Module` JS) |
+| `kit.Menus().Add(...)` / `AddTo(parent, ...)` | Seeds recursive preset navigation (`menu.Dir`, `menu.Preset`) |
+| `kit.Dictionaries().Register(...)` / `Get` / `Has` | Declares, merges, and validates admin-editable option dictionaries |
+| `kit.AddDashboardWidget(id, perm, build)` | Adds a permission-gated summary card to the default dashboard |
+| `kit.Settings().Register(...)` / `Get` / `Set` | Declares typed setting defaults and reads/persists runtime values |
+| `kit.Assets(fs)` / `kit.Locales()` / `kit.Translator(ctx)` | Registers embedded pages/locales and resolves runtime translations |
+
+## Pitfalls & Verification
+
+- **Parameterized routes cannot be preset menus**: A `PageRoute` with `{id}` (such as `/shop/orders/{id}`) is registered with `kit.Pages().Add` only; never pass it to `menu.Preset(...)`.
+- **Dictionary codes and values**: Codes must match `^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$` (≤ 64 bytes); values must match `^[A-Za-z0-9_.:-]+$` (≤ 64 bytes).
+- **Locale key parity**: Every `{ "$t": "..." }` key in `pages/*.json` and every custom action `labelKey` must exist in both `locales/en-US.json` and `locales/zh-CN.json`.
+
+Verify pages, menus, permissions, and i18n parity with `aulatest`:
+
+```sh
+go test -race -run TestModulePages ./...
+```
+
+Next: [Infrastructure](/aula/backend/infra/) or [JSON Pages](/aula/ui/json-pages/).

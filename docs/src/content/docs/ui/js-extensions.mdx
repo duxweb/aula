@@ -1,0 +1,193 @@
+---
+title: JS Extensions and Custom Base
+description: Drop down to ES module JS pages, register named drawers, hook TransformPage and AppConfig, and customize the embedded Lumi frontend base.
+---
+
+Start every admin screen as a pure JSON Spec (`pages/*.json`). Drop down to a JavaScript module page (`pages/*.js`) only when a screen needs custom stateful orchestration that JSON cannot express—such as drag-and-drop canvases, multi-step builders, or live event-driven dashboards.
+
+## When to Use JS Module Pages
+
+| Requirement | Recommended Approach |
+| :--- | :--- |
+| Standard CRUD list, tree table, drawer form, detail view, settings | JSON Spec (`pages/*.json`) |
+| Interactive chart switcher, live log viewer, custom file manager, drag-and-drop | JS module page (`pages/*.js`) |
+| Custom React component reused across many JSON specs | Custom Lumi frontend base (`FrontendConfig.Base`) |
+
+## Writing and Serving Module JS Pages
+
+Register a JS page in Go using `PageRoute.Module` (instead of `Spec`):
+
+```go
+err := kit.Pages().Add(aula.PageRoute{
+    Name:     "system.notice.page",
+    Path:     "/system/notices",
+    Module:   "pages/notices.js",
+    Title:    "Notices",
+    TitleKey: "system.notices",
+})
+```
+
+Aula serves the file at `/admin/assets/<module>/pages/<file>.js`. Because Lumi loads it as a native browser ES module and injects the shared runtime, **no bundler or JSX compilation is required**. Export a default factory that receives `runtime`:
+
+```js
+export default function (runtime) {
+  const { createElement: h, useCallback, useEffect, useState } = runtime.React
+  const ui = runtime.ui
+  const admin = runtime.admin
+
+  return function OverviewPage() {
+    const lumi = runtime.lumi.useLumi()
+    const { t } = ui.useUiText()
+    const [data, setData] = useState(null)
+    const [loading, setLoading] = useState(true)
+
+    const load = useCallback(async () => {
+      setLoading(true)
+      try {
+        const res = await lumi.getDataProvider().custom({
+          url: 'system/dashboard',
+          method: 'GET',
+        })
+        setData(res?.data ?? null)
+      } finally {
+        setLoading(false)
+      }
+    }, [lumi])
+
+    useEffect(() => { void load() }, [load])
+
+    return h(admin.LumiPage, {
+      title: t('system.dashboard.title', 'Dashboard'),
+    }, loading
+      ? h(ui.LumiSkeleton, { rows: 4 })
+      : h(admin.LumiMetricCard, {
+          label: t('system.dashboard.requests', 'Requests'),
+          value: data?.requests ?? 0,
+        }))
+  }
+}
+```
+
+### Named Drawers and `aulatest`
+
+When a JSON page opens a JS-backed drawer by static name (`openDrawer` with `"name"` instead of `"src"`), declare the mapping in `aulatest.Options.NamedDrawers` so `aulatest.CheckModule` / `aulatest.CheckPages` verifies that every referenced drawer has an embedded JS implementation:
+
+```go
+func TestModulePages(t *testing.T) {
+    aulatest.CheckModule(t, New(), aulatest.Options{
+        Module: "workorder",
+        NamedDrawers: map[string]string{
+            "workorder.item.detail": "ext/work-order-details.js",
+        },
+    })
+}
+```
+
+## Runtime Hooks: `TransformPage` and `AppConfig`
+
+Aula provides two Go extension hooks in `frontend_extensions.go` so modules and plugins can adapt the admin UI per signed-in administrator:
+
+### `kit.TransformPage`
+
+`kit.TransformPage(name, fn)` rewrites one of the current module's asset files (for example `"pages/settings.json"`) on every request, receiving `can func(permission string) bool`. Aula automatically sets `Cache-Control: no-store` and `Vary: Authorization, Cookie` on transformed responses:
+
+```go
+err := kit.TransformPage("pages/settings.json", func(ctx context.Context, page []byte, can func(string) bool) ([]byte, error) {
+    sections, err := kit.CollectSettingsSections(ctx)
+    if err != nil {
+        return nil, err
+    }
+    return assembleSettingsPage(page, sections, can)
+})
+```
+
+### `kit.AppConfig`
+
+`kit.AppConfig(contributor)` injects options into `/admin/manifest.json` under `app` for the current reader (for example, enabling the header notification bell or AI assistant panel only when the module is active and the user holds the required permission):
+
+```go
+kit.AppConfig(func(ctx context.Context, can func(string) bool) map[string]any {
+    if !can("system.notice.read") {
+        return nil
+    }
+    return map[string]any{
+        "notices": map[string]any{
+            "resource": "system/notices",
+            "page":     "/system/notices",
+        },
+    }
+})
+```
+
+Because `kit.AppConfig` listens on `aula.AppConfigEvent`, out-of-process plugins contribute options through the exact same mechanism.
+
+## Customizing the Embedded Lumi Frontend Base
+
+By default, Aula embeds the precompiled Lumi Admin shell (`base/lumi-admin.js`, `base/lumi-admin.css`, and lazy `chunks/`) and serves it at `/admin/lumi`. You can override it with `FrontendConfig.Base` and `FrontendConfig.BaseURL` without modifying Aula's source:
+
+| Configuration | Served Build | Public URL |
+| :--- | :--- | :--- |
+| Both unset (default) | Aula embedded build (`base/`) | `/admin/lumi` |
+| `Base` set | Local `os.DirFS` or project `embed.FS` | `/admin/lumi` or custom root-relative `BaseURL` |
+| Root-relative `BaseURL` only | Aula embedded build | Configured path |
+| Absolute HTTP(S) `BaseURL` only | External CDN build (CORS ES modules) | Configured URL |
+
+### Loading a Local or Embedded Custom Build
+
+```go
+// Local filesystem build (great for development)
+app.Frontend(aula.FrontendConfig{
+    ID:      "my-project",
+    Title:   "My Admin",
+    Base:    os.DirFS(filepath.Join(projectRoot, "web", "dist")),
+    BaseURL: "/project-ui",
+})
+```
+
+For single-binary production deployments, embed `web/dist` directly:
+
+```go
+//go:embed all:web/dist
+var projectFrontend embed.FS
+
+files, err := fs.Sub(projectFrontend, "web/dist")
+// pass files as FrontendConfig.Base
+```
+
+Starter projects also support environment variables:
+- `AULA_FRONTEND_DIR`: build directory on disk (relative to `AULA_ROOT`).
+- `AULA_FRONTEND_URL`: root-relative prefix (default `/admin/lumi`) or absolute CDN URL.
+
+Your custom build directory must contain `lumi-admin.js` and `lumi-admin.css` at its root (compiled with relative base `./` so chunks and fonts resolve under any prefix). Aula validates both entry files at startup; a custom `Base` replaces the embedded build completely with no fallback.
+
+### Overriding Individual Module Files
+
+To override a single module JSON or JS page without rebuilding the module or frontend base, place the file in your starter's `public/` directory (passed via `FrontendConfig.Public`):
+
+```text
+public/admin/assets/system/pages/administrators.json
+```
+
+Aula checks `FrontendConfig.Public` before falling back to the module's embedded `kit.Assets`.
+
+## Extension API Reference and Pitfalls
+
+| Hook / Config | Signature / Field | Behavior |
+| :--- | :--- | :--- |
+| `kit.TransformPage` | `(name string, fn PageTransform) error` | Rewrites `<module>/<name>` per reader; sets `no-store` |
+| `kit.AppConfig` | `(contributor AppConfigContributor)` | Merges permission-aware options into `/admin/manifest.json` |
+| `FrontendConfig.Base` | `fs.FS` | Custom Lumi build rooted at `lumi-admin.js` and `lumi-admin.css` |
+| `FrontendConfig.BaseURL` | `string` | Local prefix (must not overlap `/api/admin`, `/admin/assets`, `/admin/i18n`, `/admin/uploads`, `/admin/config.json`, `/admin/manifest.json`) or HTTP(S) CDN URL |
+| `FrontendConfig.Public` | `fs.FS` | Per-file runtime overrides under `admin/assets/<module>/...` |
+
+### Common Pitfalls and Verification
+
+- **Never use `.text-body` in JS pages**: It compiles to `color: var(--background)` (invisible on page surfaces). Use `text-sm text-foreground` and `text-caption text-muted-foreground`.
+- **Stay within Lumi's Tailwind safelist**: Only utilities compiled in `public-utilities.css` exist (`gap-{0..6,8,10,12}`, `p-{0..6,8,10,12}`, `rounded-panel`, `bg-subtle`, `bg-card`, `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`). Never use arbitrary brackets like `max-h-[60vh]` or fractional spacing like `px-3.5`.
+- **Do not combine `Base` with an external HTTP(S) `BaseURL`**: Aula rejects this at startup.
+- **Verify JS syntax and module contracts**:
+
+```sh
+node --check pages/*.js
+go test -race -count=1 ./...
+```

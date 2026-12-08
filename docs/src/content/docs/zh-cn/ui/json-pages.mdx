@@ -1,0 +1,444 @@
+---
+title: JSON 页面（Lumi）
+description: 使用 Lumi JSON Spec、141 个内置组件、24 个动作引擎与 CLI 静态校验，零构建编写 Aula 后台页面。
+---
+
+Aula 直接解析每个 Go 模块内嵌的声明式 **Lumi JSON Spec**（`pages/*.json`）渲染后台页面。由于框架已将预编译的 Lumi Admin 运行时（`base/lumi-admin.js` 与 `base/lumi-admin.css`）直接打入 Go 二进制，无需安装 Node.js、Vite 或 Webpack，即可开发完整的列表页、表单页、详情页与设置页。
+
+## 为什么选择零构建 JSON 页面
+
+传统的 Go + SPA 后台架构往往需要维护独立的前端构建流水线，且 AI 生成页面时极易出现样式漂移、组件属性幻觉与布局失控。Lumi JSON Spec 同时解决了这两个痛点：
+
+- **零前端构建**：通过 `//go:embed` 将 `pages/*.json` 与 `locales/*.json` 内嵌进 Go 模块并调用 `kit.Assets(assets)` 注册，单二进制即可直接运行。
+- **杜绝 AI 界面漂移**：所有页面元素严格受 Lumi 的 **141 个强类型组件（Catalog）** 与 **24 个动作（Actions）** Zod Schema 约束，任何拼写错误或虚构属性都会在 `lumi-check` 与 `go test` 中直接报错。
+- **更低 Token 消耗**：一个完整的列表或抽屉表单仅需 40～150 行结构化 JSON，显著低于等价的 JSX、Hooks、状态管理与 CSS 代码。
+
+## 模块资源与多语言解析
+
+每个模块内嵌自身的 `pages/` 与 `locales/` 目录，并在 `Register(kit *aula.Kit)` 中注册：
+
+```go
+package billing
+
+import (
+    "embed"
+
+    "github.com/duxweb/aula"
+)
+
+//go:embed pages locales
+var assets embed.FS
+
+func (m *Module) Register(kit *aula.Kit) error {
+    if err := kit.Pages().Add(aula.PageRoute{
+        Name:     "billing.invoice.list",
+        Path:     "/billing/invoices",
+        Spec:     "pages/invoices.json",
+        Title:    "账单列表",
+        TitleKey: "billing.page.invoices.title",
+    }); err != nil {
+        return err
+    }
+    return kit.Assets(assets)
+}
+```
+
+运行时，Aula 自动提供以下端点：
+
+- **页面 Spec**：`/admin/assets/<module>/pages/<file>.json`（可在 starter 的 `public/admin/assets/<module>/pages/<file>.json` 放置同名文件进行运行时覆盖）。
+- **合并翻译表**：`/admin/i18n/<locale>` 自动汇总所有已加载模块的 `locales/<locale>.json`，并支持 ETag 协商缓存。
+- **按权限裁剪的清单**：`/admin/manifest.json` 仅返回当前登录管理员有权限访问的路由与菜单。
+
+所有面向用户的文案（标题、标签、占位符、帮助说明、确认提示）都必须使用 `{ "$t": "<key>" }`，并保证 `locales/zh-CN.json` 与 `locales/en-US.json` 的键集合 100% 对齐。
+
+## 列表页 Spec
+
+所有列表与搜索页必须使用 `ListPage`，且仅允许两种标准布局：**顶部 `FilterBar` + 结果区（默认）**，或 **左侧 `aside` 边栏 + 结果区**。切勿手写自定义顶部搜索框或 CSS Grid 分栏壳层。
+
+以下示例取材自 Aula 生产模块 `system/pages/api-apps.json` 与 `logs.json`：
+
+```json
+{
+  "root": "list",
+  "elements": {
+    "list": {
+      "type": "ListPage",
+      "props": {
+        "resource": "api-apps",
+        "title": { "$t": "system.page.apiApps.title" },
+        "statePath": "/list",
+        "activeRow": { "$bindState": "/list/row" },
+        "columns": [
+          { "field": "name", "label": { "$t": "system.apiApps.name" } },
+          { "field": "app_key", "label": { "$t": "system.apiApps.appKey" } },
+          { "field": "rate_limit_rpm", "label": { "$t": "system.apiApps.rateLimitRpm" } },
+          {
+            "field": "enabled",
+            "label": { "$t": "system.apiApps.enabled" },
+            "kind": "badge",
+            "valueMap": {
+              "true": { "$t": "system.status.enabled" },
+              "false": { "$t": "system.status.disabled" }
+            },
+            "toneMap": { "true": "success", "false": "neutral" }
+          },
+          { "field": "actions", "kind": "actions", "label": { "$t": "system.apiApps.actions" } }
+        ],
+        "filterFields": [
+          {
+            "field": "enabled",
+            "label": { "$t": "system.apiApps.enabled" },
+            "widget": "chips",
+            "options": [
+              { "label": { "$t": "system.status.enabled" }, "value": true },
+              { "label": { "$t": "system.status.disabled" }, "value": false }
+            ]
+          },
+          {
+            "field": "created_at",
+            "label": { "$t": "system.field.created_at" },
+            "widget": "dateRange"
+          }
+        ],
+        "views": [
+          {
+            "name": "enabled",
+            "label": { "$t": "system.status.enabled" },
+            "filters": [{ "field": "enabled", "operator": "eq", "value": true }]
+          },
+          {
+            "name": "disabled",
+            "label": { "$t": "system.status.disabled" },
+            "filters": [{ "field": "enabled", "operator": "eq", "value": false }]
+          }
+        ]
+      },
+      "children": [],
+      "slots": {
+        "actions": ["create"],
+        "rowActions": ["edit", "confirmReset", "confirmDelete"]
+      }
+    },
+    "create": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.create" }, "icon": "plus" },
+      "visible": { "$can": "system.api-app.create" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/system/pages/api-apps-create.json",
+            "mode": "drawer",
+            "size": "lg"
+          }
+        }
+      },
+      "children": []
+    },
+    "edit": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.edit" }, "icon": "edit" },
+      "visible": { "$can": "system.api-app.edit" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/system/pages/api-apps-edit.json",
+            "id": { "$state": "/list/row/id" },
+            "mode": "drawer",
+            "size": "lg"
+          }
+        }
+      },
+      "children": []
+    },
+    "reset": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.apiApps.resetSecret" }, "icon": "refresh" },
+      "children": []
+    },
+    "confirmReset": {
+      "type": "Popconfirm",
+      "props": { "title": { "$t": "system.apiApps.resetTitle" } },
+      "visible": { "$can": "system.api-app.reset" },
+      "children": ["reset"],
+      "on": {
+        "confirm": [
+          {
+            "action": "request",
+            "params": {
+              "url": { "$template": "api-apps/${/list/row/id}/reset-secret" },
+              "method": "POST"
+            }
+          },
+          {
+            "action": "invalidate",
+            "params": { "resource": "api-apps" }
+          }
+        ]
+      }
+    },
+    "delete": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.delete" }, "icon": "delete-02" },
+      "children": []
+    },
+    "confirmDelete": {
+      "type": "Popconfirm",
+      "props": { "title": { "$t": "system.apiApps.deleteTitle" } },
+      "visible": { "$can": "system.api-app.delete" },
+      "children": ["delete"],
+      "on": {
+        "confirm": {
+          "action": "delete",
+          "params": {
+            "resource": "api-apps",
+            "id": { "$state": "/list/row/id" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+关键机制：
+- `resource` 相对于 `/api/admin` 解析（例如 `"api-apps"` 对应 `/api/admin/api-apps`）。
+- `activeRow: { "$bindState": "/list/row" }` 会将当前行数据绑定到状态路径，供 `rowActions` 通过 `{ "$state": "/list/row/id" }` 读取。
+- `visible: { "$can": "<permission>" }` 根据当前管理员权限自动隐藏无权操作的按钮。
+
+## 弹窗与抽屉表单
+
+新增与编辑表单无需单独注册页面路由，直接由列表页通过 `openDrawer` 打开：
+
+- **≤ 5 个短字段**：`"mode": "modal"`，`"size": "md"`
+- **字段较多或包含多行文本域**：`"mode": "drawer"`，`"size": "lg"`
+- **文章、商品等长内容编辑**：单独注册 `PageRoute`
+
+使用 `FormPage` 配置 `valuesPath` 与 `initialValues`，用 `{ "$bindState": "/values/<field>" }` 双向绑定字段值，并在 `on.saved` 中调用 `closeDrawer`：
+
+```json
+{
+  "root": "form",
+  "elements": {
+    "form": {
+      "type": "FormPage",
+      "props": {
+        "resource": "api-apps",
+        "title": { "$t": "system.page.apiApps.create.title" },
+        "valuesPath": "/values",
+        "initialValues": {
+          "enabled": true,
+          "rate_limit_rpm": 0,
+          "allowed_origins": [],
+          "scopes": []
+        }
+      },
+      "children": ["name", "rate_limit_rpm", "allowed_origins", "scopes", "expires_at", "enabled"],
+      "on": {
+        "saved": { "action": "closeDrawer", "params": {} }
+      }
+    },
+    "name": {
+      "type": "FormField",
+      "props": {
+        "name": "name",
+        "label": { "$t": "system.apiApps.name" },
+        "value": { "$bindState": "/values/name" },
+        "checks": [
+          { "type": "required", "message": { "$t": "system.apiApps.nameRequired" } }
+        ]
+      },
+      "children": []
+    },
+    "rate_limit_rpm": {
+      "type": "FormField",
+      "props": {
+        "name": "rate_limit_rpm",
+        "label": { "$t": "system.apiApps.rateLimitRpm" },
+        "help": { "$t": "system.apiApps.rateLimitHint" }
+      },
+      "children": ["rateLimitInput"]
+    },
+    "rateLimitInput": {
+      "type": "NumberInput",
+      "props": { "value": { "$bindState": "/values/rate_limit_rpm" }, "min": 0, "step": 10 },
+      "children": []
+    },
+    "allowed_origins": {
+      "type": "FormField",
+      "props": {
+        "name": "allowed_origins",
+        "label": { "$t": "system.apiApps.allowedOrigins" }
+      },
+      "children": ["originsTags"]
+    },
+    "originsTags": {
+      "type": "TagsInput",
+      "props": {
+        "value": { "$bindState": "/values/allowed_origins" },
+        "placeholder": { "$t": "system.apiApps.originsPlaceholder" }
+      },
+      "children": []
+    },
+    "scopes": {
+      "type": "FormField",
+      "props": {
+        "name": "scopes",
+        "label": { "$t": "system.apiApps.scopes" },
+        "value": { "$bindState": "/values/scopes" }
+      },
+      "children": ["scopesTree"]
+    },
+    "scopesTree": {
+      "type": "TreeSelect",
+      "props": {
+        "value": { "$bindState": "/values/scopes" },
+        "multiple": true,
+        "checkable": true,
+        "checkStrategy": "leaf",
+        "searchable": true,
+        "clearable": true,
+        "source": {
+          "resource": "api-apps/routes",
+          "labelField": "label",
+          "valueField": "value",
+          "childrenField": "children"
+        },
+        "ariaLabel": { "$t": "system.apiApps.scopes" }
+      },
+      "children": []
+    },
+    "expires_at": {
+      "type": "FormField",
+      "props": {
+        "name": "expires_at",
+        "label": { "$t": "system.apiApps.expiresAt" }
+      },
+      "children": ["expiresDate"]
+    },
+    "expiresDate": {
+      "type": "DatePicker",
+      "props": {
+        "value": { "$bindState": "/values/expires_at" },
+        "clearable": true
+      },
+      "children": []
+    },
+    "enabled": {
+      "type": "FormField",
+      "props": {
+        "name": "enabled",
+        "label": { "$t": "system.apiApps.enabled" }
+      },
+      "children": ["enabledSwitch"]
+    },
+    "enabledSwitch": {
+      "type": "Switch",
+      "props": { "value": { "$bindState": "/values/enabled" } },
+      "children": []
+    }
+  }
+}
+```
+
+编辑页（`*-edit.json`）只需在 `FormPage.props` 中传入 `"id": { "$state": "/drawer/id" }`。`FormPage` 会自动请求 `GET /api/admin/<resource>/<id>` 回填 `/values`，并通过内置的 `submitForm` 执行字段校验与防重复提交。
+
+## 详情页 Spec
+
+组合 `Query` 与 `DetailPage`（或 `DescriptionList`），可在抽屉或独立路由中展示只读记录详情：
+
+```json
+{
+  "root": "shell",
+  "state": {
+    "record": { "data": {} }
+  },
+  "elements": {
+    "shell": {
+      "type": "Fragment",
+      "props": {},
+      "children": ["loadRecord", "detail"]
+    },
+    "loadRecord": {
+      "type": "Query",
+      "props": {
+        "resource": "api-apps",
+        "operation": "one",
+        "id": { "$state": "/drawer/id" },
+        "resultPath": "/record"
+      },
+      "children": []
+    },
+    "detail": {
+      "type": "DetailPage",
+      "props": {
+        "title": { "$state": "/record/data/name" },
+        "description": { "$state": "/record/data/app_key" },
+        "fields": [
+          { "key": "rate_limit_rpm", "label": { "$t": "system.apiApps.rateLimitRpm" }, "value": { "$state": "/record/data/rate_limit_rpm" } },
+          { "key": "expires_at", "label": { "$t": "system.apiApps.expiresAt" }, "value": { "$state": "/record/data/expires_at" } }
+        ]
+      },
+      "children": []
+    }
+  }
+}
+```
+
+## 内置组件目录与 24 个动作引擎
+
+Lumi 内置 **141 个组件**（JSON 中省略 `Lumi` 前缀）与 **24 个强类型动作**：
+
+| 分类 | 代表组件 |
+| :--- | :--- |
+| **页面壳层与布局（20）** | `Page`、`PageHeader`、`ListPage`、`FormPage`、`DetailPage`、`DashboardPage`、`SettingsPage`、`SettingsForm`、`Card`、`Stack`、`Grid`、`Tabs`、`Accordion`、`Fragment` |
+| **表单输入与选择器（44）** | `Input`、`Textarea`、`NumberInput`、`DatePicker`、`DateTimePicker`、`DateRangePicker`、`Select`、`MultiSelect`、`Switch`、`Segmented`、`RadioGroup`、`TagsInput`、`TreeSelect`、`Cascader`、`Upload`、`AvatarPicker`、`IconPicker`、`ColorSwatches`、`Repeater`、`RichText`、`Markdown`、`CodeEditor`、`Form`、`FormField`、`FilterBar` |
+| **数据展示与图表（38）** | `Table`、`DataGrid`、`DescriptionList`、`Pagination`、`Timeline`、`AuditLog`、`MetricCard`、`StatStrip`、`DashboardCard`、`Chart`、`BarChart`、`MatrixChart`、`Heatmap`、`Badge`、`Tag`、`Avatar`、`Progress`、`Image`、`CodeBlock` |
+| **弹层、导航与反馈（15）** | `Button`、`Dialog`、`Drawer`、`Popover`、`Popconfirm`、`Tooltip`、`Alert`、`Empty`、`EmptyState`、`Skeleton`、`Spinner`、`Breadcrumb`、`Stepper` |
+| **数据、权限与 AI（16）** | `Query`、`CanAccess`、`AgentSession`、`ChatThread`、`PromptInput`、`ChatMessage`、`ToolCall`、`Approval`、`AgentPlan`、`ChangeDiff`、`AssistantContext` |
+
+| 动作分组 | 准确动作名 | 典型用途 |
+| :--- | :--- | :--- |
+| **数据与表单** | `request`、`create`、`update`、`delete`、`submitForm`、`invalidate`、`exportList`、`importList` | 调用自定义接口（`request`）、执行 CRUD 写入、失效并刷新列表缓存（`invalidate`） |
+| **弹层与路由** | `openDrawer`、`closeDrawer`、`navigate` | 打开弹窗（`mode: "modal"`）或抽屉（`mode: "drawer"`）、保存后关闭、路由跳转 |
+| **反馈与认证** | `toast`、`notify`、`closeNotice`、`login`、`logout` | 弹出轻提示、关闭通知、登录与登出 |
+| **AI 助手** | `agentSend`、`agentStop`、`agentRetry`、`agentEvent` | 驱动内置 `AgentSession` 对话交互 |
+| **内置状态（4）** | `setState`、`pushState`、`removeState`、`validateForm` | 切换弹窗开关、追加数组项、触发前端表单校验 |
+
+## 校验与常见陷阱
+
+### CLI 与 Go 测试校验
+
+编写新组件前先查询精确的 Schema 属性，提交前使用 `lumi-check` 校验每个 JSON 文件：
+
+```sh
+# 列出全部 141 个组件或 24 个动作
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+
+# 查看单个组件的精确 props、slots 与 events Schema
+npx -y @duxweb/lumi-check describe ListPage
+
+# 校验 JSON 页面 Spec（退出码 0 = 通过，1 = Schema 错误，2 = 文件错误）
+npx -y @duxweb/lumi-check pages/api-apps.json --kind spec --json
+```
+
+在模块单元测试中调用 `aulatest.CheckModule`（内部自动运行 `aulatest.CheckPages`），即可在 CI 中一次性校验内嵌资源、多语言键一致性、API 路由匹配以及 `lumi-check` 规范：
+
+```go
+func TestModulePages(t *testing.T) {
+    aulatest.CheckModule(t, New(), aulatest.Options{Module: "billing"})
+}
+```
+
+完整测试选项请参阅 [CLI 与测试](/aula/zh-cn/reference/cli-testing/)。
+
+### 常见陷阱
+
+- **属性名写错**：`Switch` 绑定的是 `value`（不是 `checked`）；`FormField` 帮助文案属性是 `help`（不是 `description`）。不确定时先运行 `lumi-check describe <Component>`。
+- **退回纯文本 `Input`**：日期、数字、标签数组、树多选、级联选择、开关、上传和明细表必须使用对应的原生 Catalog 组件（`DatePicker`、`NumberInput`、`TagsInput`、`TreeSelect`、`Cascader`、`Switch`、`Upload`、`Repeater`）。
+- **自定义子控件漏写绑定**：当 `FormField` 包裹 `NumberInput`、`Upload` 等子控件时，务必在子控件上声明 `value: { "$bindState": "/values/<field>" }`。
+- **自定义请求后忘记刷新**：通过 `request` 修改后端数据后，链式追加 `{ "action": "invalidate", "params": { "resource": "<name>" } }`，列表会自动重新拉取。
+
+下一步：查看可直接复用的常见模式 [UI 常见模式](/aula/zh-cn/ui/patterns/)，或了解何时降级到 JS 页面 [JS 扩展与自定义前端](/aula/zh-cn/ui/js-extensions/)。

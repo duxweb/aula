@@ -1,0 +1,444 @@
+---
+title: JSON Pages (Lumi)
+description: Build zero-build Aula admin pages with Lumi JSON Specs, the 141-component Catalog, the 24-action engine, and CLI validation.
+---
+
+Aula renders admin pages directly from declarative **Lumi JSON Specs** (`pages/*.json`) embedded inside each Go module. Because Aula ships the precompiled Lumi Admin runtime (`base/lumi-admin.js` and `base/lumi-admin.css`) inside the Go binary, you can author full list, form, detail, and settings pages without Node.js, Vite, or Webpack.
+
+## Why Zero-Build JSON Pages
+
+Traditional Go + SPA admin stacks force every backend change through a frontend build pipeline and let AI assistants invent inconsistent layouts, CSS hacks, and ad-hoc component props. Lumi JSON Specs eliminate both problems:
+
+- **Zero frontend build**: Embed `pages/*.json` and `locales/*.json` with `//go:embed` and register them through `kit.Assets(assets)`. Go compiles everything into a single binary.
+- **No AI UI drift**: Every element is validated against Lumi's typed **141-component Catalog** and **24-action engine** (Zod schemas). Unknown components or hallucinated props fail immediately in `lumi-check` and `go test`.
+- **Lower token cost**: A complete list or drawer form spec is 40–150 lines of structured JSON instead of hundreds of lines of JSX, hooks, state boilerplate, and CSS.
+
+## How Aula Resolves Module Assets
+
+Each module embeds its own `pages/` and `locales/` directories and registers them in `Register(kit *aula.Kit)`:
+
+```go
+package billing
+
+import (
+    "embed"
+
+    "github.com/duxweb/aula"
+)
+
+//go:embed pages locales
+var assets embed.FS
+
+func (m *Module) Register(kit *aula.Kit) error {
+    if err := kit.Pages().Add(aula.PageRoute{
+        Name:     "billing.invoice.list",
+        Path:     "/billing/invoices",
+        Spec:     "pages/invoices.json",
+        Title:    "Invoices",
+        TitleKey: "billing.page.invoices.title",
+    }); err != nil {
+        return err
+    }
+    return kit.Assets(assets)
+}
+```
+
+At runtime, Aula serves:
+
+- **Page specs**: `/admin/assets/<module>/pages/<file>.json` (can be overridden by placing a file at `public/admin/assets/<module>/pages/<file>.json`).
+- **Merged translations**: `/admin/i18n/<locale>` merges `locales/<locale>.json` from every loaded module and supports ETag revalidation.
+- **Permission-filtered manifest**: `/admin/manifest.json` returns routes and menus filtered by the signed-in administrator's permissions.
+
+Wrap every user-facing string (titles, labels, placeholders, help text, confirm prompts) in `{ "$t": "<key>" }` and keep `locales/en-US.json` and `locales/zh-CN.json` in 100% key parity.
+
+## List Page Spec
+
+Every list or search page uses `ListPage` in one of two supported layouts: **top `FilterBar` + results** (default) or **left `aside` sidebar + results**. Never hand-roll custom filter boxes or CSS Grid shells.
+
+Below is a production-style `ListPage` modeled on Aula's `system/pages/api-apps.json` and `logs.json`:
+
+```json
+{
+  "root": "list",
+  "elements": {
+    "list": {
+      "type": "ListPage",
+      "props": {
+        "resource": "api-apps",
+        "title": { "$t": "system.page.apiApps.title" },
+        "statePath": "/list",
+        "activeRow": { "$bindState": "/list/row" },
+        "columns": [
+          { "field": "name", "label": { "$t": "system.apiApps.name" } },
+          { "field": "app_key", "label": { "$t": "system.apiApps.appKey" } },
+          { "field": "rate_limit_rpm", "label": { "$t": "system.apiApps.rateLimitRpm" } },
+          {
+            "field": "enabled",
+            "label": { "$t": "system.apiApps.enabled" },
+            "kind": "badge",
+            "valueMap": {
+              "true": { "$t": "system.status.enabled" },
+              "false": { "$t": "system.status.disabled" }
+            },
+            "toneMap": { "true": "success", "false": "neutral" }
+          },
+          { "field": "actions", "kind": "actions", "label": { "$t": "system.apiApps.actions" } }
+        ],
+        "filterFields": [
+          {
+            "field": "enabled",
+            "label": { "$t": "system.apiApps.enabled" },
+            "widget": "chips",
+            "options": [
+              { "label": { "$t": "system.status.enabled" }, "value": true },
+              { "label": { "$t": "system.status.disabled" }, "value": false }
+            ]
+          },
+          {
+            "field": "created_at",
+            "label": { "$t": "system.field.created_at" },
+            "widget": "dateRange"
+          }
+        ],
+        "views": [
+          {
+            "name": "enabled",
+            "label": { "$t": "system.status.enabled" },
+            "filters": [{ "field": "enabled", "operator": "eq", "value": true }]
+          },
+          {
+            "name": "disabled",
+            "label": { "$t": "system.status.disabled" },
+            "filters": [{ "field": "enabled", "operator": "eq", "value": false }]
+          }
+        ]
+      },
+      "children": [],
+      "slots": {
+        "actions": ["create"],
+        "rowActions": ["edit", "confirmReset", "confirmDelete"]
+      }
+    },
+    "create": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.create" }, "icon": "plus" },
+      "visible": { "$can": "system.api-app.create" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/system/pages/api-apps-create.json",
+            "mode": "drawer",
+            "size": "lg"
+          }
+        }
+      },
+      "children": []
+    },
+    "edit": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.edit" }, "icon": "edit" },
+      "visible": { "$can": "system.api-app.edit" },
+      "on": {
+        "press": {
+          "action": "openDrawer",
+          "params": {
+            "src": "/admin/assets/system/pages/api-apps-edit.json",
+            "id": { "$state": "/list/row/id" },
+            "mode": "drawer",
+            "size": "lg"
+          }
+        }
+      },
+      "children": []
+    },
+    "reset": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.apiApps.resetSecret" }, "icon": "refresh" },
+      "children": []
+    },
+    "confirmReset": {
+      "type": "Popconfirm",
+      "props": { "title": { "$t": "system.apiApps.resetTitle" } },
+      "visible": { "$can": "system.api-app.reset" },
+      "children": ["reset"],
+      "on": {
+        "confirm": [
+          {
+            "action": "request",
+            "params": {
+              "url": { "$template": "api-apps/${/list/row/id}/reset-secret" },
+              "method": "POST"
+            }
+          },
+          {
+            "action": "invalidate",
+            "params": { "resource": "api-apps" }
+          }
+        ]
+      }
+    },
+    "delete": {
+      "type": "Button",
+      "props": { "label": { "$t": "system.action.delete" }, "icon": "delete-02" },
+      "children": []
+    },
+    "confirmDelete": {
+      "type": "Popconfirm",
+      "props": { "title": { "$t": "system.apiApps.deleteTitle" } },
+      "visible": { "$can": "system.api-app.delete" },
+      "children": ["delete"],
+      "on": {
+        "confirm": {
+          "action": "delete",
+          "params": {
+            "resource": "api-apps",
+            "id": { "$state": "/list/row/id" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Key mechanics:
+- `resource` is relative to `/api/admin` (for example, `"api-apps"` resolves to `/api/admin/api-apps`).
+- `activeRow: { "$bindState": "/list/row" }` exposes the clicked row's fields to `rowActions` via `{ "$state": "/list/row/id" }`.
+- `visible: { "$can": "<permission>" }` hides buttons when the current administrator lacks the permission.
+
+## Modal and Drawer Forms
+
+Create and edit forms do not need separate page routes. Open them from the list with `openDrawer`:
+
+- **≤ 5 short fields**: `"mode": "modal"`, `"size": "md"`
+- **Larger forms or any textarea**: `"mode": "drawer"`, `"size": "lg"`
+- **Long-form content (articles, products)**: register a dedicated `PageRoute`
+
+Use `FormPage` with `valuesPath` and `initialValues`, bind every editable control with `{ "$bindState": "/values/<field>" }`, and close the overlay via `on.saved`:
+
+```json
+{
+  "root": "form",
+  "elements": {
+    "form": {
+      "type": "FormPage",
+      "props": {
+        "resource": "api-apps",
+        "title": { "$t": "system.page.apiApps.create.title" },
+        "valuesPath": "/values",
+        "initialValues": {
+          "enabled": true,
+          "rate_limit_rpm": 0,
+          "allowed_origins": [],
+          "scopes": []
+        }
+      },
+      "children": ["name", "rate_limit_rpm", "allowed_origins", "scopes", "expires_at", "enabled"],
+      "on": {
+        "saved": { "action": "closeDrawer", "params": {} }
+      }
+    },
+    "name": {
+      "type": "FormField",
+      "props": {
+        "name": "name",
+        "label": { "$t": "system.apiApps.name" },
+        "value": { "$bindState": "/values/name" },
+        "checks": [
+          { "type": "required", "message": { "$t": "system.apiApps.nameRequired" } }
+        ]
+      },
+      "children": []
+    },
+    "rate_limit_rpm": {
+      "type": "FormField",
+      "props": {
+        "name": "rate_limit_rpm",
+        "label": { "$t": "system.apiApps.rateLimitRpm" },
+        "help": { "$t": "system.apiApps.rateLimitHint" }
+      },
+      "children": ["rateLimitInput"]
+    },
+    "rateLimitInput": {
+      "type": "NumberInput",
+      "props": { "value": { "$bindState": "/values/rate_limit_rpm" }, "min": 0, "step": 10 },
+      "children": []
+    },
+    "allowed_origins": {
+      "type": "FormField",
+      "props": {
+        "name": "allowed_origins",
+        "label": { "$t": "system.apiApps.allowedOrigins" }
+      },
+      "children": ["originsTags"]
+    },
+    "originsTags": {
+      "type": "TagsInput",
+      "props": {
+        "value": { "$bindState": "/values/allowed_origins" },
+        "placeholder": { "$t": "system.apiApps.originsPlaceholder" }
+      },
+      "children": []
+    },
+    "scopes": {
+      "type": "FormField",
+      "props": {
+        "name": "scopes",
+        "label": { "$t": "system.apiApps.scopes" },
+        "value": { "$bindState": "/values/scopes" }
+      },
+      "children": ["scopesTree"]
+    },
+    "scopesTree": {
+      "type": "TreeSelect",
+      "props": {
+        "value": { "$bindState": "/values/scopes" },
+        "multiple": true,
+        "checkable": true,
+        "checkStrategy": "leaf",
+        "searchable": true,
+        "clearable": true,
+        "source": {
+          "resource": "api-apps/routes",
+          "labelField": "label",
+          "valueField": "value",
+          "childrenField": "children"
+        },
+        "ariaLabel": { "$t": "system.apiApps.scopes" }
+      },
+      "children": []
+    },
+    "expires_at": {
+      "type": "FormField",
+      "props": {
+        "name": "expires_at",
+        "label": { "$t": "system.apiApps.expiresAt" }
+      },
+      "children": ["expiresDate"]
+    },
+    "expiresDate": {
+      "type": "DatePicker",
+      "props": {
+        "value": { "$bindState": "/values/expires_at" },
+        "clearable": true
+      },
+      "children": []
+    },
+    "enabled": {
+      "type": "FormField",
+      "props": {
+        "name": "enabled",
+        "label": { "$t": "system.apiApps.enabled" }
+      },
+      "children": ["enabledSwitch"]
+    },
+    "enabledSwitch": {
+      "type": "Switch",
+      "props": { "value": { "$bindState": "/values/enabled" } },
+      "children": []
+    }
+  }
+}
+```
+
+For an edit form (`*-edit.json`), pass `"id": { "$state": "/drawer/id" }` in `FormPage.props`. `FormPage` automatically fetches `GET /api/admin/<resource>/<id>`, hydrates `/values`, and submits via `PUT`/`PATCH` with built-in `submitForm` validation and duplicate-submit protection.
+
+## Detail View Spec
+
+Use `Query` + `DetailPage` (or `DescriptionList`) to display a read-only record summary inside a drawer or route:
+
+```json
+{
+  "root": "shell",
+  "state": {
+    "record": { "data": {} }
+  },
+  "elements": {
+    "shell": {
+      "type": "Fragment",
+      "props": {},
+      "children": ["loadRecord", "detail"]
+    },
+    "loadRecord": {
+      "type": "Query",
+      "props": {
+        "resource": "api-apps",
+        "operation": "one",
+        "id": { "$state": "/drawer/id" },
+        "resultPath": "/record"
+      },
+      "children": []
+    },
+    "detail": {
+      "type": "DetailPage",
+      "props": {
+        "title": { "$state": "/record/data/name" },
+        "description": { "$state": "/record/data/app_key" },
+        "fields": [
+          { "key": "rate_limit_rpm", "label": { "$t": "system.apiApps.rateLimitRpm" }, "value": { "$state": "/record/data/rate_limit_rpm" } },
+          { "key": "expires_at", "label": { "$t": "system.apiApps.expiresAt" }, "value": { "$state": "/record/data/expires_at" } }
+        ]
+      },
+      "children": []
+    }
+  }
+}
+```
+
+## Catalog Components and the 24-Action Engine
+
+Lumi provides **141 built-in components** (omitting the `Lumi` prefix in JSON) and **24 typed actions**:
+
+| Category | Representative Components |
+| :--- | :--- |
+| **Page Shells & Layout (20)** | `Page`, `PageHeader`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `Fragment` |
+| **Form Inputs & Pickers (44)** | `Input`, `Textarea`, `NumberInput`, `DatePicker`, `DateTimePicker`, `DateRangePicker`, `Select`, `MultiSelect`, `Switch`, `Segmented`, `RadioGroup`, `TagsInput`, `TreeSelect`, `Cascader`, `Upload`, `AvatarPicker`, `IconPicker`, `ColorSwatches`, `Repeater`, `RichText`, `Markdown`, `CodeEditor`, `Form`, `FormField`, `FilterBar` |
+| **Data Display & Charts (38)** | `Table`, `DataGrid`, `DescriptionList`, `Pagination`, `Timeline`, `AuditLog`, `MetricCard`, `StatStrip`, `DashboardCard`, `Chart`, `BarChart`, `MatrixChart`, `Heatmap`, `Badge`, `Tag`, `Avatar`, `Progress`, `Image`, `CodeBlock` |
+| **Overlays & Feedback (15)** | `Button`, `Dialog`, `Drawer`, `Popover`, `Popconfirm`, `Tooltip`, `Alert`, `Empty`, `EmptyState`, `Skeleton`, `Spinner`, `Breadcrumb`, `Stepper` |
+| **Data, Access & AI (16)** | `Query`, `CanAccess`, `AgentSession`, `ChatThread`, `PromptInput`, `ChatMessage`, `ToolCall`, `Approval`, `AgentPlan`, `ChangeDiff`, `AssistantContext` |
+
+| Action Group | Exact Action Names | Common Usage |
+| :--- | :--- | :--- |
+| **Data & Forms** | `request`, `create`, `update`, `delete`, `submitForm`, `invalidate`, `exportList`, `importList` | Call custom endpoints (`request`), mutate CRUD resources, refresh list caches (`invalidate`) |
+| **Overlays & Routing** | `openDrawer`, `closeDrawer`, `navigate` | Open modal (`mode: "modal"`) or drawer (`mode: "drawer"`), close after save, push route |
+| **Feedback & Auth** | `toast`, `notify`, `closeNotice`, `login`, `logout` | Show feedback messages, dismiss notices, manage session |
+| **AI Agent** | `agentSend`, `agentStop`, `agentRetry`, `agentEvent` | Drive embedded `AgentSession` interactions |
+| **Built-in State (4)** | `setState`, `pushState`, `removeState`, `validateForm` | Toggle dialog `open` flags, append array items, run client validation |
+
+## Validation and Common Pitfalls
+
+### CLI and Go Test Verification
+
+Always inspect exact props before writing a new component and validate every JSON file before committing:
+
+```sh
+# List all 141 components or 24 actions
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+
+# Inspect one component's exact JSON Schema props, slots, and events
+npx -y @duxweb/lumi-check describe ListPage
+
+# Validate a JSON page spec (exit 0 = valid, 1 = schema error, 2 = file error)
+npx -y @duxweb/lumi-check pages/api-apps.json --kind spec --json
+```
+
+In your Go module tests, call `aulatest.CheckModule` (which invokes `aulatest.CheckPages` automatically) to verify embedded assets, locale key parity, API route alignment, and `lumi-check` schema compliance in CI:
+
+```go
+func TestModulePages(t *testing.T) {
+    aulatest.CheckModule(t, New(), aulatest.Options{Module: "billing"})
+}
+```
+
+See [CLI and Testing](/aula/reference/cli-testing/) for full `aulatest` options.
+
+### Common Pitfalls
+
+- **Wrong prop names**: `Switch` binds `value` (not `checked`); `FormField` uses `help` (not `description`). Verify with `lumi-check describe <Component>`.
+- **Falling back to plain `Input`**: Always use native Catalog pickers (`DatePicker`, `NumberInput`, `TagsInput`, `TreeSelect`, `Cascader`, `Switch`, `Upload`, `Repeater`) instead of plain text inputs.
+- **Unbound custom child controls**: When a `FormField` wraps a child control like `NumberInput` or `Upload`, bind `{ "$bindState": "/values/<field>" }` on the child control.
+- **Forgetting `invalidate`**: After a custom `request` action mutates server state, chain `{ "action": "invalidate", "params": { "resource": "<name>" } }` so the `ListPage` refreshes immediately.
+
+Next: explore ready-to-copy recipes in [UI Patterns](/aula/ui/patterns/) or learn when to drop down to JavaScript in [JS Extensions](/aula/ui/js-extensions/).

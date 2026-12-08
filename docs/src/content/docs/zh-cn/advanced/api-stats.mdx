@@ -1,0 +1,196 @@
+---
+title: 开放 API 与多维统计
+description: 使用 kit.API() 构建统一 HMAC-SHA256 签名的客户端开放接口、自动路由树授权，并通过 kit.Stats() 记录非阻塞多域多维统计。
+---
+
+Aula 在 `aula.Kit` 上提供三个正交的 HTTP 路由组，确保后台管理接口、外部客户端 API（Web、小程序、App、服务端调用）与公开 Web 页面彻底隔离认证模型：
+
+| 路由组 | 基础路径 | 认证与安全模型 | OpenAPI 配置 |
+| :--- | :--- | :--- | :--- |
+| `kit.Admin()` | `/api/admin` | 管理员 Bearer/Session + RBAC 路由权限 | `aula.OpenAPIConfig()` |
+| `kit.API()` | `/api` | HMAC-SHA256 应用签名 + Nonce 防重放 + 路由树 ACL + RPM 限流 | `aula.APIOpenAPIConfig()` |
+| `kit.Web()` | `/` | 公开 Web 页面 / SSR | 不包含 |
+
+## 注册签名客户端 API
+
+在模块的 `Register` 方法中使用 `kit.API()` 注册外部接口。除显式调用 `aula.SkipAPIAuth` 豁免外，所有路由自动享有 HMAC-SHA256 验签、CORS 预检放行、Origin/IP 白名单、单应用 RPM 限流以及流量统计记录：
+
+```go
+package articles
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/duxweb/aula"
+	authmiddleware "github.com/duxweb/runa/middleware/auth"
+	"github.com/duxweb/runa/route"
+)
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	api := kit.API()
+
+	// 受统一 HMAC-SHA256 应用签名与路由树 ACL 保护，并自动记录统计。
+	api.Get("/articles", func(ctx *route.Context) error {
+		app, _ := aula.APIAppFrom(ctx.Context())
+		return ctx.JSON(http.StatusOK, map[string]any{
+			"app_key": app.AppKey,
+			"items":   []string{},
+		})
+	}).
+		Name("articles.list").
+		Summary("List published articles")
+
+	// 在应用签名之上叠加 Runa 多 Guard 终端用户认证。
+	api.Post("/orders", handleCreateOrder).
+		Name("orders.create").
+		Summary("Create an order").
+		Use(authmiddleware.Use("member"))
+
+	// 针对第三方 Webhook 跳过 AppKey 与签名校验。
+	aula.SkipAPIAuth(api.Post("/webhooks/stripe", handleStripeWebhook).
+		Name("webhooks.stripe").
+		Summary("Stripe payment webhook"))
+
+	return nil
+}
+```
+
+- 在处理器中通过 `app, ok := aula.APIAppFrom(ctx.Context())` 获取已认证应用副本（自动剥离 `Secret`）。
+- 将 `aula.APIOpenAPIConfig()` 传给 `openapi.Provider(...)` 即可暴露 `/api/openapi.json` 与 `/api/docs`。
+- 内置 CORS 预检（`OPTIONS`）自动放行 `X-App-Key`、`X-Timestamp`、`X-Nonce`、`X-Signature`、`Authorization`、`Content-Type`、`Accept-Language`，并暴露 `X-RateLimit-Limit`、`X-RateLimit-Remaining`、`X-RateLimit-Reset`、`Retry-After` 与 `X-Request-Id`。
+
+## HMAC-SHA256 签名与防重放规范
+
+Web、小程序、App 与服务端客户端均使用完全一致的 4 个请求头：
+
+| 请求头 | 格式 | 校验规则 |
+| :--- | :--- | :--- |
+| `X-App-Key` | `ak_...` | 通过 `kit.SetAPIAppResolver` 解析（由 `system` `/system/api-apps` 接入） |
+| `X-Timestamp` | Unix 秒级时间戳 | 时钟偏差超过 `±5 分钟`（`aula.APIDefaultMaxSkew`）直接拒绝 |
+| `X-Nonce` | 8–128 位随机串 | 通过 `kit.Cache()` 缓存 10 分钟防止重放攻击 |
+| `X-Signature` | 小写十六进制 | `HMAC-SHA256(AppSecret, CanonicalAPIString)` |
+
+### 规范化签名串格式
+
+`aula.CanonicalAPIString` 直接对原始请求体字节求 SHA-256 哈希，彻底避免跨语言 JSON 键序或空白符差异导致的验签失败：
+
+```text
+{UPPERCASE_METHOD}
+{URL_PATH}
+{SORTED_QUERY_STRING}
+{TIMESTAMP}
+{NONCE}
+{SHA256_HEX(RAW_BODY)}
+```
+
+### Go 与 TypeScript 客户端示例
+
+```go
+// Go 客户端：原地写入 X-App-Key、X-Timestamp、X-Nonce、X-Signature 四个请求头。
+req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/api/orders", bytes.NewBufferString(`{"sku":"pro"}`))
+if err := aula.ApplyAPISignature(req, appKey, appSecret, time.Now(), ""); err != nil {
+	return err
+}
+```
+
+```ts
+// 浏览器 / 小程序 / Node（Web Crypto API）
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function signHeaders(appKey: string, secret: string, method: string, url: URL, rawBody = '') {
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  const nonce = crypto.randomUUID().replace(/-/g, '')
+  const params = new URLSearchParams(url.searchParams)
+  params.sort()
+  const canonical = [method.toUpperCase(), url.pathname, params.toString(), timestamp, nonce, await sha256Hex(rawBody)].join('\n')
+  return {
+    'X-App-Key': appKey,
+    'X-Timestamp': timestamp,
+    'X-Nonce': nonce,
+    'X-Signature': await hmacSha256Hex(secret, canonical),
+  }
+}
+```
+
+## 自动路由树授权
+
+你无需为 `/api` 路由单独维护 scope 常量清单：
+
+- `kit.APIRoutes()` 自动扫描所有注册在 `kit.API()` 上的需鉴权路由，按模块聚合为 `[]aula.APIRouteOption` 树（`{ value, label, method, path, module, summary, children }`）。
+- `system` 模块的 **API 授权** 页面（`/system/api-apps`）直接拉取 `GET /api/admin/api-apps/routes` 渲染为原生 Lumi `TreeSelect`。
+- `Scopes` 留空（`[]`）表示允许访问全部 `/api` 路由；勾选节点则仅放行选中路由，同时支持 `articles.*` 前缀通配与显式 `.Meta(aula.APIScopeMeta, "...")`。
+
+## 多域多维统计（`kit.Stats()`）
+
+`kit.Stats()` 提供非阻塞多维分析统计引擎，通过 `kit.SetStatsStore` 接入持久化存储（`aula-modules/system` 内置 `system_stats` 表实现）：
+
+- **热路径零数据库锁**：`Record` 在内存中原子聚合增量，由 `aula.stats` `host.Unit` 每 60 秒及优雅停机时批量刷盘。
+- **正交维度无笛卡尔积爆炸**：每次命中仅更新独立的 `(dim, dim_value)` 行；高基数的 `"target"` 维度默认仅按 `aula.StatDay` 存储，`"hour"` 分桶保留 30 天后自动清理。
+- **UV 去重与地域解析**：传入 `UniqueKey`（IP 或用户 ID）即通过 `kit.Cache()` 自动计算 UV；调用 `kit.Stats().SetRegionResolver(fn)` 接入离线 IP 库（如 `ip2region` / `GeoLite2`）即可自动填充 `dim="region"`。
+
+```go
+kit.Stats().Record(ctx, aula.StatHit{
+	Domain:    "cms.article",
+	Metric:    "view",
+	UniqueKey: clientIP,
+	Hourly:    true,
+	Dims: map[string]string{
+		"total":  "",
+		"target": strconv.FormatUint(article.ID, 10),
+		"region": kit.Stats().ResolveRegion(ctx, clientIP),
+	},
+})
+
+points, err := kit.Stats().Query(ctx, aula.StatQuery{
+	Domain:      "cms.article",
+	Metric:      "view",
+	Dim:         "region",
+	Granularity: aula.StatDay,
+	From:        "2026-12-01",
+})
+```
+
+## 核心 API 速查表
+
+| 符号 | 用途 |
+| :--- | :--- |
+| `kit.API()` | 返回挂载于 `/api` 的 `*aula.APIGroup`，内置验签、CORS、限流与统计中间件 |
+| `kit.SetAPIAppResolver(fn)` | 注册 `APIAppResolver` 应用查询回调（默认由 `system_api_apps` 提供） |
+| `kit.APIRoutes()` | 自动发现需鉴权的 `/api` 路由并返回按模块分组的 `[]APIRouteOption` 树 |
+| `aula.SkipAPIAuth(r)` | 豁免单个 `/api` 路由（如第三方回调）的 AppKey 与 HMAC 签名校验 |
+| `aula.APIAppFrom(ctx)` | 从请求上下文读取已认证的 `*aula.APIApp` 安全副本 |
+| `aula.ApplyAPISignature(...)` | 原地为 `*http.Request` 写入 4 个签名请求头 |
+| `aula.CanonicalAPIString(...)` | 生成规范化换行分隔签名串 |
+| `kit.Stats()` / `kit.SetStatsStore(s)` | 获取多域统计实例并注入持久化 `StatsStore` |
+| `stats.Record(ctx, hit)` / `Query(ctx, q)` | 非阻塞写入正交维度命中并查询合并后的持久化 + 内存增量点 |
+| `stats.Flush(ctx)` / `Prune(ctx, g, before)` | 手动刷盘待提交增量或清理过期时间分桶 |
+
+## 常见陷阱与验证命令
+
+- **请求体大小上限**：验签默认缓冲上限为 `4 MiB`（`aula.APIDefaultMaxBodyBytes`）；大文件上传请使用签发上传票据或豁免路由。
+- **时钟偏差**：客户端或容器需开启 NTP 同步，超出 `±5 分钟` 的请求会被拒绝（`401`）。
+- **未配置 `StatsStore`**：未调用 `kit.SetStatsStore` 时，内存最多保留 `100,000` 个待刷盘键，进程重启后数据会丢失。
+
+使用以下命令验证 `/api` 签名与统计逻辑：
+
+```sh
+go test -race -run 'TestAPI|TestStats' ./...
+```
+
+相关文档：[管理端 API 与资源](/aula/zh-cn/backend/admin-api/)、[权限与数据范围](/aula/zh-cn/backend/rbac-scope/)、[官方模块目录](/aula/zh-cn/reference/modules/)。

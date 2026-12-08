@@ -1,0 +1,162 @@
+---
+title: Infrastructure
+description: Use Aula's built-in event bus, transactional outbox events, scheduled tasks, async worker queues, cache pools, distributed locks, and storage disks.
+---
+
+Aula exposes Runa's shared infrastructure registries directly on `*aula.Kit`, so modules and plugins share one consistent contract for events, cron schedules, background queues, caching, distributed locks, and file storage without coupling to concrete drivers.
+
+## Events & Transactional Emit
+
+Use `kit.Events()` for typed pub/sub across modules. Notification listeners are isolated by default (`event.Isolate()`), so one failing subscriber never aborts sibling listeners. For side effects that must only fire if a database transaction commits, use `EmitOnCommitContext`:
+
+```go
+package event
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/event"
+)
+
+type OrderPaid struct {
+	OrderID    uint64 `json:"order_id"`
+	TotalCents int64  `json:"total_cents"`
+}
+
+func Register(kit *aula.Kit) {
+	kit.Events().On("shop.order.paid", func(ctx context.Context, e *event.EventOf[OrderPaid]) error {
+		kit.Logger().InfoContext(ctx, "order paid", "order_id", e.Payload.OrderID)
+		return nil
+	}, event.ListenerName("shop.notify_paid"))
+}
+
+// Publish immediately:
+// _ = kit.Events().Emit(ctx, "shop.order.paid", OrderPaid{OrderID: 1, TotalCents: 4900})
+
+// Publish only after a transaction commits (tx implements aula.CommitRegistrar):
+// _ = kit.Events().EmitOnCommitContext(ctx, tx, "shop.order.paid", OrderPaid{OrderID: 1, TotalCents: 4900})
+```
+
+For cross-module request/reply calls, declare a typed contract with `aula.RequestOf[In, Out](name)` and invoke `aula.Request(ctx, kit, contract, input)`.
+
+## Scheduled Tasks & Async Queues
+
+Register schedulable tasks via `kit.AddScheduledTask` and background worker queues via `kit.AddQueueWorker` + `kit.AddQueue`. Both integrate with Runa's `kit.Tasks()` / `kit.Queues()` registries and surface metadata to the admin UI and plugin hosts:
+
+```go
+// 1. Register a worker group and named queue
+if err := kit.AddQueueWorker(aula.WorkerDefinition{
+	Name:        "shop",
+	Label:       "Shop Worker",
+	LabelKey:    "shop.queue.worker",
+	Concurrency: 4,
+}); err != nil {
+	return err
+}
+if err := kit.AddQueue(aula.QueueDefinition{
+	Name:           "shop",
+	Label:          "Shop Jobs",
+	LabelKey:       "shop.queue.name",
+	Workers:        []string{"shop"},
+	Retry:          3,
+	TimeoutSec:     120,
+	RetentionHours: 24,
+}); err != nil {
+	return err
+}
+
+// 2. Register a schedulable task (runnable via cron, direct dispatch, or queue)
+if err := kit.AddScheduledTask(aula.ScheduledTask{
+	Key:          "shop.order.reconcile",
+	Label:        "Reconcile Orders",
+	LabelKey:     "shop.task.reconcile",
+	DefaultCron:  "0 * * * *",
+	DefaultQueue: "shop",
+	Params: []aula.ScheduledTaskParam{
+		{Name: "days", Label: "Lookback Days", Default: "7"},
+	},
+}, func(ctx context.Context, params map[string]any) error {
+	return svc.Reconcile(ctx, params)
+}); err != nil {
+	return err
+}
+```
+
+Start queue workers as Runa host units (`kit.Host(queue.NewUnit(kit.Queues(), "shop"))`), or manage module-owned cron schedules dynamically via `kit.UpsertScheduledJob(ctx, job)` and `kit.DeleteScheduledJob(ctx, key)`.
+
+## Cache & Distributed Locks
+
+Aula provides two caching layers plus a shared distributed lock:
+- **Shared named cache pools (`kit.Cache()`)** — backed by Runa's cache registry (memory or Redis), shared across modules and plugins.
+- **In-process generic TTL cache (`aula.NewCache[K, V]`)** — bounded-size memory cache with per-key singleflight deduplication (`GetOrLoad`).
+- **Distributed lock (`kit.Locker()`)** — `lock.Locker` used by schema sync and module-level critical sections.
+
+```go
+// Shared named cache pool (memory or Redis driver)
+pool, err := kit.Cache().Of[string]("default")
+if err == nil {
+	_ = pool.Set(ctx, "shop:banner", "summer-sale", 10*time.Minute)
+	val, found, _ := pool.Get(ctx, "shop:banner")
+	_ = val
+	_ = found
+}
+
+// Bounded in-process cache with singleflight deduplication
+local := aula.NewCache[uint64, string](512, 5*time.Minute)
+name, err := local.GetOrLoad(ctx, 42, func(ctx context.Context) (string, error) {
+	return svc.LoadName(ctx, 42)
+})
+
+// Distributed lock for critical sections
+err = kit.Locker().With(ctx, "shop:reconcile", func(ctx context.Context) error {
+	return svc.Reconcile(ctx, nil)
+})
+```
+
+## File Storage & Upload Policy
+
+Register or access named storage disks through `kit.Storage()` (Runa's `*storage.Registry`, supporting `local` and `s3` drivers):
+
+```go
+disk, err := kit.Storage().Of("public")
+if err != nil {
+	return err
+}
+if err := disk.Put(ctx, "exports/orders.csv", bytes.NewReader(csvBytes)); err != nil {
+	return err
+}
+```
+
+When the `system` module is installed, administrators manage named `local` and `s3` disks and global upload policies under **System → Upload settings** (default disk, backend relay vs. browser direct-to-S3 upload, max file size `1–100 MiB`, allowed extensions). Lumi's native upload flow uses signed 15-minute tickets:
+
+1. `POST /api/admin/upload/sign` (`system.upload.sign`) validates file name, extension, MIME type, and size, returning a backend PUT URL or an S3 presigned URL (`Disk.SignPut`).
+2. Browser uploads bytes directly to the signed URL without exposing storage credentials.
+3. `POST /api/admin/upload/complete` (`system.upload.complete`) verifies the ticket, size, type, and S3 ETag, publishes the object under `uploads/`, and returns `{ data: { url, name, size, type } }`.
+
+## Key API Reference
+
+| Accessor / Helper | Purpose |
+| :--- | :--- |
+| `kit.Events().On[T]` / `Emit[T]` / `EmitOnCommitContext[T]` | Typed pub/sub and post-commit event emission |
+| `kit.Tasks()` / `kit.AddScheduledTask(spec, handler)` | Registers schedulable tasks visible to cron, UI, and plugins |
+| `kit.UpsertScheduledJob` / `kit.DeleteScheduledJob` | Programmatically syncs module-managed cron schedules |
+| `kit.Queues()` / `kit.AddQueueWorker` / `kit.AddQueue` | Declares async worker pools and retry/timeout policies |
+| `kit.Cache().Of[V](pool)` / `aula.NewCache[K, V]` | Shared named cache pools and local singleflight TTL cache |
+| `kit.Locker().With(ctx, key, fn)` | Executes a callback under a distributed lock |
+| `kit.Storage().Of(disk)` | Reads/writes objects on named `local` or `s3` disks |
+
+## Pitfalls & Verification
+
+- **Scheduled task error propagation**: Listeners under `aula.ScheduleExecuteEventPrefix` automatically disable isolation (`event.Isolate(false)`) so scheduler and queue workers accurately record failures.
+- **S3 direct upload CORS**: Browser direct uploads require an S3 bucket CORS rule allowing `PUT` from your admin origin and exposing the `ETag` header. Configure a 1-day lifecycle rule on the `pending/` prefix to clean abandoned uploads.
+- **Inspect registered listeners**: Use the built-in CLI command to audit event listeners and request handler priorities.
+
+Verify event wiring and infrastructure tests:
+
+```sh
+go run . event:list
+go test -race -count=1 ./...
+```
+
+Next: [JSON Pages](/aula/ui/json-pages/) or [Public API & Stats](/aula/advanced/api-stats/).

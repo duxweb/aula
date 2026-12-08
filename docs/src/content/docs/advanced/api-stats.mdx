@@ -1,0 +1,196 @@
+---
+title: Public API & Stats
+description: Build HMAC-SHA256 signed client APIs with kit.API(), automatic route-tree ACLs, and non-blocking multi-domain stats with kit.Stats().
+---
+
+Aula exposes three orthogonal HTTP route groups on `aula.Kit` so back-office endpoints, public client APIs (Web, Mini-Program, Mobile App, server-to-server), and SSR web pages never mix authentication models:
+
+| Route Group | Base Path | Auth & Security Model | OpenAPI Config |
+| :--- | :--- | :--- | :--- |
+| `kit.Admin()` | `/api/admin` | Admin Bearer/Session + RBAC route permissions | `aula.OpenAPIConfig()` |
+| `kit.API()` | `/api` | HMAC-SHA256 app signature + nonce replay + route-tree ACL + RPM rate limit | `aula.APIOpenAPIConfig()` |
+| `kit.Web()` | `/` | Public web pages / SSR | Excluded |
+
+## Registering Signed Client APIs
+
+Mount public endpoints on `kit.API()` inside your module's `Register` method. Every route is protected by HMAC-SHA256 signature verification, CORS preflight handling, IP/origin allowlists, per-app RPM rate limiting, and automatic traffic metrics unless explicitly exempted with `aula.SkipAPIAuth`:
+
+```go
+package articles
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/duxweb/aula"
+	authmiddleware "github.com/duxweb/runa/middleware/auth"
+	"github.com/duxweb/runa/route"
+)
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	api := kit.API()
+
+	// Protected by HMAC-SHA256 app signature + route-tree ACL + auto stats.
+	api.Get("/articles", func(ctx *route.Context) error {
+		app, _ := aula.APIAppFrom(ctx.Context())
+		return ctx.JSON(http.StatusOK, map[string]any{
+			"app_key": app.AppKey,
+			"items":   []string{},
+		})
+	}).
+		Name("articles.list").
+		Summary("List published articles")
+
+	// Layer end-user auth (Runa multi-guard) on top of app signature verification.
+	api.Post("/orders", handleCreateOrder).
+		Name("orders.create").
+		Summary("Create an order").
+		Use(authmiddleware.Use("member"))
+
+	// Exempt third-party webhooks from AppKey & HMAC checks.
+	aula.SkipAPIAuth(api.Post("/webhooks/stripe", handleStripeWebhook).
+		Name("webhooks.stripe").
+		Summary("Stripe payment webhook"))
+
+	return nil
+}
+```
+
+- Retrieve the verified client application in any handler via `app, ok := aula.APIAppFrom(ctx.Context())` (the returned copy strips `Secret`).
+- Pass `aula.APIOpenAPIConfig()` to `openapi.Provider(...)` to expose `/api/openapi.json` and `/api/docs`.
+- Built-in CORS preflight (`OPTIONS`) automatically allows `X-App-Key`, `X-Timestamp`, `X-Nonce`, `X-Signature`, `Authorization`, `Content-Type`, and `Accept-Language`, and exposes `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`, and `X-Request-Id`.
+
+## HMAC-SHA256 Signing & Replay Protection
+
+All clients (Web, Mini-Program, iOS/Android, backend SDKs) send the same 4 headers:
+
+| Header | Format | Validation Rule |
+| :--- | :--- | :--- |
+| `X-App-Key` | `ak_...` | Resolved via `kit.SetAPIAppResolver` (wired by `system` `/system/api-apps`) |
+| `X-Timestamp` | Unix seconds | Rejects clock skew beyond `±5m` (`aula.APIDefaultMaxSkew`) |
+| `X-Nonce` | 8–128 chars | Stored in `kit.Cache()` for 10 minutes to block replay attacks |
+| `X-Signature` | Lowercase hex | `HMAC-SHA256(AppSecret, CanonicalAPIString)` |
+
+### Canonical String Format
+
+`aula.CanonicalAPIString` signs the raw request body SHA-256 hash so JSON key ordering and whitespace never cause cross-language signature mismatches:
+
+```text
+{UPPERCASE_METHOD}
+{URL_PATH}
+{SORTED_QUERY_STRING}
+{TIMESTAMP}
+{NONCE}
+{SHA256_HEX(RAW_BODY)}
+```
+
+### Go & TypeScript Client Examples
+
+```go
+// Go client: signs request in place with X-App-Key, X-Timestamp, X-Nonce, X-Signature.
+req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/api/orders", bytes.NewBufferString(`{"sku":"pro"}`))
+if err := aula.ApplyAPISignature(req, appKey, appSecret, time.Now(), ""); err != nil {
+	return err
+}
+```
+
+```ts
+// Browser / Mini-Program / Node (Web Crypto API)
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function signHeaders(appKey: string, secret: string, method: string, url: URL, rawBody = '') {
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  const nonce = crypto.randomUUID().replace(/-/g, '')
+  const params = new URLSearchParams(url.searchParams)
+  params.sort()
+  const canonical = [method.toUpperCase(), url.pathname, params.toString(), timestamp, nonce, await sha256Hex(rawBody)].join('\n')
+  return {
+    'X-App-Key': appKey,
+    'X-Timestamp': timestamp,
+    'X-Nonce': nonce,
+    'X-Signature': await hmacSha256Hex(secret, canonical),
+  }
+}
+```
+
+## Automatic Route-Tree Authorization
+
+You do not need to maintain separate scope constants for `/api` routes:
+
+- `kit.APIRoutes()` inspects all authenticated `kit.API()` routes and returns a module-grouped `[]aula.APIRouteOption` tree (`{ value, label, method, path, module, summary, children }`).
+- In the `system` module, **API Apps** (`/system/api-apps`) loads `GET /api/admin/api-apps/routes` directly into a Lumi `TreeSelect`.
+- Leaving an app's `Scopes` empty (`[]`) grants access to all `/api` routes; selecting nodes restricts it to those routes, prefix wildcards (e.g. `articles.*`), or explicit `.Meta(aula.APIScopeMeta, "...")` scopes.
+
+## Multi-Domain Stats (`kit.Stats()`)
+
+`kit.Stats()` provides a non-blocking, multi-dimensional analytics engine backed by `StatsStore` (registered via `kit.SetStatsStore`, implemented by `system_stats` in `aula-modules/system`):
+
+- **Zero DB locks on the hot path**: `Record` merges counters in memory and flushes batches every 60 seconds (and on graceful shutdown) via the `aula.stats` `host.Unit`.
+- **Orthogonal dimensions**: Each hit updates independent `(dim, dim_value)` rows instead of Cartesian products. High-cardinality `"target"` rows default to `aula.StatDay`; `"hour"` buckets are pruned after 30 days.
+- **UV deduplication & GeoIP**: Pass `UniqueKey` (IP or user ID) for `kit.Cache()`-backed UV counting, and register an offline GeoIP lookup with `kit.Stats().SetRegionResolver(fn)` to populate `dim="region"`.
+
+```go
+kit.Stats().Record(ctx, aula.StatHit{
+	Domain:    "cms.article",
+	Metric:    "view",
+	UniqueKey: clientIP,
+	Hourly:    true,
+	Dims: map[string]string{
+		"total":  "",
+		"target": strconv.FormatUint(article.ID, 10),
+		"region": kit.Stats().ResolveRegion(ctx, clientIP),
+	},
+})
+
+points, err := kit.Stats().Query(ctx, aula.StatQuery{
+	Domain:      "cms.article",
+	Metric:      "view",
+	Dim:         "region",
+	Granularity: aula.StatDay,
+	From:        "2026-12-01",
+})
+```
+
+## Key API Reference
+
+| Symbol | Purpose |
+| :--- | :--- |
+| `kit.API()` | Returns `*aula.APIGroup` mounted at `/api` with HMAC, CORS, rate-limit, and stats middleware |
+| `kit.SetAPIAppResolver(fn)` | Registers the `APIAppResolver` lookup function (typically backed by `system_api_apps`) |
+| `kit.APIRoutes()` | Discovers authenticated `/api` routes as a module-grouped `[]APIRouteOption` tree |
+| `aula.SkipAPIAuth(r)` | Exempts a single `/api` route (e.g. third-party webhook) from AppKey/HMAC checks |
+| `aula.APIAppFrom(ctx)` | Returns the authenticated `*aula.APIApp` copy from request context |
+| `aula.ApplyAPISignature(...)` | Signs an `*http.Request` in place with `X-App-Key`, `X-Timestamp`, `X-Nonce`, `X-Signature` |
+| `aula.CanonicalAPIString(...)` | Builds the canonical newline-delimited signing string |
+| `kit.Stats()` / `kit.SetStatsStore(s)` | Accesses the multi-domain stats engine and plugs in a persistent `StatsStore` |
+| `stats.Record(ctx, hit)` / `Query(ctx, q)` | Records non-blocking orthogonal metric hits and queries merged persisted + pending points |
+| `stats.Flush(ctx)` / `Prune(ctx, g, before)` | Manually flushes pending memory deltas or prunes expired granularity buckets |
+
+## Common Pitfalls & Verification
+
+- **Body size cap**: Signature verification buffers up to `4 MiB` (`aula.APIDefaultMaxBodyBytes`). Large binary uploads should use signed upload tickets or exempt routes.
+- **Clock skew**: Ensure client devices or containers sync NTP; timestamps outside `±5m` fail with `401`.
+- **Missing `StatsStore`**: Without `kit.SetStatsStore`, `kit.Stats().Query` still returns in-memory pending points up to `100,000` keys, but metrics will not survive restarts.
+
+Verify your `/api` signing and stats behavior with:
+
+```sh
+go test -race -run 'TestAPI|TestStats' ./...
+```
+
+Related guides: [Admin API & Resources](/aula/backend/admin-api/), [RBAC & Data Scope](/aula/backend/rbac-scope/), [Official Modules](/aula/reference/modules/).

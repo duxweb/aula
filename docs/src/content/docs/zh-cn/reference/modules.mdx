@@ -1,0 +1,100 @@
+---
+title: 官方模块目录
+description: 介绍 duxweb/aula-modules 中的 6 个独立版本 Go 官方模块（system、install、ai、knowledge、data、extensions）及其在 aula-starter 中的装配、定制与弹出方式。
+---
+
+[`duxweb/aula-modules`](https://github.com/duxweb/aula-modules) 提供 6 个独立版本管理的生产级 Go 业务模块（`github.com/duxweb/aula-modules/<name>`），通过 `aula.Kit` 直接接入任意 Aula 应用。每个模块都将数据库模型封装在 `internal/` 下，经由 `contract/` 暴露跨模块契约，内置 Lumi Admin 页面并配备 `aulatest.CheckModule` 自动化校验。
+
+## 在应用中装配官方模块
+
+按业务需要导入并在 `aula.App` 中注册模块：
+
+```go
+package main
+
+import (
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula-modules/ai"
+	"github.com/duxweb/aula-modules/data"
+	"github.com/duxweb/aula-modules/extensions"
+	"github.com/duxweb/aula-modules/install"
+	"github.com/duxweb/aula-modules/knowledge"
+	"github.com/duxweb/aula-modules/system"
+)
+
+func modules() []aula.Module {
+	return []aula.Module{
+		system.Module{},
+		install.Module{},
+		ai.Module{},
+		knowledge.Module{},
+		data.Module{},
+		extensions.Module{},
+	}
+}
+```
+
+## 6 个官方模块总览
+
+| 模块 | Go 导入路径 | 核心职责与管理端页面 | 公开契约 |
+| :--- | :--- | :--- | :--- |
+| **`system`** | `github.com/duxweb/aula-modules/system` | 仪表盘、RBAC（`administrators`、`roles`、`departments`）、API 授权（`/system/api-apps`，AES-256-GCM 凭据加密与 `system_stats`）、双栏文件库（`files.js`）、菜单、字典、多语言、通知、队列、定时任务、存储、日志与系统设置 | `system/contract/admin`、`system/contract/files` |
+| **`install`** | `github.com/duxweb/aula-modules/install` | 独立 `/install` 安装向导（`POST /api/admin/install/{database,complete}`），受高熵 `AULA_INSTALL_TOKEN` Bearer 防护（默认拒绝 `403`，安装完成后持久化锁定） | — |
+| **`ai`** | `github.com/duxweb/aula-modules/ai` | 服务商、对话/嵌入模型、助手、服务端权威会话、技能、Streamable HTTP MCP（`/api/mcp/ai`）、搜索引擎、API 密钥、SQL 优先 `UsageStats`、工具审计日志与原子 `used_tokens` 配额 | `ai/contract/{caller,drivers,embedding,models,search}` |
+| **`knowledge`** | `github.com/duxweb/aula-modules/knowledge` | 知识库（`index.js`）、文档（`documents.js`）、分块抽屉（`chunks-drawer.js`）、检索与日志（`search.js`）；Bleve + GSE 混合索引、`ReconcileDocumentIndex` 对账、异步 `knowledge` 队列（`?async=1`）、SHA-256 去重与定时 URL 同步 | `knowledge/contract/drivers` |
+| **`data`** | `github.com/duxweb/aula-modules/data` | 自定义内容集合（`/data/collections`、`/data/collections/builder`）与公开表单、通用报表（`/data/reports`、`/data/reports/v/:slug`，16 槽位 LRU 快照缓存）、游标导出任务（`/data/exports`） | — |
+| **`extensions`** | `github.com/duxweb/aula-modules/extensions` | 插件市场（`extensions/pages/index.js`）与市场源设置（`settings/sources.json`），60s TTL + `singleflight` 索引缓存（支持 `?refresh=1`），经由 `aula.SafeHTTPClient` 实现 SSRF 安全拉取 | — |
+
+### 子包结构索引
+
+| 模块 | 主要子包 |
+| :--- | :--- |
+| `system` | `admin`、`contract`、`event`、`ext/file-browser.js`、`pages` |
+| `install` | `admin`、`web`、`pages` |
+| `ai` | `admin`、`api`、`contract`、`event`、`pages` |
+| `knowledge` | `admin`、`contract`、`event`、`pages` |
+| `data` | `admin`、`api`、`pages/cms`、`pages/report` |
+| `extensions` | `admin`、`pages`、`settings` |
+
+## 在 `aula-starter` 中定制与弹出模块
+
+[`duxweb/aula-starter`](https://github.com/duxweb/aula-starter) 预装全部 6 个官方模块、受信任插件公钥（`config/plugin-keys.json` / `AULA_PLUGIN_KEYS`）、市场索引（`AULA_MODULE_MARKET`）以及预装 Poppler（`pdftotext`）与 Tesseract OCR 的生产级 Dockerfile。
+
+可通过 `aula` CLI 直接管理官方模块：
+
+```sh
+# 查看当前已安装模块
+aula module list
+
+# 从市场索引安装模块
+aula module add knowledge
+
+# 移除不需要的模块
+aula module remove data
+
+# 将官方模块弹出为本地源码以便深度定制
+aula module eject system
+```
+
+- **优先复用 `contract/` 而非直接弹出**：若仅需读取管理员信息、操作文件库、扩展 AI 驱动或文档解析器，优先依赖对应模块的 `contract/` 或 `event` 包。
+- **需要彻底接管业务时再执行 `eject`**：弹出后模块源码将复制到本地项目目录，可自由调整模型、接口与 Lumi 页面。
+
+## 统一架构保障与发布约定
+
+- **严格模块封装**：数据库模型私有化在 `internal/model`，跨模块协作只通过 `contract/` 与 `aula.Kit` 注册表完成。
+- **SQL 优先与统一缓存**：过滤、分页与 `GROUP BY`/`COUNT`/`SUM` 聚合均下推至 SQL，热点元数据统一接入 `aula.Cache`。
+- **SSRF 防护与优雅停机**：`knowledge`、`ai`、`data`、`extensions` 对外 HTTP 请求统一使用 `aula.SafeHTTPClient`；`knowledge.Module` 实现 `aula.ModuleShutdown` 优雅排空遥测数据。
+- **独立模块版本标签**：各模块维护独立 `go.mod` 与目录前缀 Tag（`system/v0.1.0`、`install/v0.1.0`、`ai/v0.1.0`、`knowledge/v0.1.0`、`data/v0.1.0`、`extensions/v0.1.0`）。更新共享契约时需先发布 `ai` 再发布 `knowledge`。
+
+## 常见陷阱与验证命令
+
+- **跨模块导入 `internal/`**：Go 编译器会禁止跨模块访问 `internal/`，请始终面向 `contract/` 接口编程。
+- **独立模块测试**：由于 `aula-modules` 内每个目录都有独立 `go.mod`，需进入各模块目录分别运行测试：
+
+```sh
+for mod in system install ai knowledge data extensions; do
+  (cd "$mod" && go test -race -count=1 ./...)
+done
+```
+
+相关文档：[快速开始](/aula/zh-cn/guide/quick-start/)、[CLI 与测试参考](/aula/zh-cn/reference/cli-testing/)、[内置后台 AI 智能体与 MCP](/aula/zh-cn/advanced/ai-agent/)。

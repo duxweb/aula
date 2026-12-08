@@ -1,0 +1,170 @@
+---
+title: Modules & Lifecycle
+description: Structure Aula modules, declare dependencies and lifecycle hooks, wire features through *aula.Kit, and enforce package boundaries with aulatest.
+---
+
+Aula organizes every domain feature (such as `system`, `cms`, or your own `shop` module) as a self-contained Go module with explicit lifecycle hooks and strict package boundaries. Modules never reach into global singletons; instead, the runtime passes a module-scoped `*aula.Kit` into every hook.
+
+## Lifecycle Interfaces
+
+Every module implements `aula.Module`. Five optional interfaces let you declare dependencies, startup/shutdown hooks, database extensions, and plugin compatibility:
+
+```go
+package shop
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/aula/setup"
+	"shop/admin"
+	"shop/internal/model"
+	"shop/internal/seed"
+	"shop/internal/service"
+)
+
+type Module struct {
+	svc *service.OrderService
+}
+
+func New() *Module { return &Module{} }
+
+// Required: stable lowercase module identifier.
+func (m *Module) Name() string { return "shop" }
+
+// Optional (aula.ModuleDepends): hard dependencies resolved in topological order.
+func (m *Module) Depends() []string { return []string{"system"} }
+
+// Optional (aula.PluggableModule): declare plugin-safe API usage.
+func (m *Module) Pluggable() bool { return true }
+
+// Optional (aula.ModuleDatabaseExtensions): declare built-in Oro extensions before DB open.
+func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
+	return []setup.DatabaseExtension{{Name: "softdelete"}}
+}
+
+// Optional (aula.ModuleInitializer): runs before Register (skipped in db:sync --plan preview).
+func (m *Module) Init(_ context.Context, kit *aula.Kit) error {
+	m.svc = service.NewOrderService(kit.DB())
+	return nil
+}
+
+// Required (aula.Module): declarative wiring only — no HTTP handler logic here.
+func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
+	if err := kit.Models(model.Order{}); err != nil {
+		return err
+	}
+	if err := kit.Seed(seed.DefaultData); err != nil {
+		return err
+	}
+	if err := kit.Assets(Assets); err != nil {
+		return err
+	}
+	if err := kit.Pages().Add(aula.PageRoute{
+		Name:  "shop.order.list",
+		Path:  "/shop/orders",
+		Page:  "pages/orders.json",
+		Title: "Orders",
+		Icon:  "shopping-bag",
+	}); err != nil {
+		return err
+	}
+	if err := kit.Menus().Add(
+		menu.Dir("shop", "Shop").Icon("store").Sort(30).Children(
+			menu.Preset("shop.order.list"),
+		),
+	); err != nil {
+		return err
+	}
+	admin.Register(kit, m.svc)
+	return nil
+}
+
+// Optional (aula.ModuleBooter): runs after all modules finish Register.
+func (m *Module) Boot(ctx context.Context, kit *aula.Kit) error {
+	kit.Logger().InfoContext(ctx, "shop module booted")
+	return nil
+}
+
+// Optional (aula.ModuleShutdown): runs in reverse dependency order on exit.
+func (m *Module) Shutdown(_ context.Context, _ *aula.Kit) error {
+	return nil
+}
+```
+
+### Execution Order
+
+Runa resolves `Depends()` into a topological graph before running lifecycle phases:
+
+1. **`DatabaseExtensions()`** — collected via `aula.DatabaseExtensionsEvent` before opening the database.
+2. **`Init(ctx, kit)`** — dependency order. Skipped during `db:sync --plan` preview mode.
+3. **`Register(ctx, kit)`** — dependency order. Keep it declarative: register models, seeds, upgrades, routes, pages, menus, dictionaries, settings, and listeners.
+4. **`Boot(ctx, kit)`** — dependency order, after schema sync and route freeze. Skipped in preview mode.
+5. **`Shutdown(ctx, kit)`** — reverse dependency order during graceful shutdown.
+
+## The `*aula.Kit` Surface
+
+Each module receives a shallow-scoped `*aula.Kit` (`kit.ModuleName()` returns the active module's name). All core capabilities are exposed as typed accessors:
+
+| Accessor | Return Type | Purpose |
+| :--- | :--- | :--- |
+| `kit.DB()` | `*oro.DB` | Generic Oro ORM instance (see [Database & Oro ORM](/aula/backend/database/)) |
+| `kit.Models(...)` / `kit.Seed(...)` / `kit.Upgrade(...)` | `error` | Register Oro models, one-time seeders, and versioned data upgrades |
+| `kit.Admin()` / `kit.API()` / `kit.Web()` | Route groups | Mount `/api/admin`, `/api`, and `/` routes (see [Admin API & OpenAPI](/aula/backend/admin-api/)) |
+| `kit.Auth()` | `*auth.Registry` | Authentication guards and RBAC checker (see [RBAC & Data Scope](/aula/backend/rbac-scope/)) |
+| `kit.Pages()` / `kit.Menus()` / `kit.Assets(fs)` | Module registries | Register Lumi pages, preset menus, and embedded `pages/` + `locales/` |
+| `kit.Dictionaries()` / `kit.Settings()` | Module registries | Declare admin-editable dictionaries and typed module settings |
+| `kit.AddDashboardWidget(...)` | `error` | Contribute permission-filtered summary cards to the home dashboard |
+| `kit.Events()` | `*aula.Events` | Typed pub/sub, request/reply, and transactional `EmitOnCommit` |
+| `kit.Tasks()` / `kit.Queues()` | Runa registries | Scheduled tasks and async multi-worker queues (see [Infrastructure](/aula/backend/infra/)) |
+| `kit.Cache()` / `kit.Locker()` / `kit.Storage()` | Runa registries | Named cache pools, distributed locks, and local/S3 storage disks |
+| `kit.Stats()` / `kit.Tools()` | Shared engines | Multi-domain analytics and AI tool definitions |
+| `kit.Logger()` / `kit.Config()` | `*slog.Logger`, `*config.Store` | Structured logging and runtime config |
+
+## Enforced Directory Layout
+
+`aulatest.InspectStructure(root)` parses your module's Go AST and enforces strict boundaries so modules stay maintainable and plugin-ready:
+
+```text
+<module>/
+├── module.go               # Module struct & Register(ctx, kit) wiring ONLY
+├── assets.go               # //go:embed all:pages all:locales (optional settings/views)
+├── admin/                  # Admin HTTP controllers + *_test.go (incl. pages_test.go)
+├── api/                    # Public /api controllers
+├── web/                    # Public web / SSR controllers
+├── contract/               # Cross-module DTOs, interfaces, and event payloads
+├── event/                  # Event listeners
+├── internal/
+│   ├── model/              # Oro models (private to this module)
+│   ├── service/            # Business logic (transport-agnostic)
+│   ├── seed/               # One-time seed data
+│   └── upgrade/            # Idempotent data upgrades
+├── pages/                  # Lumi JSON specs (*.json) and JS module pages (*.js)
+├── settings/               # Optional settings fragments (*.json)
+└── locales/                # en-US.json & zh-CN.json (100% key parity)
+```
+
+| Rule Code | Enforced Constraint |
+| :--- | :--- |
+| `module_root` | Only `module.go` and `assets.go` may sit at the module root; move all other `.go` and `*_test.go` files into subdirectories. |
+| `module_routes` | `module.go` must not call `.Get`, `.Post`, `.Put`, `.Patch`, `.Delete`, `.Handle`, or `.Any`; register routes inside `admin/`, `api/`, or `web/`. |
+| `module_crud` | `module.go` must not call `crud.New` or `resource.New`; construct controllers in their own package. |
+| `service_transport` | `internal/service/` must not import `github.com/duxweb/runa/route`. |
+| `controller_root_import` | `admin/` and `api/` must not import the module root package; pass services and `*aula.Kit` explicitly. |
+| `contract_dependency` | `contract/` must not import the module root or any subpackage of its own module. |
+
+## Pitfalls & Verification
+
+- **Side effects in `Register`**: `db:sync --plan` runs `Register` in preview mode to collect models without running `Init` or `Boot`. Never open network connections, spawn goroutines, or query the database inside `Register`.
+- **Disabled modules**: If a module is disabled in project config, `Depends()`, `Init`, `Register`, `Boot`, and `Shutdown` are all skipped automatically.
+- **Cross-module coupling**: Never import another module's `internal/` package. Share data via `contract/` packages and `kit.Events()`.
+
+Verify structure, permissions, pages, and Go contracts in one command:
+
+```sh
+go test -race -count=1 ./...
+go vet ./...
+```
+
+Next: [Database & Oro ORM](/aula/backend/database/) or [CLI & Module Testing](/aula/reference/cli-testing/).

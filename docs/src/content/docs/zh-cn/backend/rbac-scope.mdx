@@ -1,0 +1,139 @@
+---
+title: RBAC 与数据权限
+description: 通过路由名自动生成 RBAC 权限树、使用 kit.Auth() 执行权限校验，并用 aula.ScopedQuery 强制执行行级数据权限。
+---
+
+Aula 内置两层权限控制体系：
+1. **操作级 RBAC 权限**：挂载在 `kit.Admin()` 下的每条路由都会将其 `.Name("resource.action")` 自动汇总进后台权限树，无需手动维护权限表或种子数据。
+2. **行级数据权限（Data Scope）**：按需声明记录归属字段，对列表查询与单条写操作统一施加 `self`、`department`、`department_tree`、`all` 或 `none` 过滤规则。
+
+## 路由驱动的 RBAC 权限
+
+通过 `kit.Admin().Resource("/orders").Name("shop.order")` 注册路由时，Aula 会自动将路由名设为 `shop.order.<action>`，并写入 `resource`、`action`、`module` 元数据。Runa 的 `authmiddleware.Permission()` 中间件会在请求进入处理器之前按该名称校验当前管理员角色。
+
+在处理器或业务逻辑中需要做细粒度判断时，可直接使用 `aula.Allowed`、`aula.AuthInfo`、`aula.OwnerID` 或 `kit.Auth().Checker()`：
+
+```go
+package admin
+
+import (
+	"net/http"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+)
+
+func exportOrders(kit *aula.Kit) route.Handler {
+	return func(ctx *route.Context) error {
+		ownerID, err := aula.OwnerID(ctx)
+		if err != nil {
+			return err // 已自动写入 401 响应
+		}
+		includeSensitive := aula.Allowed(kit, ctx, "shop.order.export_sensitive")
+		return ctx.JSON(http.StatusOK, map[string]any{
+			"actor":     ownerID,
+			"sensitive": includeSensitive,
+		})
+	}
+}
+```
+
+### 页面与菜单权限继承
+
+通过 `kit.Pages().Add(...)` 注册的页面路由，若其 `Name` 与某条管理端 API 路由名完全一致（例如 `shop.order.list`），前端 manifest 会自动复用该 API 权限进行显隐过滤；若页面没有对应的同名 API，可显式设置 `PageRoute.Permission`。当某菜单目录下所有子项均被权限过滤后，该目录会自动隐藏。
+
+## 行级数据权限
+
+数据权限控制管理员「能看到或修改哪些数据行」，与接口操作权限正交解耦。
+
+### 1. 声明受控资源与归属字段
+
+在 `Module.Register` 中声明模型上用于标识归属人与部门的 Go 字段名（`Owner` 为 `uint64` 或 `string`，`Department` 为 `uint64`）：
+
+```go
+if err := kit.DeclareDataScope("shop.order", aula.DataScopeFields{
+	Owner:      "OwnerID",
+	Department: "DepartmentID",
+}); err != nil {
+	return err
+}
+```
+
+> 资源名必须以当前模块名加点号开头（`"<module>."`），且两个字段都必须是模型结构体上的导出顶层字段。
+
+### 2. 注册可信解析器（宿主 / System 模块）
+
+生产环境中由 `system` 模块通过 `kit.SetDataScopeResolver` 注册唯一的数据权限解析器；在单测或自定义宿主中可按需注册：
+
+```go
+_ = kit.SetDataScopeResolver(func(ctx context.Context, resource string) (aula.DataScopeGrant, error) {
+	return aula.DataScopeGrant{
+		ActorID:       42,
+		DepartmentID:  10,
+		DepartmentIDs: []uint64{10, 11, 12},
+		Read:          aula.ScopeDepartmentTree,
+		Write:         aula.ScopeSelf,
+	}, nil
+})
+```
+
+### 3. 对查询与写操作施加范围约束
+
+使用 `aula.ScopedQuery` 包裹 `*oro.ModelQuery[T]`（读操作传 `write = false`，写操作传 `write = true`）：
+
+```go
+func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+	base := kit.DB().Use[model.Order]().OrderByDesc("ID")
+	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, false)
+	if err != nil {
+		return nil, err
+	}
+	return q.Paginate(ctx, page, perPage)
+}
+
+func (s *OrderService) UpdateScoped(ctx context.Context, kit *aula.Kit, id uint64, status string) error {
+	base := kit.DB().Use[model.Order]().Where("ID", id)
+	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, true)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := q.Update(ctx, oro.Map{"Status": status})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return aula.ErrDataScopeDenied
+	}
+	return nil
+}
+```
+
+对于已接入行级检查的数字主键资源，可调用 `kit.DataScopeRecord(ctx, "shop.order", id, write)` 校验单条记录；在 Runa CRUD 钩子中可通过 `aula.CurrentDataScope[model.Order](crudCtx)` 读取已解析的授权对象。
+
+## 核心 API 与作用域常量
+
+| 符号 | 说明 |
+| :--- | :--- |
+| `kit.Auth()` | 返回 Runa `*auth.Registry`（守卫、令牌校验与 `.Checker()`） |
+| `aula.AuthInfo(ctx)` / `aula.OwnerID(ctx)` | 读取 `*auth.Info` 或当前管理员 ID（未认证自动返回 `401`） |
+| `aula.Allowed(kit, ctx, perms...)` | 判断当前请求者是否持有任一指定权限 |
+| `kit.DeclareDataScope(resource, fields)` | 为模块资源声明 `DataScopeFields{Owner, Department}` |
+| `kit.SetDataScopeResolver(fn)` | 注册应用唯一的全局数据权限解析器 |
+| `aula.ScopedQuery[M](kit, ctx, res, q, write)` | 为 Oro 查询自动附加读/写行级 `WHERE` 过滤条件 |
+| `kit.DataScopeRecord(ctx, res, id, write)` | 校验指定数字主键记录是否在调用者数据范围内 |
+| `DataScopeGrant.Allows(owner, dept, write)` | 对已加载到内存的记录执行与数据库查询一致的范围判定 |
+| `ScopeNone` / `ScopeSelf` / `ScopeDepartment` / `ScopeDepartmentTree` / `ScopeAll` | 内置 5 种 `aula.DataScope` 权限级别 |
+
+## 常见误区与验证
+
+- **写权限永远受读权限约束**：`DataScopeGrant.Allows` 与 `ScopedQuery(..., true)` 会同时校验 `Read` 与 `Write` 范围，确保用户无法修改自己不可见的数据。
+- **默认安全拒绝（Fail-Closed）**：未安装解析器、`ActorID == 0` 或资源未声明时，`ResolveDataScope` 统一返回 `aula.ErrDataScopeDenied`。
+- **`ScopedQuery` 不能替代 RBAC**：行级范围仅过滤数据行，不授予接口访问权，接口仍需挂载在 `kit.Admin()` 或通过 `aula.Allowed` 校验。
+
+运行权限与数据范围测试：
+
+```sh
+go test -race -run 'Test.*Scope|TestModulePages' ./...
+```
+
+下一步：[后台元数据与导航](/aula/zh-cn/backend/admin-meta/) 或 [基础设施能力](/aula/zh-cn/backend/infra/)。

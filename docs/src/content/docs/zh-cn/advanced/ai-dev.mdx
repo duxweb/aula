@@ -1,0 +1,93 @@
+---
+title: AI 辅助开发与官方 Skills
+description: 一键安装 5 个官方 Aula Agent Skills，用 Lumi JSON Schema 消除 AI 界面漂移并大幅降低 Token 消耗，结合 lumi-check 与 aulatest 自动门禁交付模块。
+---
+
+AI 编程助手（Claude Code、Cursor、Codex、Antigravity）在手写 React/Vue 后台代码时，极易产生样式漂移、虚构 CSS 类名，并消耗大量输出 Token 反复生成 CRUD 样板代码。Aula 提供 **5 技能全栈官方 Agent Skills**，结合 **Lumi JSON Schema 页面**与自动化校验门禁，让 AI 一次生成符合规范的 Go 后端与后台界面。
+
+## 安装 5 个官方 Skills
+
+在项目根目录执行单条命令，即可安装完整全栈技能链：
+
+```sh
+npx skills add duxweb/aula
+```
+
+| 技能 | 负责领域与规范 |
+| :--- | :--- |
+| **`aula`** | 模块目录边界、`aula.Kit` 装配（`Admin`、`API`、`Web`、`Stats`、`Assets`）、权限、菜单、国际化、`aula` CLI 与 `aulatest.CheckModule` |
+| **`aula-ui`** | Lumi 后台统一布局、两级 `FilterBar`、弹窗/抽屉尺寸、单色排版守则、Tailwind 白名单与 JS 模块页规范 |
+| **`lumi`** | 原生 `json-render` JSON Spec（`$state`、`$bindState`、`Query`、`submitForm`）、141 组件与 24 动作 Catalog 及 `@duxweb/lumi-check` |
+| **`oro`** | Go 1.27+ 泛型 ORM 模型（`oro.Model`、`Define`）、查询、关联、分页、流式读取、事务与字段加密 |
+| **`runa`** | 微内核 HTTP 路由、中间件、CRUD 资源、队列、定时任务、认证/RBAC、AI/RAG 与能力驱动 |
+
+## 为什么 JSON Schema 能杜绝 AI 界面漂移
+
+当大模型直接输出 React/Vue 源码时，每个页面都会在间距、色彩、表单校验、分页状态与暗黑模式对比度上发生细微漂移，同时消耗巨额 Token 生成 TSX/状态样板。
+
+Aula 强制遵循 **JSON 优先决策阶梯**：
+
+1. **优先纯 JSON Spec（`pages/*.json`）**：直接使用 141 个类型化 Lumi Catalog 组件（省略 `Lumi` 前缀，如 `ListPage`、`DatePicker`、`TreeSelect`、`TagsInput`、`Repeater`、`Switch`）声明列表、表单、详情、仪表盘与设置页。
+2. **其次 JS 模块页（`pages/*.js`）**：仅在需要复杂交互编排（如拖拽画布、实时流式构建器）时，才使用 `@duxweb/lumi-admin` / `@duxweb/lumi-ui` 编写 JS 模块页。
+3. **最后自定义 React 组件**：将 Zod 定义放在无 React 依赖的 `/catalog` 子路径中，确保 `@duxweb/lumi-check` 可离线校验。
+
+**核心工程收益：**
+
+- **零界面漂移**：单色壳体、两级 `FilterBar`、表单容器选型（≤ 5 个短字段用 `mode: "modal"`，大表单或多行输入用 `mode: "drawer"`）及中英文 100% 键对齐均由结构契约兜底。
+- **显著降低 Token 消耗**：一个含筛选、分页、新建/编辑抽屉与多语言的完整 CRUD 页面仅需一份紧凑 JSON，且**无需前端构建步骤**。
+- **强制原生组件映射**：Skills 明确禁止用普通文本 `Input` 凑合类型化字段（日期用 `DatePicker`、数字用 `NumberInput`、布尔用绑定 `value` 的 `Switch`、数组用 `TagsInput`、树形用 `TreeSelect`、级联用 `Cascader`、对象数组用 `Repeater`）。
+
+## 端到端 Prompt 模板
+
+安装 `duxweb/aula` 后，可在 Claude Code、Cursor、Codex 或 Antigravity 中直接复用以下提示词：
+
+### 1. 生成完整全栈业务模块
+
+```text
+请使用 aula、oro、runa、aula-ui 和 lumi 技能新建业务模块 app/invoices：
+1. 按严格模块结构组织代码（根目录仅保留 module.go 与 assets.go）。
+2. 在 internal/model/ 中定义 Oro 模型 Invoice（字段：invoice_no、customer_name、amount_cents、status、due_date、tags、notes）。
+3. 在 /api/admin/invoices 下注册 CRUD 路由，补齐 RBAC 权限、.Summary() 与 .Schema()。
+4. 编写 pages/index.json：使用 ListPage、两级 FilterBar 与 drawer 表单，严格选用 NumberInput、DatePicker、Segmented 和 TagsInput。
+5. 保持 locales/en-US.json 与 locales/zh-CN.json 100% 键对齐。
+6. 添加调用 aulatest.CheckModule 的 TestModulePages，并执行 go test -race ./... 与 lumi-check 验证通过。
+```
+
+### 2. 审查并优化现有后台页面
+
+```text
+请按 aula-ui 与 lumi 规范审查 app/orders/pages/index.json：
+1. 修改不熟悉的组件前，先运行 npx -y @duxweb/lumi-check describe <Component> 核对精确属性。
+2. 将所有日期、数字、枚举、标签数组对应的普通 Input 替换为原生 Lumi Catalog 组件。
+3. 核对 Switch 绑定的是 value（而非 checked），FormField 说明属性为 help（而非 description）。
+4. 运行 npx -y @duxweb/lumi-check app/orders/pages/index.json --kind spec --json 与 go test -race ./app/orders/...。
+```
+
+## 自动化质量门禁
+
+所有 AI 生成的改动提交前均须通过 `@duxweb/lumi-check`（Schema 校验）与 `aulatest.CheckModule`（Go 模块契约校验）：
+
+| 命令 | 校验内容 |
+| :--- | :--- |
+| `npx -y @duxweb/lumi-check catalog --kind components` | 列出全部 141 个内置 Lumi 组件 |
+| `npx -y @duxweb/lumi-check describe DatePicker` | 编写前查询单个组件的精确属性、插槽与事件 Schema |
+| `npx -y @duxweb/lumi-check pages/index.json --kind spec --json` | 按类型化 Catalog 校验 JSON Spec（`0` 通过、`1` 违规、`2` 加载错误） |
+| `npx -y @duxweb/lumi-check manifest.json --kind manifest --json` | 校验后台清单（同时支持 `--kind theme` 与 `config`） |
+| `go test -race -count=1 ./...` | 执行 `aulatest.CheckModule`（目录结构、权限、国际化、路由与实时 `lumi-check`） |
+
+## 常见陷阱与验证命令
+
+- **盲猜组件属性**：务必让 AI 在修改组件前先运行 `lumi-check describe <Component>`。
+- **高频错误属性名**：`Switch` 绑定 `value`（不是 `checked`）；`FormField` 使用 `help`（不是 `description`）；`TagsInput` 绑定 `string[]`（禁止逗号拼接字符串）。
+- **遗漏 JS 语法检查**：若 AI 修改了 `pages/*.js`，除 `go test -race ./...` 外还需执行 `node --check pages/<file>.js`。
+
+提交 AI 生成模块前的完整验证流水线：
+
+```sh
+gofmt -l .
+go vet ./...
+go test -race -count=1 ./...
+npx -y @duxweb/lumi-check app/invoices/pages/index.json --kind spec --json
+```
+
+相关文档：[JSON 页面开发](/aula/zh-cn/ui/json-pages/)、[后台界面范式](/aula/zh-cn/ui/patterns/)、[CLI 与测试参考](/aula/zh-cn/reference/cli-testing/)。

@@ -1,0 +1,171 @@
+---
+title: 数据库与 Oro ORM
+description: 在 Aula 中定义跨数据库可移植的 Oro 模型、使用 Go 1.27 泛型查询与事务、注册种子数据与升级脚本，并启用内置数据库扩展。
+---
+
+Aula 内置 **Oro**（`github.com/duxweb/oro`）——面向 Go 1.27+ 的零代码生成泛型 ORM，一套模型与查询代码可在 **SQLite**、**MySQL** 与 **PostgreSQL** 之间无缝切换。模块通过 `*aula.Kit` 注册模型、一次性种子数据与版本化升级脚本，由框架在分布式锁保护下统一完成安全同步。
+
+## 模型定义与注册
+
+嵌入 `oro.Model`（自带 `ID`、`CreatedAt`、`UpdatedAt`），并实现 `Define(s *oro.SchemaBuilder)` 声明表名、字段约束、索引与隐藏列：
+
+```go
+package model
+
+import (
+	"time"
+
+	"github.com/duxweb/oro"
+)
+
+type Order struct {
+	oro.Model
+	OrderNo      string
+	CustomerName string
+	Status       string
+	TotalCents   int64
+	DepartmentID uint64
+	OwnerID      uint64
+	SecretNote   string
+	DeletedAt    *time.Time // 启用 softdelete 扩展后自动维护
+}
+
+func (Order) Define(s *oro.SchemaBuilder) {
+	s.Table("shop_orders")
+	s.Field("OrderNo").String().Size(64).Unique()
+	s.Field("CustomerName").String().Size(128)
+	s.Field("Status").String().Size(32).Default("pending").Index()
+	s.Field("TotalCents").BigInt().Default(0)
+	s.Field("DepartmentID").BigInt().Unsigned().Default(0).Index()
+	s.Field("OwnerID").BigInt().Unsigned().Default(0).Index()
+	s.Field("SecretNote").Text().Hidden()
+}
+```
+
+在 `Module.Register` 中注册模型、一次性种子数据与增量数据升级脚本：
+
+```go
+if err := kit.Models(model.Order{}); err != nil {
+	return err
+}
+if err := kit.Seed(func(ctx context.Context, db *oro.DB) error {
+	count, err := db.Use[model.Order]().Count(ctx)
+	if err != nil || count > 0 {
+		return err
+	}
+	_, err = db.Use[model.Order]().Create(ctx, &model.Order{
+		OrderNo:      "ORD-1001",
+		CustomerName: "Ada Lovelace",
+		Status:       "paid",
+		TotalCents:   4900,
+	})
+	return err
+}); err != nil {
+	return err
+}
+if err := kit.Upgrade("202601_backfill_status", func(ctx context.Context, db *oro.DB) error {
+	_, err := db.Use[model.Order]().Where("Status", "").Update(ctx, oro.Map{"Status": "pending"})
+	return err
+}); err != nil {
+	return err
+}
+```
+
+## 泛型查询与事务
+
+通过 `kit.DB()` 获取 `*oro.DB`。Oro 提供三个统一入口：
+- `db.Use[T]()`：模型泛型查询，字段名使用 **Go 结构体字段名**（如 `"OrderNo"`、`"CreatedAt"`）。
+- `db.Table("shop_orders")`：无模型表查询，使用 **数据库物理列名**。
+- `db.Raw(sql, args...)`：原生 SQL 逃生通道。
+
+```go
+package service
+
+import (
+	"context"
+
+	"github.com/duxweb/oro"
+	"shop/internal/model"
+)
+
+type OrderService struct {
+	db *oro.DB
+}
+
+func NewOrderService(db *oro.DB) *OrderService {
+	return &OrderService{db: db}
+}
+
+func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+	q := s.db.Use[model.Order]()
+	if status != "" {
+		q = q.Where(oro.Field("Status").Eq(status))
+	}
+	return q.OrderByDesc("ID").Paginate(ctx, page, perPage)
+}
+
+func (s *OrderService) MarkPaid(ctx context.Context, id uint64) error {
+	return s.db.TransactionContext(ctx, func(txCtx context.Context) error {
+		// 使用显式 oro.Map 更新，避免结构体零值误覆盖字段。
+		_, err := s.db.Use[model.Order]().
+			Where("ID", id).
+			Update(txCtx, oro.Map{"Status": "paid"})
+		return err
+	})
+}
+
+func (s *OrderService) Remove(ctx context.Context, id uint64) error {
+	_, err := s.db.Use[model.Order]().Where("ID", id).Delete(ctx)
+	return err
+}
+```
+
+### 内置数据库扩展
+
+实现 `aula.ModuleDatabaseExtensions` 接口，即可在 Setup 打开数据库之前声明内置 Oro 扩展：
+
+```go
+func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
+	return []setup.DatabaseExtension{
+		{Name: "softdelete"},
+		{Name: "audit", Config: map[string]any{"log_model": true}},
+		{Name: "translation", Config: map[string]any{
+			"default_locale":  "en-US",
+			"fallback_locale": "en-US",
+			"fields":          []string{"Title", "Summary"},
+		}},
+	}
+}
+```
+
+## 核心 API 与选项
+
+| API / 模式 | 行为说明 |
+| :--- | :--- |
+| `db.Use[T]().Create(ctx, &row)` | 插入记录并返回回填主键后的模型 |
+| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | 查询单条记录或返回强类型切片 `[]T` |
+| `db.Use[T]().Where(...).Update(ctx, oro.Map{...})` | 显式更新指定字段（绝不猜测结构体零值） |
+| `db.Use[T]().Where(...).Delete(ctx)` | 物理删除；启用 `softdelete` 扩展后自动转为软删除 |
+| `Paginate(ctx, page, perPage)` | 标准分页（包含 `COUNT(*)` 总数） |
+| `SimplePaginate(ctx, page, perPage)` | 跳过 `COUNT(*)`（`LIMIT+1` 探测），适合高吞吐列表 |
+| `CursorPaginate(ctx, cursor, size)` | O(1) 游标分页，适合深翻页与大数据导出 |
+| `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batch)` | 基于 Go `iter.Seq2` 的有界内存流式读取 |
+| `db.TransactionContext(ctx, fn)` | 基于 `context.Context` 透传的事务，嵌套调用自动使用 `SAVEPOINT` |
+| `kit.Models(...)` / `kit.Seed(...)` / `kit.Upgrade(id, fn)` | 按模块记录执行状态到 `aula_module_versions` 表 |
+
+## 常见误区与验证
+
+- **默认拦截不安全变更**：`app.Sync(ctx)` 会先执行 `SyncPlan`，若检测到删列、收窄类型等不安全变更（`oro.SchemaUnsafeChange`）会直接拒绝。上线前请先执行 `go run . db:sync --plan` 审阅变更计划。
+- **预览模式下的 SQLite WAL**：`db:sync --plan` 遇到未落盘的 SQLite WAL/journal 文件时会拒绝执行，防止基于过期 Schema 输出计划。
+- **跨数据库可移植性**：统一使用 `oro.Field(...)` 与 `oro.Time(...)` 构建条件，避免手写方言日期函数。Oro 的日期辅助方法统一编译为 UTC 下的半开区间（`>= start AND < end`），可命中普通索引。
+- **敏感列隐藏**：在 `Define` 中对密钥或隐私列标记 `.Hidden()`，常规查询会自动排除，仅在显式调用 `SelectHidden(...)` 时读取。
+
+本地预览与同步 Schema：
+
+```sh
+go run . db:sync --plan
+go run . db:sync
+go test -race -count=1 ./...
+```
+
+下一步：[后台 API 与 OpenAPI](/aula/zh-cn/backend/admin-api/) 或 [RBAC 与数据权限](/aula/zh-cn/backend/rbac-scope/)。

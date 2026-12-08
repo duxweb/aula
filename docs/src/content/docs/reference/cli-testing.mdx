@@ -1,0 +1,151 @@
+---
+title: CLI & Testing Reference
+description: Complete reference for the aula CLI, aulatest.CheckModule contract gates, @duxweb/lumi-check validation, and -race CI workflows.
+---
+
+Aula pairs a lightweight project CLI (`cmd/aula`) with an automated Go testing package (`github.com/duxweb/aula/aulatest`) and `@duxweb/lumi-check` so module scaffolding, plugin packaging, directory boundaries, RBAC permissions, i18n keys, and Lumi JSON pages are verified automatically on every `go test` run.
+
+## `aula` CLI Reference
+
+Install or run the CLI from your Aula project root (for example, inside `aula-starter`):
+
+```sh
+go install github.com/duxweb/aula/cmd/aula@latest
+```
+
+### Scaffolding & Module Management
+
+```sh
+# Scaffold a new module under app/<name> (auto-opts into PluggableModule)
+aula gen module invoices
+
+# List installed modules as JSON
+aula module list
+
+# Install a module from the market index (defaults to AULA_MODULE_MARKET)
+aula module add system --market ./market/index.json
+
+# Remove a module from the project
+aula module remove invoices
+
+# Eject a remote module into local source so you can customize it directly
+aula module eject system
+```
+
+### Process Plugin Packaging
+
+```sh
+# Generate an Ed25519 signing keypair (.aula/signing.key + .pub.json)
+aula plugin keygen --out .aula/signing.key
+
+# Compile, sign manifest, and archive a pluggable module
+aula plugin build ./app/invoices --version v0.1.0 --key .aula/signing.key
+
+# Cross-compile for a specific target OS/architecture
+aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+```
+
+| Command | Flags / Env Vars | Purpose |
+| :--- | :--- | :--- |
+| `aula gen module <name>` | — | Generates module scaffold (`module.go`, `assets.go`, pages, locales, test) |
+| `aula module list` | — | Prints installed modules in JSON format |
+| `aula module add <name>` | `--market` / `AULA_MODULE_MARKET` | Adds a module from a local JSON or HTTP(S) market index |
+| `aula module remove <name>` | — | Removes a registered module from the project |
+| `aula module eject <name>` | — | Copies a module into local source for full customization |
+| `aula plugin keygen` | `--out` (default `.aula/signing.key`) | Generates Ed25519 private key and `.pub.json` public key |
+| `aula plugin build <dir>` | `--version`, `--os`, `--arch`, `--out`, `--key` (`AULA_PLUGIN_SIGNING_KEY`) | Probes `Pluggable() bool`, builds binary, signs manifest, writes `.tar.gz` |
+
+## Module Contract Gates (`aulatest`)
+
+Every Aula module should include a `TestModulePages` test calling `aulatest.CheckModule`. It runs four static and runtime checks in one call:
+
+```go
+package invoices_test
+
+import (
+	"context"
+	"testing"
+
+	"example.com/myapp/app/invoices"
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/aulatest"
+)
+
+func TestModulePages(t *testing.T) {
+	app := aula.New()
+	if err := app.Register(context.Background(), invoices.Module{}); err != nil {
+		t.Fatalf("register module: %v", err)
+	}
+
+	aulatest.CheckModule(
+		t,
+		".",
+		invoices.Assets(),
+		[]string{"en-US", "zh-CN"},
+		aulatest.Options{
+			Module: "invoices",
+			Kit:    app.Kit("invoices"),
+			// Optional: declare JS-implemented named drawers
+			NamedDrawers: map[string]string{
+				"invoice.preview": "pages/preview-drawer.js",
+			},
+		},
+	)
+}
+```
+
+### `aulatest` Functions & Checks
+
+| Function | What It Validates |
+| :--- | :--- |
+| `aulatest.CheckModule(t, root, assets, locales, opts...)` | Runs `InspectStructure`, `InspectPermissions`, and `CheckPages` together and fails `t` on any `Issue` |
+| `aulatest.InspectStructure(root)` | Enforces directory boundaries: module root allows only `module.go` and `assets.go`; `internal/service/` cannot import `runa/route`; `admin/` and `api/` cannot import the module root; `contract/` cannot depend on module internals |
+| `aulatest.InspectPermissions(assets, locales, opts)` | Verifies every registered route permission has readable translations in all locales and preset menus point to existing pages |
+| `aulatest.InspectPages(assets, locales, opts)` | Pure-Go static checks (no Node required): JSON syntax, modal/drawer rules, `$bindState`, API route links, and 100% locale key alignment |
+| `aulatest.CheckPages(t, assets, locales, opts...)` | Runs `InspectPages` plus live `@duxweb/lumi-check` on all `pages/*.json` and `settings/*.json` when Node is available |
+
+## `@duxweb/lumi-check` Reference
+
+`aulatest.CheckPages` auto-discovers `lumi-check` in this order: `AULA_LUMI_CHECK` env var → `lumi-check` in `PATH` → local `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`. You can also run it directly:
+
+```sh
+# Inspect catalog components and actions
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+npx -y @duxweb/lumi-check describe TreeSelect
+
+# Validate JSON Spec, manifest, theme, or config (exit: 0 ok, 1 violation, 2 load error)
+npx -y @duxweb/lumi-check pages/index.json --kind spec --json
+npx -y @duxweb/lumi-check manifest.json --kind manifest --json
+npx -y @duxweb/lumi-check theme.json --kind theme --json
+npx -y @duxweb/lumi-check config.json --kind config --json
+```
+
+## `-race`, Cross-Repo & DB Integration Workflows
+
+Run this standard pre-commit checklist on every module or core change:
+
+```sh
+gofmt -l .                      # Must print nothing
+go vet ./...                    # Must pass cleanly
+go test -race -count=1 ./...    # Runs unit tests + aulatest.CheckModule
+node --check pages/<file>.js    # Required whenever JS module pages are edited
+```
+
+### Cross-Repo Local Development & Integration Suites
+
+- **Local multi-repo testing without dirtying `go.mod`**:
+  ```sh
+  ./scripts/dev-go.sh ../runa ../dux-orm -- test -race ./...
+  ../aula/scripts/dev-go.sh ../aula ../aula-modules ../runa ../dux-orm -- run .
+  ```
+- **MySQL / PostgreSQL integration tests**: Set `AULA_TEST_MYSQL_DSN` and `AULA_TEST_POSTGRES_DSN` to **disposable test databases**. The PostgreSQL suite also builds and boots a signed process plugin end to end.
+- **Release verification**: Verify clean public dependencies (no lingering `replace` directives) with `./scripts/check-release.sh`.
+
+## Common Pitfalls & Verification
+
+- **Extra `.go` files at module root**: `InspectStructure` rejects any `.go` file at the module root other than `module.go` and `assets.go`—put tests in `internal/` or a dedicated subpackage, or keep only `module.go`/`assets.go` at root.
+- **Unmatched locale keys**: Missing a single key in `en-US.json` or `zh-CN.json` fails `InspectPages` and `InspectPermissions`.
+- **Node absent in minimal CI images**: `CheckPages` still runs all static Go checks (`InspectPages`), but skips Catalog schema checking unless Node/`lumi-check` is installed.
+
+Related guides: [AI-Assisted Development](/aula/advanced/ai-dev/), [Process Plugins](/aula/advanced/plugins/), [Official Modules](/aula/reference/modules/).

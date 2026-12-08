@@ -1,0 +1,139 @@
+---
+title: RBAC & Data Scope
+description: Auto-populate RBAC permission trees from route names, check permissions with kit.Auth(), and enforce row-level data scopes with aula.ScopedQuery.
+---
+
+Aula enforces two layers of authorization out of the box:
+1. **Action-level RBAC** — every route registered under `kit.Admin()` automatically contributes its dotted `.Name("resource.action")` to the permission tree. No separate permission YAML or database seed is required.
+2. **Row-level Data Scope** — opt-in ownership filtering (`self`, `department`, `department_tree`, `all`, or `none`) applied to both read queries and single-record write checks.
+
+## Route-Driven RBAC Permissions
+
+When you register routes via `kit.Admin().Resource("/orders").Name("shop.order")`, Aula sets the route name to `shop.order.<action>` and attaches `resource`, `action`, and `module` metadata. Runa's `authmiddleware.Permission()` middleware checks the signed-in administrator's role against that exact name before your handler runs.
+
+For inline checks inside a handler or service, use `aula.Allowed`, `aula.AuthInfo`, `aula.OwnerID`, or `kit.Auth().Checker()` directly:
+
+```go
+package admin
+
+import (
+	"net/http"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+)
+
+func exportOrders(kit *aula.Kit) route.Handler {
+	return func(ctx *route.Context) error {
+		ownerID, err := aula.OwnerID(ctx)
+		if err != nil {
+			return err // already wrote 401
+		}
+		includeSensitive := aula.Allowed(kit, ctx, "shop.order.export_sensitive")
+		return ctx.JSON(http.StatusOK, map[string]any{
+			"actor":     ownerID,
+			"sensitive": includeSensitive,
+		})
+	}
+}
+```
+
+### Menu & Page Inheritance
+
+Pages registered with `kit.Pages().Add(...)` automatically inherit the permission of any admin API route sharing the same `Name` (for example, page `shop.order.list` is hidden unless the administrator holds `shop.order.list`). If a page has no matching API route, set `PageRoute.Permission` explicitly. When all child items of a menu directory are filtered out, the parent directory hides automatically.
+
+## Row-Level Data Scope
+
+Data scopes restrict *which rows* an administrator can read or mutate, independent of whether they can call the endpoint.
+
+### 1. Declare a Scoped Resource
+
+In `Module.Register`, declare the Go model fields that store the record's owner (`uint64` or `string`) and department (`uint64`):
+
+```go
+if err := kit.DeclareDataScope("shop.order", aula.DataScopeFields{
+	Owner:      "OwnerID",
+	Department: "DepartmentID",
+}); err != nil {
+	return err
+}
+```
+
+> The resource name must be prefixed with your module name (`"<module>."`), and both fields must be exported direct struct fields on the model.
+
+### 2. Install a Trusted Resolver (Host / System Module)
+
+The `system` module installs the application's single resolver via `kit.SetDataScopeResolver`. In standalone tests or custom hosts, register your own resolver:
+
+```go
+_ = kit.SetDataScopeResolver(func(ctx context.Context, resource string) (aula.DataScopeGrant, error) {
+	return aula.DataScopeGrant{
+		ActorID:       42,
+		DepartmentID:  10,
+		DepartmentIDs: []uint64{10, 11, 12},
+		Read:          aula.ScopeDepartmentTree,
+		Write:         aula.ScopeSelf,
+	}, nil
+})
+```
+
+### 3. Enforce Scope on Queries and Single Records
+
+Wrap your `*oro.ModelQuery[T]` with `aula.ScopedQuery` (passing `write = false` for reads and `write = true` for mutations):
+
+```go
+func (s *OrderService) ListScoped(ctx context.Context, kit *aula.Kit, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+	base := kit.DB().Use[model.Order]().OrderByDesc("ID")
+	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, false)
+	if err != nil {
+		return nil, err
+	}
+	return q.Paginate(ctx, page, perPage)
+}
+
+func (s *OrderService) UpdateScoped(ctx context.Context, kit *aula.Kit, id uint64, status string) error {
+	base := kit.DB().Use[model.Order]().Where("ID", id)
+	q, err := aula.ScopedQuery(kit, ctx, "shop.order", base, true)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := q.Update(ctx, oro.Map{"Status": status})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return aula.ErrDataScopeDenied
+	}
+	return nil
+}
+```
+
+For cross-module or numeric-ID single-record checks on opted-in resources, call `kit.DataScopeRecord(ctx, "shop.order", id, write)`. Inside Runa CRUD hooks, read the already-resolved grant via `aula.CurrentDataScope[model.Order](crudCtx)`.
+
+## Key API & Scope Constants
+
+| Symbol | Purpose |
+| :--- | :--- |
+| `kit.Auth()` | Returns Runa's `*auth.Registry` (guards, token verifiers, `.Checker()`) |
+| `aula.AuthInfo(ctx)` / `aula.OwnerID(ctx)` | Reads `*auth.Info` or current admin ID (writes `401` if unauthenticated) |
+| `aula.Allowed(kit, ctx, perms...)` | Returns `true` if the current requester holds any listed permission |
+| `kit.DeclareDataScope(resource, fields)` | Registers a module resource with `DataScopeFields{Owner, Department}` |
+| `kit.SetDataScopeResolver(fn)` | Installs the single application-wide role-to-grant resolver |
+| `aula.ScopedQuery[M](kit, ctx, res, q, write)` | Appends row-level `WHERE` predicates for read or write access |
+| `kit.DataScopeRecord(ctx, res, id, write)` | Checks whether a numeric-ID record falls inside the caller's grant |
+| `DataScopeGrant.Allows(owner, dept, write)` | Evaluates the same read/write rule in memory on an already-loaded row |
+| `ScopeNone` / `ScopeSelf` / `ScopeDepartment` / `ScopeDepartmentTree` / `ScopeAll` | Built-in `aula.DataScope` levels |
+
+## Pitfalls & Verification
+
+- **Write grants are always bounded by read grants**: `DataScopeGrant.Allows` and `ScopedQuery(..., true)` require *both* `Read` and `Write` scopes to match, so a user can never mutate a record they cannot read.
+- **Fail-closed by default**: If no resolver is installed, `ActorID == 0`, or the resource was never declared, `ResolveDataScope` returns `aula.ErrDataScopeDenied`.
+- **`ScopedQuery` does not replace RBAC**: Always keep routes on `kit.Admin()` (or check `aula.Allowed`); `ScopedQuery` only constrains rows, never action permissions.
+
+Verify permissions and data-scope behavior:
+
+```sh
+go test -race -run 'Test.*Scope|TestModulePages' ./...
+```
+
+Next: [Admin Metadata](/aula/backend/admin-meta/) or [Infrastructure](/aula/backend/infra/).

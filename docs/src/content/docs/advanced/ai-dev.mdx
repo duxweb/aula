@@ -1,0 +1,93 @@
+---
+title: AI-Assisted Development
+description: Install the 5 official Aula Agent Skills, eliminate AI UI drift with JSON Schema pages, use proven prompt templates, and enforce lumi-check + aulatest gates.
+---
+
+AI coding assistants (Claude Code, Cursor, Codex, Antigravity) routinely hallucinate frontend layouts, invent ad-hoc CSS classes, and burn tens of thousands of tokens regenerating React/Vue CRUD boilerplate. Aula ships a **5-skill full-stack Agent Skills suite** paired with **Lumi JSON Schema pages** and strict automated validators so AI generates production-grade Go + Admin UI in one pass.
+
+## Installing the 5 Official Skills
+
+Run a single command in your project root to install the complete Aula skill chain:
+
+```sh
+npx skills add duxweb/aula
+```
+
+| Skill | Owned Layer & Rules |
+| :--- | :--- |
+| **`aula`** | Module layout, `aula.Kit` wiring (`Admin`, `API`, `Web`, `Stats`, `Assets`), permissions, menus, i18n, `aula` CLI, and `aulatest.CheckModule` |
+| **`aula-ui`** | Unified Lumi layout rules, two-tier `FilterBar`, modal/drawer sizing, monochrome typography, Tailwind allowlist, and JS module page conventions |
+| **`lumi`** | Native `json-render` JSON Spec (`$state`, `$bindState`, `Query`, `submitForm`), 141-component & 24-action Catalog, and `@duxweb/lumi-check` |
+| **`oro`** | Go 1.27+ generic ORM models (`oro.Model`, `Define`), queries, relations, pagination, streaming, transactions, and field encryption |
+| **`runa`** | Microkernel HTTP routes, middleware, CRUD resources, queues, schedules, auth/RBAC, AI/RAG, and capability drivers |
+
+## Why JSON Schema Stops AI UI Drift
+
+When an LLM generates raw React or Vue files, every page risks drifting on spacing, color tokens, form validation, table pagination, and dark-mode contrast—while consuming massive output tokens for JSX/TS boilerplate.
+
+Aula enforces a **JSON-first decision ladder**:
+
+1. **Pure JSON Spec (`pages/*.json`) first**: Describe lists, forms, details, dashboards, and settings declaratively using 141 typed Lumi Catalog components (omitting the `Lumi` prefix, e.g., `ListPage`, `DatePicker`, `TreeSelect`, `TagsInput`, `Repeater`, `Switch`).
+2. **JS Module Pages (`pages/*.js`) second**: Only drop down to `@duxweb/lumi-admin` / `@duxweb/lumi-ui` JS pages for stateful visual builders (drag-and-drop canvases, live streaming editors).
+3. **Custom React components last**: Keep Zod schemas in a React-free `/catalog` subpath so `@duxweb/lumi-check` validates them offline.
+
+**Concrete benefits:**
+
+- **Zero UI drift**: Monochrome shell, two-tier `FilterBar`, `mode: "modal"` (≤ 5 short fields) vs `mode: "drawer"` (larger forms / multiline inputs), and 100% i18n key alignment are enforced structurally.
+- **Drastically lower token cost**: A complete searchable CRUD page with create/edit drawers, filters, and i18n is a compact JSON spec instead of multiple TSX/hook/style files—with **zero frontend build step**.
+- **Strict native field mapping**: Skills forbid plain text `Input` fallbacks for typed fields (`DatePicker`, `NumberInput`, `Switch` binding `value`, `TagsInput` for `string[]`, `TreeSelect` for trees, `Cascader` for hierarchies, `Repeater` for object arrays).
+
+## End-to-End Prompt Templates
+
+Copy and adapt these prompts in Claude Code, Cursor, Codex, or Antigravity after installing `duxweb/aula`:
+
+### 1. Scaffold a Complete Full-Stack Module
+
+```text
+Create a new Aula module `app/invoices` using the `aula`, `oro`, `runa`, `aula-ui`, and `lumi` skills:
+1. Run `aula gen module invoices` or follow strict module layout (only `module.go` and `assets.go` at module root).
+2. Define an Oro model `Invoice` in `internal/model/` (fields: invoice_no, customer_name, amount_cents, status, due_date, tags, notes).
+3. Register admin CRUD routes under `/api/admin/invoices` with RBAC permissions, `.Summary()`, and `.Schema()`.
+4. Build `pages/index.json` with `ListPage`, two-tier `FilterBar`, and a `drawer` form using `NumberInput`, `DatePicker`, `Segmented`, and `TagsInput`.
+5. Keep `locales/en-US.json` and `locales/zh-CN.json` 100% key-aligned.
+6. Add `TestModulePages` calling `aulatest.CheckModule` and run `go test -race ./...` + `lumi-check`.
+```
+
+### 2. Audit & Polish an Existing Admin Page
+
+```text
+Review `app/orders/pages/index.json` using `aula-ui` and `lumi`:
+1. Run `npx -y @duxweb/lumi-check describe <Component>` for any component whose props you touch.
+2. Replace any plain text inputs used for dates, numbers, enums, or tag lists with native Lumi Catalog components.
+3. Verify `Switch` binds `value` (not `checked`) and `FormField` uses `help` (not `description`).
+4. Run `npx -y @duxweb/lumi-check app/orders/pages/index.json --kind spec --json` and `go test -race ./app/orders/...`.
+```
+
+## Automated Quality Gates
+
+Every AI-generated change must pass both `@duxweb/lumi-check` (Catalog schema) and `aulatest.CheckModule` (Go module contract):
+
+| Command | What It Verifies |
+| :--- | :--- |
+| `npx -y @duxweb/lumi-check catalog --kind components` | Lists all 141 built-in Lumi components |
+| `npx -y @duxweb/lumi-check describe DatePicker` | Inspects exact props, slots, and events before authoring |
+| `npx -y @duxweb/lumi-check pages/index.json --kind spec --json` | Validates JSON Spec against the typed Lumi Catalog (`0` pass, `1` violation, `2` load error) |
+| `npx -y @duxweb/lumi-check manifest.json --kind manifest --json` | Validates admin manifest (`--kind theme` / `config` also supported) |
+| `go test -race -count=1 ./...` | Runs `aulatest.CheckModule` (structure, permissions, i18n, routes, and live `lumi-check`) |
+
+## Common Pitfalls & Verification
+
+- **Guessing component props**: Always instruct the agent to run `lumi-check describe <Component>` before editing unfamiliar components.
+- **Wrong prop names**: `Switch` binds `value` (not `checked`); `FormField` uses `help` (not `description`); `TagsInput` binds `string[]` (not comma-separated strings).
+- **Skipping JS syntax checks**: Whenever AI edits a `pages/*.js` file, run `node --check pages/<file>.js` alongside `go test -race ./...`.
+
+Run the full verification loop before committing AI-generated modules:
+
+```sh
+gofmt -l .
+go vet ./...
+go test -race -count=1 ./...
+npx -y @duxweb/lumi-check app/invoices/pages/index.json --kind spec --json
+```
+
+Related guides: [JSON Pages](/aula/ui/json-pages/), [UI Patterns](/aula/ui/patterns/), [CLI & Testing Reference](/aula/reference/cli-testing/).

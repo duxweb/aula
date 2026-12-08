@@ -1,0 +1,122 @@
+---
+title: Process Plugins
+description: Build, sign with Ed25519, and run out-of-process gRPC Aula plugins using pluginsdk, PluggableModule, and the bidirectional host bridge.
+---
+
+Aula lets you distribute the **same Go module source** either compiled in-process or packaged as an out-of-process, Ed25519-signed gRPC plugin. Process plugins isolate third-party code into a child process while still sharing host configuration, storage disks, cache pools, RBAC permissions, AI tools, and events over a bidirectional gRPC bridge (`hashicorp/go-plugin`).
+
+## Opting In & Serving a Plugin
+
+A module must explicitly implement `aula.PluggableModule` (`Pluggable() bool` returning `true`) before `aula plugin build` will package it. At runtime, the generated plugin entrypoint passes your module to `pluginsdk.Serve`:
+
+```go
+package shop
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+)
+
+type Module struct{}
+
+func (Module) Name() string    { return "shop" }
+func (Module) Pluggable() bool { return true }
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	// Register routes, permissions, menus, tools, and events as usual.
+	return nil
+}
+```
+
+When `aula plugin build` packages your module, it compiles a standalone binary whose `main` invokes:
+
+```go
+package main
+
+import (
+	"example.com/myapp/app/shop"
+	"github.com/duxweb/aula/pluginsdk"
+)
+
+func main() {
+	pluginsdk.Serve(shop.Module{})
+}
+```
+
+## Signing Keys & Packaging Workflow
+
+Generate an Ed25519 signing keypair and build a signed `.tar.gz` plugin archive from your project root:
+
+```sh
+# 1. Generate private key (.aula/signing.key) and public key (.aula/signing.key.pub.json)
+aula plugin keygen --out .aula/signing.key
+
+# 2. Compile, sign manifest, and archive the plugin
+aula plugin build ./app/shop --version v0.1.0 --key .aula/signing.key
+
+# Cross-compile for a Linux deployment target
+aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+```
+
+- Relative `--key` and `--out` paths resolve against the project root.
+- Existing private keys and plugin archives are never overwritten.
+- Never commit or distribute the private key; distribute only the generated `.pub.json` public key file.
+
+## Host Trust & Runtime Contract
+
+Copy trusted public keys into `config/plugin-keys.json` (or point `AULA_PLUGIN_KEYS` to the JSON file mapping key IDs to Base64 Ed25519 public keys). Local developer keys are **not** trusted automatically.
+
+```json
+{
+  "dev-key-1": "<base64-encoded-ed25519-public-key>"
+}
+```
+
+### Runtime Capabilities & Limits
+
+| Area | Contract |
+| :--- | :--- |
+| **Database** | Process plugins require **MySQL** or **PostgreSQL** (SQLite is supported for source modules only). Each child process opens **5 pooled connections** by default—size your DB connection limit accordingly. |
+| **HTTP Transport** | Routes proxy over a private Unix domain socket (authenticated loopback on Windows), streaming uploads, downloads, and SSE without buffering full responses in memory. |
+| **Route Isolation** | Admin routes inherit host auth + RBAC; public routes are scoped under `/api/<name>/` or `/<name>/`. |
+| **Host Capability Bridge** | Config, named storage disks (`20 MiB` per storage bridge file op), cache pools, logs, permissions, AI tools, and serializable events run over bidirectional gRPC. |
+| **Queued Listeners** | Requires an external queue dispatcher and `PluginConfig.ExternalQueue = true`. |
+| **Executable Drivers** | Custom AI model, vector, and document parser driver suites must be integrated as source modules. |
+
+### Safe Upgrade, Rollback & Recovery
+
+From the admin **Plugins** page (or market index configured via `AULA_MODULE_MARKET`):
+
+- **In-place upgrade**: Uploading a signed archive with the same module name validates file digests, Ed25519 signature metadata, target OS/arch, protocol version, Aula version compatibility, and dependencies.
+- **Online schema verification**: Schema checks run inside a temporary child process while the live version keeps serving; unsafe schema mutations abort the upgrade.
+- **Automatic rollback**: If the new version fails to boot, the host restores the previous archive and enabled state automatically.
+- **Crash recovery & uninstall**: A crashed child process has its runtime registrations pruned immediately and can be restarted via **Enable** / **Restart**. Uninstalling preserves business database tables.
+- **Hot UI refresh**: Menus and Lumi JSON routes activate without a browser reload; changes touching `ext/index.js` prompt the user to reload.
+
+## Key CLI & Interface Reference
+
+| Symbol / Command | Purpose |
+| :--- | :--- |
+| `aula.PluggableModule` | Interface (`Pluggable() bool`) required to opt a module into process plugin builds |
+| `pluginsdk.Serve(module)` | Runs the versioned gRPC plugin server (`32 MiB` gRPC message limit) |
+| `aula plugin keygen --out <path>` | Generates an Ed25519 private key and matching `.pub.json` public key |
+| `aula plugin build <dir> --version <v> --key <path>` | Probes `Pluggable()`, compiles binary, signs manifest, and writes `.tar.gz` |
+| `AULA_PLUGIN_KEYS` / `config/plugin-keys.json` | Trusted Ed25519 public key map loaded by the host |
+| `AULA_MODULE_MARKET` | Local JSON path or HTTP(S) URL for the module/plugin market index |
+
+## Common Pitfalls & Verification
+
+- **Unsigned plugins rejected by default**: Local development only allows `AULA_ALLOW_UNSIGNED_PLUGINS=true` when `AULA_DEV=true` is also set.
+- **Trust boundary**: Installing a plugin grants it access to the configured database credentials; host auth headers are always replaced by server-verified identity and scope claims.
+- **Missing `Pluggable() bool`**: `aula plugin build` fails fast if your `Module` struct does not implement `Pluggable() bool` returning `true`.
+
+Verify plugin packaging, delegation, and end-to-end PostgreSQL plugin boot:
+
+```sh
+go test -race ./plugin/... ./pluginsdk/...
+# Optional end-to-end signed process plugin boot test with PostgreSQL:
+AULA_TEST_POSTGRES_DSN="postgres://..." go test -race ./...
+```
+
+Related guides: [CLI & Testing Reference](/aula/reference/cli-testing/), [Official Modules](/aula/reference/modules/), [Deployment](/aula/guide/deployment/).

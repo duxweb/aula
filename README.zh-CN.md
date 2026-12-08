@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero-zh.svg" alt="Aula — 基于 Runa、Oro 与 Lumi 的现代化 AI Agent 模块化 Go 管理平台" width="100%" />
+  <img src="assets/readme/hero-zh.svg" alt="Aula — AI 驱动的 Go 后台开发框架，基于 Runa、Oro 与 Lumi" width="100%" />
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## 核心优势
 
-*Aula* 源自拉丁语「议事之厅」，是一套**开箱即用的现代化 AI Agent 模块化 Go 管理平台**，以**单二进制**即可完整交付：
+*Aula* 源自拉丁语「议事之厅」，是一套 **AI 驱动的 Go 后台开发框架**，以**单二进制**即可完整交付：
 
 1. **开箱即用 · 全栈整合** — 集成标准化管理后台与高性能 **[Runa](https://github.com/duxweb/runa)** Go 微内核、**[Oro](https://github.com/duxweb/oro)** 泛型 ORM 以及免编译 **[Lumi](https://github.com/duxweb/lumi)** React 管理端（`4.8 MB`），无需前端构建链即可直接运行。
 2. **现代化 AI Agent 后台** — AI Agent 深度融合在管理后台中，内置受 RBAC 权限管控的 MCP 工具目录、UI 桥接与敏感操作审批流——后台的查询、筛选、表单与运维**全部都可以让 AI 帮你安全操作**。
@@ -47,7 +47,7 @@
 
 ```bash
 git clone https://github.com/duxweb/aula-starter.git && cd aula-starter
-go run . serve
+go run .
 ```
 
 浏览器访问 `http://localhost:8080`，通过可视化安装向导配置数据库与管理员账号后，即可体验 `/admin` 后台、`/api/admin/docs` 自动接口文档与内置 AI 助手。
@@ -104,7 +104,7 @@ npx skills add duxweb/aula
 npx -y @duxweb/lumi-check <page.json> --kind spec --json
 ```
 
-完整组件清单与 AI 协作流程见 [AI Agent Skills 使用指南](https://duxweb.github.io/aula/zh-cn/extending/skills/)。
+完整组件清单与 AI 协作流程见 [AI 辅助开发指南](https://duxweb.github.io/aula/zh-cn/advanced/ai-dev/)。
 
 ---
 
@@ -129,14 +129,12 @@ npx -y @duxweb/lumi-check <page.json> --kind spec --json
 
 完整双语文档站（基于 `@duxweb/vela`）：**[duxweb.github.io/aula/zh-cn/](https://duxweb.github.io/aula/zh-cn/)** · **[English Docs](https://duxweb.github.io/aula/)**。
 
-- [快速开始](https://duxweb.github.io/aula/zh-cn/guide/quick-start/) · [安装引导与数据库](https://duxweb.github.io/aula/zh-cn/guide/installation/) · [首页与 HTTP 约定](https://duxweb.github.io/aula/zh-cn/guide/http/)
-- [模块、权限与菜单](https://duxweb.github.io/aula/zh-cn/core/modules/)
-- [通用对外 API（`kit.API()`）与多域统计（`kit.Stats()`）](https://duxweb.github.io/aula/zh-cn/core/api-and-stats/)
-- [管理端 JSON 页面与 JS 扩展](https://duxweb.github.io/aula/zh-cn/core/admin-pages/) · [前端基础包与路径](https://duxweb.github.io/aula/zh-cn/core/frontend/)
-- [存储驱动与上传策略](https://duxweb.github.io/aula/zh-cn/core/storage/)
-- [签名插件与插件市场](https://duxweb.github.io/aula/zh-cn/extending/plugins/) · [AI、知识库与 MCP](https://duxweb.github.io/aula/zh-cn/extending/ai/) · [AI Agent Skills 规范](https://duxweb.github.io/aula/zh-cn/extending/skills/)
-- [官方模块（`aula-modules`）](https://duxweb.github.io/aula/zh-cn/ecosystem/modules/)
-- [性能基准与并发压测](https://duxweb.github.io/aula/zh-cn/performance/) · [本地开发与验证](https://duxweb.github.io/aula/zh-cn/reference/development/)
+- [快速开始](https://duxweb.github.io/aula/zh-cn/guide/quick-start/) · [首个 CRUD 模块](https://duxweb.github.io/aula/zh-cn/guide/first-module/) · [安装与部署](https://duxweb.github.io/aula/zh-cn/guide/deployment/)
+- [模块与生命周期](https://duxweb.github.io/aula/zh-cn/backend/modules/) · [数据模型与 ORM](https://duxweb.github.io/aula/zh-cn/backend/database/) · [后台接口与 CRUD](https://duxweb.github.io/aula/zh-cn/backend/admin-api/)
+- [权限与数据范围](https://duxweb.github.io/aula/zh-cn/backend/rbac-scope/) · [菜单、字典与看板](https://duxweb.github.io/aula/zh-cn/backend/admin-meta/) · [事件、任务与存储](https://duxweb.github.io/aula/zh-cn/backend/infra/)
+- [JSON 页面开发](https://duxweb.github.io/aula/zh-cn/ui/json-pages/) · [常用页面范式](https://duxweb.github.io/aula/zh-cn/ui/patterns/) · [JS 扩展与前端包](https://duxweb.github.io/aula/zh-cn/ui/js-extensions/)
+- [对外 API 与统计](https://duxweb.github.io/aula/zh-cn/advanced/api-stats/) · [签名插件开发](https://duxweb.github.io/aula/zh-cn/advanced/plugins/) · [AI 辅助开发](https://duxweb.github.io/aula/zh-cn/advanced/ai-dev/) · [后台 AI 与 MCP](https://duxweb.github.io/aula/zh-cn/advanced/ai-agent/)
+- [CLI 与测试验证](https://duxweb.github.io/aula/zh-cn/reference/cli-testing/) · [官方模块目录](https://duxweb.github.io/aula/zh-cn/reference/modules/) · [性能基准](https://duxweb.github.io/aula/zh-cn/performance/)
 
 ## 性能基准与长稳验证
 

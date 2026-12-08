@@ -1,0 +1,140 @@
+---
+title: Embedded AI Agent & MCP
+description: Register RBAC-enforced business tools with kit.RegisterTool, enforce human-in-the-loop approvals, add @mention providers, and integrate RAG & MCP.
+---
+
+Aula embeds an enterprise AI assistant and Streamable HTTP MCP server directly into your admin application (via the official `ai` and `knowledge` modules). Rather than building a separate chatbot backend, Go modules register typed tools, approval rules, and `@mention` context providers directly on `aula.Kit`—inheriting the signed-in administrator's RBAC permissions and audit trail automatically.
+
+## Registering Custom Business Tools
+
+Register typed tools in your module's `Register` hook using `kit.RegisterTool` (which writes into `kit.Tools()` and records `aula.ToolMeta`). Every tool declares its `Permission` and `Risk` (`tool.Read`, `tool.Write`, or `tool.Destructive`):
+
+```go
+package orders
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/ai/tool"
+)
+
+type RefundInput struct {
+	OrderID uint64 `json:"order_id" description:"Order ID to refund"`
+	Reason  string `json:"reason" description:"Refund reason shown in audit log"`
+}
+
+type RefundOutput struct {
+	Refunded bool   `json:"refunded"`
+	Status   string `json:"status"`
+}
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	return kit.RegisterTool(tool.Define[RefundInput, RefundOutput]{
+		Name:        "orders.refund",
+		Description: "Issue a refund for a paid order.",
+		Permission:  "orders.refund",
+		Risk:        tool.Write,
+		Handler: func(ctx context.Context, input RefundInput) (RefundOutput, error) {
+			// Business logic executes with the signed-in admin's auth context.
+			return RefundOutput{Refunded: true, Status: "refunded"}, nil
+		},
+	}, aula.ToolMeta{
+		Audience:        aula.ToolAudienceAdmin,
+		Group:           "orders",
+		Label:           "Refund order",
+		RequireApproval: true, // Always prompt for human confirmation even in auto mode.
+	})
+}
+```
+
+You can also expose existing CRUD routes as tools via `runa/ai/tool/crudtool` or rely on Aula's built-in admin API tools (`admin.api.list`, `admin.api.get`, `admin.api.write`, `admin.api.delete`), which dispatch through the real HTTP router so middleware, validation, and RBAC checks are never bypassed.
+
+## RBAC & Human-in-the-Loop Approvals
+
+Aula enforces security at both discovery and execution time:
+
+- **Dual permission checks**: Tools are filtered by the signed-in administrator's permissions when listed and re-checked before execution, with audit logs and token usage persisted server-side.
+- **Server-authoritative history**: Conversation history is persisted in Eino message format on the server; client-supplied history is never trusted.
+- **Approval policy (`kit.ToolRequiresApproval`)**:
+  - In **`ask`** mode, all `tool.Write` tools pause for explicit human approval.
+  - In **`auto`** mode, regular `tool.Write` tools run automatically **unless** `ToolMeta.RequireApproval: true` is set or the target route for `admin.api.write` requires approval.
+  - **`tool.Destructive`** tools (such as `admin.api.delete`) **always** require explicit human approval.
+
+```go
+// Check whether a pending tool call must wait for operator approval:
+if kit.ToolRequiresApproval(call.Name, call.Arguments) {
+	// Emit an Approval UI node and wait for the operator's decision.
+}
+```
+
+## Adding `@mention` Providers
+
+Let administrators `@`-reference live business records (users, orders, knowledge bases) inside the assistant composer by calling `kit.AddAssistantMention`:
+
+```go
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	return kit.AddAssistantMention(aula.AssistantMention{
+		Value:      "orders",
+		Label:      "Orders",
+		LabelKey:   "orders.mention.label",
+		Icon:       "shopping-bag",
+		Sort:       20,
+		Permission: "orders.list",
+		Source: &aula.AssistantMentionSource{
+			Resource:         "orders",
+			LabelField:       "order_no",
+			ValueField:       "id",
+			DescriptionField: "customer_name",
+			SearchField:      "keyword",
+			PageSize:         20,
+		},
+	})
+}
+```
+
+- `AddAssistantMention` subscribes to `aula.AssistantMentionsEvent` (`"aula.assistant.mentions"`), so both in-process modules and out-of-process plugins contribute tabs through the same contract.
+- Tabs are automatically hidden if the signed-in admin lacks `Permission`, and selected records arrive in chat context as `<value>:<recordId>`.
+
+## RAG Knowledge Base & MCP Server
+
+### Knowledge Base (`knowledge` Module)
+
+- **Model & Vector Drivers**: Supports OpenAI-compatible, Anthropic, and Gemini chat/embedding protocols via Eino (`ai.model.drivers`). The default `database` vector driver uses **PostgreSQL `pgvector` (HNSW)** or **SQLite / MySQL** (BLOB + Go cosine similarity).
+- **Document Ingestion**: Upload cap is **20 MiB**. Plain text, Markdown, and Office Open XML work out of the box; PDF (`pdftotext`) and image OCR (`tesseract`) are pre-installed in the official Starter Dockerfile.
+- **Unified Search Tool**: `knowledge.search` is registered as a permission-checked read-only tool available to both the admin assistant and MCP clients.
+
+### Streamable HTTP MCP (`/api/mcp/ai`)
+
+Create MCP tokens from the admin **AI** menu:
+
+- Plaintext tokens are **shown once** and stored hashed, bound to the creating administrator.
+- Tokens expose authorized **read-only tools** by default. Enabling `allow_write` exposes standard write tools (gated by MCP client confirmation); **destructive tools are never exposed via MCP**.
+- Every MCP request re-validates permissions, revocation status, and expiration, and writes to the admin audit log.
+
+## Key API Reference
+
+| Symbol / Endpoint | Purpose |
+| :--- | :--- |
+| `kit.Tools()` | Returns the shared `*tool.Registry` |
+| `kit.RegisterTool(def, meta...)` | Registers a typed tool with `aula.ToolMeta` (`Audience`, `Group`, `Label`, `RequireApproval`) |
+| `kit.ToolRequiresApproval(name, args)` | Evaluates whether a tool call (including `admin.api.write` target routes) requires approval |
+| `kit.AddAssistantMention(m)` | Registers a server-searched (`Source`) or static (`Options`) `@mention` tab |
+| `kit.CollectAssistantMentions(ctx, can)` | Collects, permission-filters, deduplicates, and sorts all module `@mention` tabs |
+| `admin.api.{list,get,write,delete}` | Built-in RBAC-enforced back-office API tools |
+| `knowledge.search` | Built-in read-only RAG retrieval tool for Assistant & MCP |
+| `POST /api/mcp/ai` | Streamable HTTP MCP endpoint authenticated by admin-bound MCP tokens |
+
+## Common Pitfalls & Verification
+
+- **Credential key persistence**: Back up `config/ai.key` (or set `AULA_AI_ENCRYPTION_KEY` identically across replicas) so encrypted provider API keys remain readable after restarts.
+- **Missing `pgvector` extension**: On PostgreSQL, ensure `CREATE EXTENSION vector;` is enabled before creating a database-backed knowledge base.
+- **Zero-key local testing**: Unit and integration tests use HTTP model stubs—no paid provider API keys are required in CI.
+
+Verify tool registration, approval matching, and `@mention` collection:
+
+```sh
+go test -race -run 'TestAdminAPI|TestAssistantMention|TestTool' ./...
+```
+
+Related guides: [AI-Assisted Development](/aula/advanced/ai-dev/), [Official Modules](/aula/reference/modules/), [Process Plugins](/aula/advanced/plugins/).

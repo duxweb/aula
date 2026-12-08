@@ -1,31 +1,31 @@
 ---
 title: Aula
-description: 开箱即用的现代化 AI Agent 模块化 Go 管理平台，整合高性能 Runa + Oro 与免编译 Lumi JSON 前端框架。
+description: AI 驱动的 Go 后台开发框架，基于高性能 Runa + Oro 底座与免编译 Lumi JSON 前端。
 template: splash
 prev: false
 next: false
 hero:
-  title: 开箱即用的现代化 AI Agent 管理平台
-  tagline: "集成标准化后台、高性能 Runa + Oro Go 底座与免编译 Lumi JSON 前端——路由自动生成文档、AI 深度融合操作后台，还能装上 Skills 让 AI 帮你开发。"
+  title: AI 驱动的 Go 后台开发框架
+  tagline: "基于高性能 Runa + Oro Go 底座与免编译 Lumi JSON 前端——单二进制交付、写完 Go 路由自动生成文档与权限，装上官方 Skills 让 AI 稳定帮你开发业务后台。"
   actions:
     - text: 快速开始
       link: guide/quick-start/
       variant: primary
+    - text: 首个 CRUD 模块
+      link: guide/first-module/
+      variant: minimal
     - text: 在线演示
       link: https://duxweb.github.io/lumi/demo/
       variant: minimal
       attrs:
         target: _blank
         rel: noopener noreferrer
-    - text: GitHub
-      link: https://github.com/duxweb/aula
-      variant: minimal
 home:
   eyebrow: Aula
   badge: Go 1.27+
   pills:
-    - 开箱即用
-    - AI Agent 后台
+    - Go 单二进制
+    - 139k RPS 高性能
     - JSON 免编译
     - AI Skills 开发
 ---
@@ -35,39 +35,39 @@ home:
 <section class="aula-sec aula-sec--flush">
   <div class="aula-sec__head">
     <span class="aula-eyebrow">核心特点</span>
-    <h2>为现代化后台而生的六大能力</h2>
-    <p>省去前后端胶水代码与前端构建链，让团队和 AI 都能直接聚焦业务本身</p>
+    <h2>为什么用 Aula 开发 Go 管理后台</h2>
+    <p>对标现代全栈 Admin 框架，去掉前后端胶水代码与 Node 构建链，让团队和 AI 都能直接聚焦业务开发</p>
   </div>
   <div class="aula-grid6">
     <div class="aula-cell">
       <span class="aula-cell__num">01</span>
-      <h3>开箱即用 · 全栈整合</h3>
-      <p>集成标准化管理后台与高性能 Runa 微内核、Oro 泛型 ORM 及免编译 Lumi React 前端，单二进制启动即可交付。</p>
+      <h3>单二进制 · 139k RPS 底座</h3>
+      <p>整合高性能 Runa 微内核、Oro 泛型 ORM 与内嵌 Lumi 前端，无需 Node 构建即可单文件编译交付。</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">02</span>
-      <h3>现代化 AI Agent 后台</h3>
-      <p>AI Agent 深度融合在后台界面中，内置 RBAC 管控的 MCP 工具与审批流，后台所有查询与操作都能交给 AI 帮你完成。</p>
+      <h3>泛型 CRUD · 路由即文档与权限</h3>
+      <p>用 TypedList / TypedPost 等泛型接口写一次 Go 路由，自动派生 OpenAPI 3.1 文档、RBAC 权限树与对外 API 授权树。</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">03</span>
-      <h3>路由文档自动化</h3>
-      <p>写好 Go 路由即自动生成 OpenAPI 3.1 交互文档、后台 RBAC 权限树与对外 API 路由授权树，一份代码告别文档漂移。</p>
+      <h3>JSON 写页面 · 免编译不漂移</h3>
+      <p>声明式 JSON 编排后台界面，零前端构建；受 Lumi 141 组件 Schema 约束，AI 生成界面统一不漂移、大幅省 Token，复杂交互按需扩展 JS。</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">04</span>
-      <h3>JSON 写页面 · 无需编译</h3>
-      <p>声明式 JSON 编排页面，零前端编译构建；受标准化 Lumi 组件 Schema 约束，AI 生成界面统一不漂移、大幅节省开发 Token，复杂交互按需扩展 JS。</p>
+      <h3>AI 辅助开发 · 官方 Skills 闭环</h3>
+      <p>一键安装官方全栈 Skills，让 AI 按规范端到端生成模型、接口与 JSON 页面，并自动通过 lumi-check 与 aulatest 校验。</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">05</span>
-      <h3>高内聚模块化架构</h3>
-      <p>按依赖拓扑排序的 Go 业务模块自包含路由、菜单、权限与多语言，并支持 Ed25519 签名隔离进程插件。</p>
+      <h3>高内聚模块 · 签名插件隔离</h3>
+      <p>aula gen module 秒级生成业务模块，按依赖拓扑自动启动，并支持 Ed25519 签名校验的隔离进程 gRPC 插件。</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">06</span>
-      <h3>AI 帮你开发 · 官方 Skills</h3>
-      <p>一键装入全栈 Agent Skills，让 AI 按规范生成模型、接口与 JSON 页面，并自动通过 lumi-check 与 aulatest 校验。</p>
+      <h3>原生 AI Agent · 直连 MCP</h3>
+      <p>一行 kit.Tools() 将业务接口暴露给后台内置 AI Agent，配合 RBAC 权限与审批流，让 AI 安全执行日常后台操作。</p>
     </div>
   </div>
 </section>
@@ -83,8 +83,8 @@ home:
       <h3>快速开始（零前端编译）</h3>
       <p class="aula-card__sub">启动后访问 http://localhost:8080 完成可视化安装向导</p>
       <div class="aula-cmd">
-        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run . serve</code>
-        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run . serve" aria-label="复制">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run .</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run ." aria-label="复制">
           <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
           <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
@@ -136,11 +136,11 @@ home:
 </section>
 
 <div class="aula-cta">
-  <h2>开始使用 Aula</h2>
-  <p>先跑通快速开始，按需接入官方模块与 AI Skills；性能压测与长稳数据见独立性能指南</p>
+  <h2>开始用 Aula 开发你的后台</h2>
+  <p>从 10 分钟首个 CRUD 模块实战起步，按需接入官方模块与 AI Skills；压测数据见独立性能基准</p>
   <div class="aula-cta__row">
-    <a class="aula-btn aula-btn--primary" href="guide/quick-start/">快速开始 <span aria-hidden="true">→</span></a>
-    <a class="aula-btn aula-btn--ghost" href="extending/skills/">Skills 指南</a>
+    <a class="aula-btn aula-btn--primary" href="guide/first-module/">首个 CRUD 模块 <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="advanced/ai-dev/">AI 辅助开发</a>
     <a class="aula-btn aula-btn--ghost" href="performance/">性能基准</a>
   </div>
 </div>
@@ -148,13 +148,13 @@ home:
 <footer class="dux-footer not-content">
   <div class="dux-footer__brand">
     <span class="dux-footer__logo">Aula</span>
-    <span class="dux-footer__tagline">开箱即用的现代化 AI Agent 管理平台</span>
+    <span class="dux-footer__tagline">AI 驱动的 Go 后台开发框架</span>
   </div>
   <div class="dux-footer__meta">
     <nav class="dux-footer__nav" aria-label="Footer">
-      <a href="guide/quick-start/">指南</a>
-      <a href="ecosystem/modules/">模块</a>
-      <a href="performance/">性能</a>
+      <a href="guide/quick-start/">快速上手</a>
+      <a href="reference/modules/">官方模块</a>
+      <a href="performance/">性能基准</a>
       <a href="https://github.com/duxweb/aula">GitHub</a>
     </nav>
     <p class="dux-footer__copy">© 2026 Aula · MIT License</p>

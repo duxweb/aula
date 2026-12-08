@@ -1,0 +1,122 @@
+---
+title: 签名进程插件
+description: 使用 pluginsdk、PluggableModule 与 Ed25519 签名构建、校验并运行进程级隔离的 Aula gRPC 插件。
+---
+
+Aula 允许你用**同一份 Go 模块源码**既可编译进主程序运行，也可打包为独立进程隔离、带 Ed25519 签名的 gRPC 插件。进程插件基于 `hashicorp/go-plugin` 运行在独立子进程中，同时通过双向宿主桥接共享配置、存储盘、缓存池、RBAC 权限、AI 工具与事件总线。
+
+## 声明可插拔与启动服务
+
+模块在打包前必须显式实现 `aula.PluggableModule`（`Pluggable() bool` 返回 `true`）。构建时生成的插件入口会将你的模块交给 `pluginsdk.Serve`：
+
+```go
+package shop
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+)
+
+type Module struct{}
+
+func (Module) Name() string    { return "shop" }
+func (Module) Pluggable() bool { return true }
+
+func (Module) Register(_ context.Context, kit *aula.Kit) error {
+	// 与源码模块完全一致地注册路由、权限、菜单、工具与事件。
+	return nil
+}
+```
+
+`aula plugin build` 打包时会自动编译独立二进制，其入口调用：
+
+```go
+package main
+
+import (
+	"example.com/myapp/app/shop"
+	"github.com/duxweb/aula/pluginsdk"
+)
+
+func main() {
+	pluginsdk.Serve(shop.Module{})
+}
+```
+
+## 密钥生成与插件打包
+
+在项目根目录生成 Ed25519 签名密钥对并构建签名插件归档（`.tar.gz`）：
+
+```sh
+# 1. 生成私钥（.aula/signing.key）与公钥（.aula/signing.key.pub.json）
+aula plugin keygen --out .aula/signing.key
+
+# 2. 编译独立二进制、签名清单并打包
+aula plugin build ./app/shop --version v0.1.0 --key .aula/signing.key
+
+# 交叉编译目标平台产物
+aula plugin build ./app/shop --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+```
+
+- 相对路径形式的 `--key` 与 `--out` 均以项目根目录为基准。
+- 已存在的私钥和插件归档不会被覆盖。
+- 严禁提交或泄露私钥；对外仅分发生成的 `.pub.json` 公钥文件。
+
+## 宿主信任与运行时契约
+
+将受信任公钥复制到 `config/plugin-keys.json`，或通过环境变量 `AULA_PLUGIN_KEYS` 指定密钥文件路径（映射密钥 ID 到 Base64 编码的 Ed25519 公钥）。开发者本地密钥**不会**被宿主自动信任。
+
+```json
+{
+  "dev-key-1": "<base64-encoded-ed25519-public-key>"
+}
+```
+
+### 运行时能力与限制
+
+| 维度 | 契约说明 |
+| :--- | :--- |
+| **数据库要求** | 进程插件要求 **MySQL** 或 **PostgreSQL**（SQLite 仅限源码模块）。每个子进程默认开启 **5 个连接池连接**，部署时需预留数据库总连接配额。 |
+| **HTTP 传输** | 路由经由私有 Unix Socket 代理（Windows 下使用经认证回环端口），完整流式透传上传、下载与 SSE 响应，不全量缓冲。 |
+| **路由隔离** | 管理端路由沿用宿主认证与 RBAC；公开路由限定在模块自身的 `/api/<name>/` 或 `/<name>/` 前缀下。 |
+| **双向宿主桥接** | 配置、命名存储盘（单次桥接文件操作上限 **20 MiB**）、缓存池、日志、权限、AI 工具与可序列化事件均经双向 gRPC 通信。 |
+| **队列监听器** | 使用队列化事件监听器需要外部调度器并配置 `PluginConfig.ExternalQueue = true`。 |
+| **可执行驱动** | 自定义 AI 模型、向量库与文档解析器驱动集合需以源码模块集成。 |
+
+### 安全升级、回滚与崩溃恢复
+
+在后台 **插件（Plugins）** 页面（或通过 `AULA_MODULE_MARKET` 配置的市场源）管理生命周期：
+
+- **原地升级**：上传同名签名包时，宿主会依次校验文件摘要、Ed25519 签名元数据、目标平台、协议版本、Aula 版本兼容性与依赖项。
+- **在线 Schema 校验**：Schema 检查在临时子进程中执行，同时线上旧版本保持服务；检测到不安全表结构变更时直接拒绝升级。
+- **启动失败自动回滚**：新版本启动异常时，宿主自动恢复至上一个插件包及其启用状态。
+- **崩溃恢复与卸载**：子进程崩溃会自动清理运行时注册项，点击**启用**或**重启**即可拉起；卸载插件保留业务数据表。
+- **界面热刷新**：菜单与 Lumi JSON 路由无需刷新浏览器即可生效；若涉及 `ext/index.js` 变更，界面会提示用户重载。
+
+## 核心 CLI 与接口速查表
+
+| 符号 / 命令 | 用途 |
+| :--- | :--- |
+| `aula.PluggableModule` | 模块声明可打包为进程插件的接口（`Pluggable() bool`） |
+| `pluginsdk.Serve(module)` | 启动带版本握手的 Aula gRPC 插件服务（默认 `32 MiB` 消息上限） |
+| `aula plugin keygen --out <path>` | 生成 Ed25519 私钥与配套 `.pub.json` 公钥 |
+| `aula plugin build <dir> --version <v> --key <path>` | 探测 `Pluggable()`、编译二进制、签名清单并生成 `.tar.gz` |
+| `AULA_PLUGIN_KEYS` / `config/plugin-keys.json` | 宿主加载的受信任 Ed25519 公钥映射表 |
+| `AULA_MODULE_MARKET` | 本地 JSON 文件路径或 HTTP(S) 市场索引地址 |
+
+## 常见陷阱与验证命令
+
+- **默认拒绝未签名插件**：本地开发仅允许在同时设置 `AULA_DEV=true` 时开启 `AULA_ALLOW_UNSIGNED_PLUGINS=true`。
+- **信任边界**：安装插件代表信任其可执行代码（子进程将获得数据库连接凭据）；宿主会强制覆写客户端传入的认证与上下文头为服务端核验值。
+- **遗漏 `Pluggable() bool`**：未实现该接口或返回 `false` 时，`aula plugin build` 会立即报错终止。
+
+验证插件打包、桥接委托以及 PostgreSQL 端到端启动：
+
+```sh
+go test -race ./plugin/... ./pluginsdk/...
+# 可选：使用 PostgreSQL 测试库端到端编译并拉起签名进程插件
+AULA_TEST_POSTGRES_DSN="postgres://..." go test -race ./...
+```
+
+相关文档：[CLI 与测试参考](/aula/zh-cn/reference/cli-testing/)、[官方模块目录](/aula/zh-cn/reference/modules/)、[部署指南](/aula/zh-cn/guide/deployment/)。

@@ -1,0 +1,162 @@
+---
+title: 基础设施能力
+description: 在 Aula 中使用事件总线、事务提交事件、定时任务、异步队列、缓存池、分布式锁与文件存储。
+---
+
+Aula 将 Runa 的共享基础设施注册表统一挂载在 `*aula.Kit` 上，内置模块与独立插件共享同一套事件、定时任务、异步队列、缓存、分布式锁与对象存储契约，无需耦合具体底层驱动。
+
+## 事件总线与事务提交事件
+
+使用 `kit.Events()` 进行跨模块强类型发布订阅。普通通知监听器默认开启异常隔离（`event.Isolate()`），单个订阅者报错不会中断其他监听器。若副作用必须等待数据库事务提交后才触发，请使用 `EmitOnCommitContext`：
+
+```go
+package event
+
+import (
+	"context"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/event"
+)
+
+type OrderPaid struct {
+	OrderID    uint64 `json:"order_id"`
+	TotalCents int64  `json:"total_cents"`
+}
+
+func Register(kit *aula.Kit) {
+	kit.Events().On("shop.order.paid", func(ctx context.Context, e *event.EventOf[OrderPaid]) error {
+		kit.Logger().InfoContext(ctx, "order paid", "order_id", e.Payload.OrderID)
+		return nil
+	}, event.ListenerName("shop.notify_paid"))
+}
+
+// 立即发布：
+// _ = kit.Events().Emit(ctx, "shop.order.paid", OrderPaid{OrderID: 1, TotalCents: 4900})
+
+// 事务提交后发布（tx 实现 aula.CommitRegistrar）：
+// _ = kit.Events().EmitOnCommitContext(ctx, tx, "shop.order.paid", OrderPaid{OrderID: 1, TotalCents: 4900})
+```
+
+跨模块同步请求/响应调用可通过 `aula.RequestOf[In, Out](name)` 声明契约，并使用 `aula.Request(ctx, kit, contract, input)` 发起。
+
+## 定时任务与异步队列
+
+通过 `kit.AddScheduledTask` 注册可调度任务，通过 `kit.AddQueueWorker` 与 `kit.AddQueue` 注册异步队列与 Worker 组。两者均接入 Runa 的 `kit.Tasks()` / `kit.Queues()`，并自动向后台管理界面和插件宿主暴露元数据：
+
+```go
+// 1. 注册 Worker 组与命名队列
+if err := kit.AddQueueWorker(aula.WorkerDefinition{
+	Name:        "shop",
+	Label:       "Shop Worker",
+	LabelKey:    "shop.queue.worker",
+	Concurrency: 4,
+}); err != nil {
+	return err
+}
+if err := kit.AddQueue(aula.QueueDefinition{
+	Name:           "shop",
+	Label:          "Shop Jobs",
+	LabelKey:       "shop.queue.name",
+	Workers:        []string{"shop"},
+	Retry:          3,
+	TimeoutSec:     120,
+	RetentionHours: 24,
+}); err != nil {
+	return err
+}
+
+// 2. 注册可调度任务（支持 Cron、直接触发或入队异步执行）
+if err := kit.AddScheduledTask(aula.ScheduledTask{
+	Key:          "shop.order.reconcile",
+	Label:        "Reconcile Orders",
+	LabelKey:     "shop.task.reconcile",
+	DefaultCron:  "0 * * * *",
+	DefaultQueue: "shop",
+	Params: []aula.ScheduledTaskParam{
+		{Name: "days", Label: "Lookback Days", Default: "7"},
+	},
+}, func(ctx context.Context, params map[string]any) error {
+	return svc.Reconcile(ctx, params)
+}); err != nil {
+	return err
+}
+```
+
+可通过 `kit.Host(queue.NewUnit(kit.Queues(), "shop"))` 将 Worker 作为 Runa 后台单元随服务启动；模块托管的定时计划可通过 `kit.UpsertScheduledJob(ctx, job)` 与 `kit.DeleteScheduledJob(ctx, key)` 动态维护。
+
+## 缓存与分布式锁
+
+Aula 提供两层缓存能力以及共享分布式锁：
+- **命名共享缓存池（`kit.Cache()`）**：由 Runa 缓存注册表提供（支持内存或 Redis 驱动），跨模块与插件共享。
+- **进程内泛型 TTL 缓存（`aula.NewCache[K, V]`）**：有界容量内存缓存，内置按 key 的 singleflight 防击穿加载（`GetOrLoad`）。
+- **分布式锁（`kit.Locker()`）**：`lock.Locker`，供 Schema 同步与业务临界区互斥使用。
+
+```go
+// 命名共享缓存池（内存或 Redis）
+pool, err := kit.Cache().Of[string]("default")
+if err == nil {
+	_ = pool.Set(ctx, "shop:banner", "summer-sale", 10*time.Minute)
+	val, found, _ := pool.Get(ctx, "shop:banner")
+	_ = val
+	_ = found
+}
+
+// 带 singleflight 防击穿的进程内有界缓存
+local := aula.NewCache[uint64, string](512, 5*time.Minute)
+name, err := local.GetOrLoad(ctx, 42, func(ctx context.Context) (string, error) {
+	return svc.LoadName(ctx, 42)
+})
+
+// 分布式互斥锁
+err = kit.Locker().With(ctx, "shop:reconcile", func(ctx context.Context) error {
+	return svc.Reconcile(ctx, nil)
+})
+```
+
+## 文件存储与上传策略
+
+通过 `kit.Storage()`（Runa `*storage.Registry`，支持 `local` 与 `s3` 驱动）读写命名存储盘：
+
+```go
+disk, err := kit.Storage().Of("public")
+if err != nil {
+	return err
+}
+if err := disk.Put(ctx, "exports/orders.csv", bytes.NewReader(csvBytes)); err != nil {
+	return err
+}
+```
+
+安装 `system` 模块后，管理员可在 **系统 → 上传设置** 中配置多套 `local` / `s3` 存储与全局上传策略（默认存储盘、后端中转上传或浏览器直传 S3、单文件上限 `1–100 MiB`、允许扩展名）。Lumi 原生上传采用 15 分钟有效期签名票据协议：
+
+1. `POST /api/admin/upload/sign`（权限 `system.upload.sign`）校验文件名、扩展名、MIME 类型与大小，签发后端受限 PUT 地址或 S3 预签名直传地址（`Disk.SignPut`）。
+2. 浏览器直接向签名地址上传字节流，全程不向前端暴露存储凭证。
+3. `POST /api/admin/upload/complete`（权限 `system.upload.complete`）校验票据、文件大小、类型与 S3 ETag，将对象发布至 `uploads/` 前缀并返回 `{ data: { url, name, size, type } }`。
+
+## 核心 API 速查
+
+| 访问器 / 辅助函数 | 用途说明 |
+| :--- | :--- |
+| `kit.Events().On[T]` / `Emit[T]` / `EmitOnCommitContext[T]` | 强类型事件发布订阅与事务提交后触发 |
+| `kit.Tasks()` / `kit.AddScheduledTask(spec, handler)` | 注册可供 Cron、后台界面与插件调度的任务 |
+| `kit.UpsertScheduledJob` / `kit.DeleteScheduledJob` | 动态同步模块托管的定时任务计划 |
+| `kit.Queues()` / `kit.AddQueueWorker` / `kit.AddQueue` | 声明异步 Worker 组及重试/超时/保留策略 |
+| `kit.Cache().Of[V](pool)` / `aula.NewCache[K, V]` | 共享命名缓存池与进程内 singleflight TTL 缓存 |
+| `kit.Locker().With(ctx, key, fn)` | 在分布式锁保护下执行临界区回调 |
+| `kit.Storage().Of(disk)` | 读写命名 `local` 或 `s3` 对象存储盘 |
+
+## 常见误区与验证
+
+- **定时任务的错误透传**：`aula.ScheduleExecuteEventPrefix` 前缀下的监听器会自动关闭异常隔离（`event.Isolate(false)`），确保调度器与队列 Worker 能准确记录失败状态。
+- **S3 浏览器直传 CORS**：开启直传需为存储桶配置允许后台域名发起 `PUT` 请求并暴露 `ETag` 响应头的 CORS 规则，建议对 `pending/` 前缀配置 1 天生命周期规则清理未完成暂存对象。
+- **排查事件监听器**：使用内置命令检查已注册的监听器与请求处理器优先级。
+
+运行事件检查与全量测试：
+
+```sh
+go run . event:list
+go test -race -count=1 ./...
+```
+
+下一步：[JSON 声明式页面](/aula/zh-cn/ui/json-pages/) 或 [对外 API 与统计引擎](/aula/zh-cn/advanced/api-stats/)。

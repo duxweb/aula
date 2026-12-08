@@ -1,0 +1,171 @@
+---
+title: Database & Oro ORM
+description: Define portable Oro models, run Go 1.27 generic queries and transactions, register seeds and upgrades, and enable built-in database extensions in Aula.
+---
+
+Aula uses **Oro** (`github.com/duxweb/oro`), a zero-codegen Go 1.27+ generic ORM that runs identically across **SQLite**, **MySQL**, and **PostgreSQL**. Modules declare models, one-time seeds, and versioned data upgrades through `*aula.Kit`, and Aula orchestrates safe schema synchronization under a distributed lock.
+
+## Model Definition & Registration
+
+Embed `oro.Model` (which provides `ID`, `CreatedAt`, and `UpdatedAt`) and implement `Define(s *oro.SchemaBuilder)` to declare table names, column types, indexes, and hidden fields:
+
+```go
+package model
+
+import (
+	"time"
+
+	"github.com/duxweb/oro"
+)
+
+type Order struct {
+	oro.Model
+	OrderNo      string
+	CustomerName string
+	Status       string
+	TotalCents   int64
+	DepartmentID uint64
+	OwnerID      uint64
+	SecretNote   string
+	DeletedAt    *time.Time // populated automatically when softdelete extension is enabled
+}
+
+func (Order) Define(s *oro.SchemaBuilder) {
+	s.Table("shop_orders")
+	s.Field("OrderNo").String().Size(64).Unique()
+	s.Field("CustomerName").String().Size(128)
+	s.Field("Status").String().Size(32).Default("pending").Index()
+	s.Field("TotalCents").BigInt().Default(0)
+	s.Field("DepartmentID").BigInt().Unsigned().Default(0).Index()
+	s.Field("OwnerID").BigInt().Unsigned().Default(0).Index()
+	s.Field("SecretNote").Text().Hidden()
+}
+```
+
+Register models, one-time seeds, and incremental upgrades in `Module.Register`:
+
+```go
+if err := kit.Models(model.Order{}); err != nil {
+	return err
+}
+if err := kit.Seed(func(ctx context.Context, db *oro.DB) error {
+	count, err := db.Use[model.Order]().Count(ctx)
+	if err != nil || count > 0 {
+		return err
+	}
+	_, err = db.Use[model.Order]().Create(ctx, &model.Order{
+		OrderNo:      "ORD-1001",
+		CustomerName: "Ada Lovelace",
+		Status:       "paid",
+		TotalCents:   4900,
+	})
+	return err
+}); err != nil {
+	return err
+}
+if err := kit.Upgrade("202601_backfill_status", func(ctx context.Context, db *oro.DB) error {
+	_, err := db.Use[model.Order]().Where("Status", "").Update(ctx, oro.Map{"Status": "pending"})
+	return err
+}); err != nil {
+	return err
+}
+```
+
+## Generic Queries & Transactions
+
+Access `*oro.DB` via `kit.DB()`. Oro provides three entry points:
+- `db.Use[T]()` — model-typed queries using **Go struct field names** (`"OrderNo"`, `"CreatedAt"`).
+- `db.Table("shop_orders")` — untyped queries using **database column names**.
+- `db.Raw(sql, args...)` — raw SQL escape hatch.
+
+```go
+package service
+
+import (
+	"context"
+
+	"github.com/duxweb/oro"
+	"shop/internal/model"
+)
+
+type OrderService struct {
+	db *oro.DB
+}
+
+func NewOrderService(db *oro.DB) *OrderService {
+	return &OrderService{db: db}
+}
+
+func (s *OrderService) List(ctx context.Context, status string, page, perPage int) (*oro.PaginateResult[model.Order], error) {
+	q := s.db.Use[model.Order]()
+	if status != "" {
+		q = q.Where(oro.Field("Status").Eq(status))
+	}
+	return q.OrderByDesc("ID").Paginate(ctx, page, perPage)
+}
+
+func (s *OrderService) MarkPaid(ctx context.Context, id uint64) error {
+	return s.db.TransactionContext(ctx, func(txCtx context.Context) error {
+		// Explicit oro.Map updates prevent accidental zero-value overwrites.
+		_, err := s.db.Use[model.Order]().
+			Where("ID", id).
+			Update(txCtx, oro.Map{"Status": "paid"})
+		return err
+	})
+}
+
+func (s *OrderService) Remove(ctx context.Context, id uint64) error {
+	_, err := s.db.Use[model.Order]().Where("ID", id).Delete(ctx)
+	return err
+}
+```
+
+### Built-in Database Extensions
+
+Implement `aula.ModuleDatabaseExtensions` to opt into Oro extensions before Setup opens the database:
+
+```go
+func (m *Module) DatabaseExtensions() []setup.DatabaseExtension {
+	return []setup.DatabaseExtension{
+		{Name: "softdelete"},
+		{Name: "audit", Config: map[string]any{"log_model": true}},
+		{Name: "translation", Config: map[string]any{
+			"default_locale":  "en-US",
+			"fallback_locale": "en-US",
+			"fields":          []string{"Title", "Summary"},
+		}},
+	}
+}
+```
+
+## Key API & Options
+
+| API / Pattern | Behavior |
+| :--- | :--- |
+| `db.Use[T]().Create(ctx, &row)` | Inserts a record and returns the populated model |
+| `db.Use[T]().Where(...).First(ctx)` / `.Get(ctx)` | Fetches one record or a typed slice `[]T` |
+| `db.Use[T]().Where(...).Update(ctx, oro.Map{...})` | Explicit column updates (never guesses struct zero values) |
+| `db.Use[T]().Where(...).Delete(ctx)` | Hard deletes, or soft deletes when `softdelete` extension is active |
+| `Paginate(ctx, page, perPage)` | Standard offset pagination with total count |
+| `SimplePaginate(ctx, page, perPage)` | Skips `COUNT(*)` (`LIMIT+1` probe) for high-throughput lists |
+| `CursorPaginate(ctx, cursor, size)` | O(1) keyset pagination for deep lists and exports |
+| `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batch)` | Go `iter.Seq2` streaming with bounded memory |
+| `db.TransactionContext(ctx, fn)` | Context-propagated transactions with automatic nested `SAVEPOINT`s |
+| `kit.Models(...)` / `kit.Seed(...)` / `kit.Upgrade(id, fn)` | Tracks execution per module in `aula_module_versions` |
+
+## Pitfalls & Verification
+
+- **Unsafe schema changes are blocked by default**: `app.Sync(ctx)` runs `SyncPlan` first and refuses destructive changes (`oro.SchemaUnsafeChange`) such as dropping columns or narrowing types. Inspect changes before deploying with `go run . db:sync --plan`.
+- **SQLite WAL files in preview mode**: `db:sync --plan` rejects an uncheckpointed SQLite WAL/journal file to avoid planning against stale schema state.
+- **Portability across SQLite / MySQL / PostgreSQL**: Always use `oro.Field(...)` and `oro.Time(...)` helpers instead of dialect-specific SQL date functions. Calendar helpers compile to index-friendly half-open ranges (`>= start AND < end`) in UTC.
+- **Hidden columns**: Mark secrets `.Hidden()` in `Define` so standard queries omit them; opt in explicitly via `SelectHidden(...)` only when needed.
+
+Preview and apply schema changes locally:
+
+```sh
+go run . db:sync --plan
+go run . db:sync
+go test -race -count=1 ./...
+```
+
+Next: [Admin API & OpenAPI](/aula/backend/admin-api/) or [RBAC & Data Scope](/aula/backend/rbac-scope/).

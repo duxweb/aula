@@ -1,0 +1,160 @@
+---
+title: 部署与 HTTP 规范
+description: 了解可视化首次安装向导、HTTP 路由与中间件约定、单二进制生产构建、Docker 容器部署与 Nginx 反向代理配置。
+---
+
+Aula 以内嵌 Lumi Admin 界面的单一 Go 二进制文件交付，并自带可视化首次安装向导。本文涵盖数据库初始化、HTTP 约定、生产构建、容器化部署与反向代理配置。
+
+## 首次安装向导
+
+启用 `aula.WithSetup(aula.SetupConfig{Root: root})` 且 `storage/install.lock` 尚不存在时，Aula 会开放 `/install` 向导用于配置数据库与初始管理员账号。
+
+### 数据库自动准备
+
+在写入 `config/database.toml` 之前，安装器会调用 `aula.PrepareDatabase` 校验连接：
+
+- **SQLite**：自动创建项目本地数据库文件（如 `storage/aula.db`）。
+- **MySQL 8+**：当服务端明确返回目标库不存在时，在不指定库名的情况下执行带 `utf8mb4` 字符集的 `CREATE DATABASE IF NOT EXISTS`，随后重测目标 DSN。
+- **PostgreSQL 15+**：连接 `postgres` 维护库（失败时回退 `template1`），在事务外创建带引号的数据库，并重测目标 DSN。
+
+> 认证失败或网络异常绝不会触发建库。正常启动与 `go run . db:sync` 使用 `aula.OpenDatabase`，不会自动创建缺失数据库。
+
+## HTTP 路由与中间件
+
+### 三大路由组
+
+Aula 在 `aula.Kit` 上划分三个正交路由组：
+
+| 路由组 / 路径 | 访问策略 | 典型用途 |
+| :--- | :--- | :--- |
+| `kit.Web()`（`/`） | 默认公开 | SSR 页面、欢迎页回退、`/install` |
+| `/admin` | 内嵌 Lumi SPA | 后台管理界面外壳与模块静态资源 |
+| `kit.Admin()`（`/api/admin/*`） | 管理员认证 + RBAC | 后台 CRUD 接口与 `/api/admin/docs` |
+| `kit.API()`（`/api/*`） | HMAC-SHA256 签名 + RPM 限流 | Web、小程序、App 与服务端开放接口 |
+
+### 欢迎页与自定义首页
+
+`HTTPServer()` 与 `Frontend()` 会在 `/` 启用默认欢迎页。该路由是精确根路径回退，任意模块在 `kit.Web()` 注册 `/{$}` 时会自动接管首页：
+
+```go
+kit.Web().Get("/{$}", func(ctx *route.Context) error {
+	return ctx.HTML("<h1>My Site</h1>")
+}).Name("site.home").SkipDoc().SkipAuth().SkipPermission()
+```
+
+### 默认中间件与协商
+
+`app.AccessLog(true)`（结构化访问日志）与 `app.RequestID(true)`（`X-Request-Id` 透传）默认开启，可在 `aula.App` 上按需开关：
+
+```go
+app := aula.New().
+	AccessLog(true).
+	RequestID(true).
+	HTTPServer(":8080")
+```
+
+Runa 的 `ctx.Negotiate` 遵循 HTTP `Accept` 头部并附加 `Vary: Accept`：欢迎页对浏览器返回 HTML、对 `Accept: application/json` 返回 JSON；错误响应按 `Accept` 协商（默认 JSON）；显式 `ctx.JSON(...)` 始终返回 JSON。
+
+## 单二进制生产构建
+
+编译静态链接的 Linux 二进制文件（已包含内嵌 Lumi Admin）：
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -ldflags="-s -w" -o dist/aula .
+```
+
+在严格生产环境中，可先显式同步表结构再启动服务（或保持 `AutoSync(true)` 启动自动同步）：
+
+```bash
+./dist/aula db:sync
+AULA_ADDR=:8080 AULA_ROOT=/app ./dist/aula serve
+```
+
+## Docker 部署
+
+基于 `aula-starter` 的多阶段 `Dockerfile`：
+
+```dockerfile
+FROM golang:1.27.3 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /aula .
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --create-home aula \
+    && mkdir -p /app/config /app/storage /app/plugins \
+    && chown -R aula:aula /app
+WORKDIR /app
+COPY --from=build /aula /usr/local/bin/aula
+USER aula
+ENV AULA_ROOT=/app AULA_ADDR=:8080 AULA_RESTART_MODE=supervisor
+EXPOSE 8080
+VOLUME ["/app/config", "/app/storage", "/app/plugins"]
+ENTRYPOINT ["/usr/local/bin/aula"]
+```
+
+请将 `/app/config`、`/app/storage` 与 `/app/plugins` 挂载为持久化卷，避免容器重建时丢失配置、上传文件与已安装插件。
+
+## Nginx 反向代理
+
+为支持 AI 流式输出（SSE）与实时连接（WebSocket），请关闭代理缓冲并透传升级头：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name admin.example.com;
+
+    client_max_body_size 50m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket 支持
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # SSE / AI 流式输出支持
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        chunked_transfer_encoding on;
+    }
+}
+```
+
+## 生产上线检查清单
+
+| 检查项 | 建议配置 |
+| :--- | :--- |
+| `AULA_DEV` | 确保未设置或为 `false`，使内嵌资源与语言包保持内存缓存 |
+| `config/app.toml` | 设置 `environment = "production"` |
+| `storage/install.lock` | 完成 `/install` 后确认锁文件已生成 |
+| 密钥管理 | 使用 AI 模块时通过密钥管理系统注入 `AULA_AI_ENCRYPTION_KEY` |
+| 数据库选型 | 多副本或高并发写入场景优先使用 MySQL 8+ 或 PostgreSQL 15+ |
+| 定期备份 | 定时备份 `config/`、`storage/` 与 SQL 数据库 |
+
+## 常见坑与验证命令
+
+- **AI 流式输出卡顿**：若 SSE 响应被缓冲至结束才返回，请检查 Nginx 是否已配置 `proxy_buffering off;` 与 `proxy_read_timeout 300s;`。
+- **容器挂载卷无写权限**：确保宿主机挂载到 `/app/config` 与 `/app/storage` 的目录对 UID `10001` 可写。
+- **自动建库回归测试**：可通过 `AULA_TEST_MYSQL_DSN=... go test ./...` 或 `AULA_TEST_POSTGRES_DSN=... go test ./...` 在独立测试库上验证建库逻辑。
+
+验证线上实例：
+
+```bash
+curl -I https://admin.example.com/admin
+curl -s -H "Accept: application/json" https://admin.example.com/
+```
+
+相关文档：[开放 API 与多维统计](/aula/zh-cn/advanced/api-stats/)、[CLI 与测试](/aula/zh-cn/reference/cli-testing/)、[性能基准](/aula/zh-cn/performance/)。

@@ -1,0 +1,151 @@
+---
+title: CLI 与测试参考
+description: aula CLI 完整命令参考、aulatest.CheckModule 契约校验门禁、@duxweb/lumi-check 校验与 -race 测试工作流。
+---
+
+Aula 将轻量级项目 CLI（`cmd/aula`）与自动化测试包（`github.com/duxweb/aula/aulatest`）及 `@duxweb/lumi-check` 紧密结合，让你在每次 `go test` 时自动校验模块目录边界、RBAC 权限翻译、国际化键对齐与 Lumi JSON 页面规范。
+
+## `aula` CLI 命令参考
+
+在项目根目录（如 `aula-starter`）安装或运行 CLI：
+
+```sh
+go install github.com/duxweb/aula/cmd/aula@latest
+```
+
+### 模块脚手架与生命周期管理
+
+```sh
+# 在 app/<name> 下生成新模块脚手架（默认实现 PluggableModule）
+aula gen module invoices
+
+# 以 JSON 格式列出当前已安装模块
+aula module list
+
+# 从市场索引安装模块（默认读取 AULA_MODULE_MARKET）
+aula module add system --market ./market/index.json
+
+# 从项目中移除模块
+aula module remove invoices
+
+# 将远程模块弹出为本地源码以便深度定制
+aula module eject system
+```
+
+### 进程插件密钥与打包
+
+```sh
+# 生成 Ed25519 签名密钥对（.aula/signing.key 与 .pub.json）
+aula plugin keygen --out .aula/signing.key
+
+# 编译独立二进制、签名清单并生成 .tar.gz 插件包
+aula plugin build ./app/invoices --version v0.1.0 --key .aula/signing.key
+
+# 交叉编译指定目标平台插件包
+aula plugin build ./app/invoices --version v0.1.0 --os linux --arch amd64 --out ./dist/plugins --key .aula/signing.key
+```
+
+| 命令 | 参数 / 环境变量 | 作用 |
+| :--- | :--- | :--- |
+| `aula gen module <name>` | — | 生成模块脚手架（`module.go`、`assets.go`、页面、语言包与测试） |
+| `aula module list` | — | 以 JSON 输出已安装模块清单 |
+| `aula module add <name>` | `--market` / `AULA_MODULE_MARKET` | 从本地 JSON 或 HTTP(S) 市场索引安装模块 |
+| `aula module remove <name>` | — | 从项目中卸载已注册模块 |
+| `aula module eject <name>` | — | 将远程模块复制为本地源码以支持直接修改 |
+| `aula plugin keygen` | `--out`（默认 `.aula/signing.key`） | 生成 Ed25519 私钥与配套 `.pub.json` 公钥 |
+| `aula plugin build <dir>` | `--version`、`--os`、`--arch`、`--out`、`--key`（`AULA_PLUGIN_SIGNING_KEY`） | 探测 `Pluggable() bool`、编译二进制、签名清单并输出 `.tar.gz` |
+
+## 模块契约校验门禁（`aulatest`）
+
+每个 Aula 模块都应包含调用 `aulatest.CheckModule` 的 `TestModulePages` 测试，一次运行即可执行四项静态与运行时契约检查：
+
+```go
+package invoices_test
+
+import (
+	"context"
+	"testing"
+
+	"example.com/myapp/app/invoices"
+	"github.com/duxweb/aula"
+	"github.com/duxweb/aula/aulatest"
+)
+
+func TestModulePages(t *testing.T) {
+	app := aula.New()
+	if err := app.Register(context.Background(), invoices.Module{}); err != nil {
+		t.Fatalf("register module: %v", err)
+	}
+
+	aulatest.CheckModule(
+		t,
+		".",
+		invoices.Assets(),
+		[]string{"en-US", "zh-CN"},
+		aulatest.Options{
+			Module: "invoices",
+			Kit:    app.Kit("invoices"),
+			// 可选：声明由 JS 实现的命名抽屉
+			NamedDrawers: map[string]string{
+				"invoice.preview": "pages/preview-drawer.js",
+			},
+		},
+	)
+}
+```
+
+### `aulatest` 核心函数与规则
+
+| 函数 | 校验内容 |
+| :--- | :--- |
+| `aulatest.CheckModule(t, root, assets, locales, opts...)` | 依次执行 `InspectStructure`、`InspectPermissions` 与 `CheckPages`，发现任何 `Issue` 即报错 |
+| `aulatest.InspectStructure(root)` | 校验严格目录边界：模块根目录仅允许 `module.go` 与 `assets.go`；`internal/service/` 禁导 `runa/route`；`admin/` 与 `api/` 禁导模块根包；`contract/` 禁依赖本模块实现 |
+| `aulatest.InspectPermissions(assets, locales, opts)` | 校验路由权限在各语言包中均有可读翻译，且预设菜单指向真实存在的页面 |
+| `aulatest.InspectPages(assets, locales, opts)` | 纯 Go 静态检查（无需 Node）：JSON 语法、弹窗/抽屉规范、`$bindState`、API 路由关联与 100% 翻译键对齐 |
+| `aulatest.CheckPages(t, assets, locales, opts...)` | 执行 `InspectPages`，并在环境具备 Node 时对所有 `pages/*.json` 与 `settings/*.json` 运行实时 `@duxweb/lumi-check` |
+
+## `@duxweb/lumi-check` 命令参考
+
+`aulatest.CheckPages` 按顺序自动探测可执行文件：`AULA_LUMI_CHECK` 环境变量 → `PATH` 中的 `lumi-check` → 本地 `dux-js/packages/check/dist/cli.js` → `npx --yes @duxweb/lumi-check`。也可手动执行：
+
+```sh
+# 查看内置组件与动作清单
+npx -y @duxweb/lumi-check catalog --kind components
+npx -y @duxweb/lumi-check catalog --kind actions
+npx -y @duxweb/lumi-check describe TreeSelect
+
+# 校验 JSON Spec、清单、主题与配置（退出码：0 通过，1 违规，2 加载错误）
+npx -y @duxweb/lumi-check pages/index.json --kind spec --json
+npx -y @duxweb/lumi-check manifest.json --kind manifest --json
+npx -y @duxweb/lumi-check theme.json --kind theme --json
+npx -y @duxweb/lumi-check config.json --kind config --json
+```
+
+## `-race`、跨仓库联调与数据库集成测试
+
+提交任何模块或核心改动前的标准自检流程：
+
+```sh
+gofmt -l .                      # 输出必须为空
+go vet ./...                    # 静态检查 100% 通过
+go test -race -count=1 ./...    # 运行单测与 aulatest.CheckModule
+node --check pages/<file>.js    # 修改 JS 模块页时必跑
+```
+
+### 跨仓库联调与集成验证
+
+- **不污染 `go.mod` 的本地多仓联调**：
+  ```sh
+  ./scripts/dev-go.sh ../runa ../dux-orm -- test -race ./...
+  ../aula/scripts/dev-go.sh ../aula ../aula-modules ../runa ../dux-orm -- run .
+  ```
+- **MySQL / PostgreSQL 集成测试**：将 `AULA_TEST_MYSQL_DSN` 与 `AULA_TEST_POSTGRES_DSN` 指向**可销毁测试库**；PostgreSQL 套件会自动端到端编译并拉起一个签名进程插件子进程。
+- **发版依赖检查**：执行 `./scripts/check-release.sh` 校验公开仓库无残留本地 `replace` 指令。
+
+## 常见陷阱与验证命令
+
+- **模块根目录多余 `.go` 文件**：`InspectStructure` 仅允许根目录存在 `module.go` 与 `assets.go`，其余实现与测试需下沉至子包。
+- **多语言键漏配**：`en-US.json` 与 `zh-CN.json` 缺少任意一个键都会触发 `InspectPages` 或 `InspectPermissions` 失败。
+- **极简 CI 镜像缺少 Node**：缺少 Node 时 `CheckPages` 仍会执行纯 Go 静态检查（`InspectPages`），但会跳过 Catalog Schema 校验，建议在 CI 中预装 Node 或 `lumi-check`。
+
+相关文档：[AI 辅助开发与官方 Skills](/aula/zh-cn/advanced/ai-dev/)、[签名进程插件](/aula/zh-cn/advanced/plugins/)、[官方模块目录](/aula/zh-cn/reference/modules/)。

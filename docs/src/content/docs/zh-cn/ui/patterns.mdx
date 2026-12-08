@@ -1,0 +1,355 @@
+---
+title: UI 常见模式
+description: 字典下拉与状态徽章、树形表格与树选择器、批量操作确认弹窗、文件上传、统计看板以及系统设置分段的 Lumi JSON 实战范式。
+---
+
+本手册汇总了 Aula 后台开发中最常用的 6 类界面模式。所有片段均基于 Lumi 内置 Catalog 组件编写，并与 [后台元数据](/aula/zh-cn/backend/admin-meta/) 及 [基础设施](/aula/zh-cn/backend/infra/) 后端能力直接对应。
+
+## 字典绑定下拉与状态徽章
+
+当选项需要允许管理员在后台重命名、调序或改色（如客户来源、工单类型）时，直接将表格列与筛选器绑定到 Aula 字典键（`<module>.<name>`）：
+
+```json
+{
+  "columns": [
+    {
+      "field": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "kind": "badge",
+      "dictionary": "sales.sources"
+    }
+  ],
+  "filterFields": [
+    {
+      "field": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "widget": "select",
+      "source": { "dictionary": "sales.sources" }
+    }
+  ]
+}
+```
+
+在 `FormPage` 中为 `Select` 绑定同一字典：
+
+```json
+{
+  "channel": {
+    "type": "FormField",
+    "props": {
+      "name": "channel",
+      "label": { "$t": "crm.field.channel" },
+      "value": { "$bindState": "/values/channel" },
+      "fieldType": "custom"
+    },
+    "children": ["channelSelect"]
+  },
+  "channelSelect": {
+    "type": "Select",
+    "props": {
+      "value": { "$bindState": "/values/channel" },
+      "clearable": true,
+      "source": { "dictionary": "sales.sources" }
+    },
+    "children": []
+  }
+}
+```
+
+注意边界：布尔开关应使用 `Switch`，关联其他业务表应使用 `source: { "resource": "..." }`，仅将需要动态管理的枚举交给字典。
+
+## 树形表格与树选择器
+
+对于部门、分类等层级数据，在 `ListPage` 上开启 `"tree": true` 与 `"defaultExpandDepth": 1`（参考 `system/pages/departments.json`）：
+
+```json
+{
+  "list": {
+    "type": "ListPage",
+    "props": {
+      "resource": "departments",
+      "title": { "$t": "system.page.departments.title" },
+      "statePath": "/list",
+      "tree": true,
+      "defaultExpandDepth": 1,
+      "activeRow": { "$bindState": "/list/row" },
+      "columns": [
+        { "field": "name", "label": { "$t": "system.field.name" }, "editable": { "$can": "system.department.edit" } },
+        { "field": "parent_id", "label": { "$t": "system.field.parent_id" }, "labelField": "parent_name" },
+        { "field": "sort", "label": { "$t": "system.field.sort" }, "editable": { "$can": "system.department.edit" }, "editor": "number" },
+        { "field": "actions", "kind": "actions", "label": { "$t": "system.label.actions" } }
+      ]
+    },
+    "children": [],
+    "slots": {
+      "actions": ["create"],
+      "rowActions": ["edit", "confirmDelete"]
+    }
+  }
+}
+```
+
+表单内选择树形数据时：
+- **多选权限或路由树**：使用 `TreeSelect`（`"multiple": true`、`"checkable": true`、`"checkStrategy": "leaf"`）。
+- **单选上级部门/分类**：使用 `Cascader` 或单选 `TreeSelect`，切勿把层级路径用 `" / "` 扁平拼接后放进普通 `Select`。
+
+```json
+{
+  "parentSelect": {
+    "type": "TreeSelect",
+    "props": {
+      "value": { "$bindState": "/values/parent_id" },
+      "clearable": true,
+      "searchable": true,
+      "source": {
+        "resource": "departments",
+        "labelField": "name",
+        "valueField": "id",
+        "childrenField": "children"
+      },
+      "ariaLabel": { "$t": "system.field.parent_id" }
+    },
+    "children": []
+  }
+}
+```
+
+## 批量行操作与确认弹窗
+
+在 `ListPage` 中配置 `selectable`、`bulkActions`、`selectedKeys` 与 `activeAction` 开启多选批处理，并配合主题化的 `Dialog` 完成二次确认，确认后链式执行 `request` 与 `invalidate`：
+
+```json
+{
+  "root": "list",
+  "state": {
+    "bulk": { "open": false }
+  },
+  "elements": {
+    "list": {
+      "type": "ListPage",
+      "props": {
+        "resource": "orders",
+        "title": { "$t": "shop.page.orders.title" },
+        "statePath": "/list",
+        "selectable": true,
+        "selectedKeys": { "$bindState": "/list/selected" },
+        "activeAction": { "$bindState": "/list/action" },
+        "bulkActions": [
+          { "value": "archived", "label": { "$t": "shop.bulk.archive" } },
+          { "value": "delete", "label": { "$t": "shop.bulk.delete" }, "tone": "danger" }
+        ],
+        "columns": [
+          { "field": "order_no", "label": { "$t": "shop.field.orderNo" } },
+          { "field": "status", "kind": "badge", "label": { "$t": "shop.field.status" } }
+        ]
+      },
+      "on": {
+        "bulkAction": {
+          "action": "setState",
+          "params": { "statePath": "/bulk/open", "value": true }
+        }
+      },
+      "slots": {
+        "actions": ["bulk-dialog"]
+      },
+      "children": []
+    },
+    "bulk-dialog": {
+      "type": "Dialog",
+      "props": {
+        "open": { "$bindState": "/bulk/open" },
+        "title": { "$t": "shop.bulk.confirmTitle" },
+        "description": { "$t": "shop.bulk.confirmDesc" },
+        "tone": "danger",
+        "confirmText": { "$t": "shop.bulk.apply" },
+        "cancelText": { "$t": "common.cancel" }
+      },
+      "on": {
+        "cancel": {
+          "action": "setState",
+          "params": { "statePath": "/bulk/open", "value": false }
+        },
+        "confirm": [
+          {
+            "action": "setState",
+            "params": { "statePath": "/bulk/open", "value": false }
+          },
+          {
+            "action": "request",
+            "params": {
+              "url": "orders/batch",
+              "method": "POST",
+              "payload": {
+                "action": { "$state": "/list/action" },
+                "selected": { "$state": "/list/selected" }
+              }
+            },
+            "onSuccess": {
+              "action": "invalidate",
+              "params": { "resource": "orders" }
+            }
+          }
+        ]
+      },
+      "children": []
+    }
+  }
+}
+```
+
+单行危险删除操作则直接用 `Popconfirm` 包裹行内按钮（示例见 [JSON 页面](/aula/zh-cn/ui/json-pages/)）。
+
+## 绑定存储的文件与图片上传
+
+Aula 已在 `/admin/config.json` 中将默认上传通道对接至 `kit.Storage()`（公开文件通过 `/admin/uploads/{file...}` 提供访问）。在 `FormPage` 或 `SettingsForm` 中，只需在 `FormField`（设置 `"fieldType": "custom"`）内放入 `Upload`：
+
+```json
+{
+  "site-logo": {
+    "type": "FormField",
+    "props": {
+      "name": "logo",
+      "label": { "$t": "system.preferences.logo" },
+      "value": { "$bindState": "/site/logo" },
+      "help": { "$t": "system.preferences.logoHelp" },
+      "fieldType": "custom"
+    },
+    "children": ["site-logo-control"]
+  },
+  "site-logo-control": {
+    "type": "Upload",
+    "props": {
+      "value": { "$bindState": "/site/logo" },
+      "variant": "image",
+      "accept": ".png,.jpg,.jpeg,.webp",
+      "hint": { "$t": "system.preferences.logoUploadHint" },
+      "maxFiles": 1
+    },
+    "children": []
+  }
+}
+```
+
+图片预览使用 `"variant": "image"`，普通附件使用 `"variant": "file"`；多文件数组字段可配合 `"multiple": true` 与 `"maxFiles": 5`。
+
+## 统计卡片与图表概览页
+
+组合 `Query`、`DashboardPage`、`DashboardCard`、`MetricCard` 与 `BarChart`，可零 JS 构建对接后端统计接口（见 [Open API 与统计](/aula/zh-cn/advanced/api-stats/)）的数据看板：
+
+```json
+{
+  "root": "shell",
+  "state": {
+    "stats": { "data": { "metrics": [], "daily": [] } }
+  },
+  "elements": {
+    "shell": {
+      "type": "Fragment",
+      "props": {},
+      "children": ["loadStats", "dashboard"]
+    },
+    "loadStats": {
+      "type": "Query",
+      "props": {
+        "resource": "analytics",
+        "operation": "custom",
+        "url": "analytics/overview",
+        "resultPath": "/stats"
+      },
+      "children": []
+    },
+    "dashboard": {
+      "type": "DashboardPage",
+      "props": {
+        "title": { "$t": "analytics.page.title" },
+        "description": { "$t": "analytics.page.description" },
+        "metrics": { "$state": "/stats/data/metrics" }
+      },
+      "children": ["trendCard"]
+    },
+    "trendCard": {
+      "type": "DashboardCard",
+      "props": {
+        "title": { "$t": "analytics.card.dailyRequests" },
+        "span": "full"
+      },
+      "children": ["dailyChart"]
+    },
+    "dailyChart": {
+      "type": "BarChart",
+      "props": {
+        "points": { "$state": "/stats/data/daily" },
+        "showValues": true,
+        "ariaLabel": { "$t": "analytics.card.dailyRequests" }
+      },
+      "children": []
+    }
+  }
+}
+```
+
+`daily` 中的每个数据点遵循 `{ "key": "2026-04-01", "label": "04-01", "value": 1240, "tone": "primary" }`。如果看板需要自定义时间窗口切换或监听 `lumi:data-mutated` 实时刷新，可参考 [JS 扩展与自定义前端](/aula/zh-cn/ui/js-extensions/)。
+
+## 系统设置分段表单
+
+各模块可通过 `kit.AddSettingsSection` 向统一的系统设置页（`SettingsPage`）注册配置分段，分段内容采用 `SettingsForm` JSON 片段编写（取材自 `system/settings/site.json`）：
+
+```json
+{
+  "elements": {
+    "site": {
+      "type": "SettingsForm",
+      "props": {
+        "resource": "system/preferences",
+        "id": "site",
+        "title": { "$t": "system.preferences.siteCard" },
+        "description": { "$t": "system.preferences.siteCardDescription" },
+        "icon": "global",
+        "valuesPath": "/site"
+      },
+      "children": ["site-title", "site-copyright"]
+    },
+    "site-title": {
+      "type": "FormField",
+      "props": {
+        "name": "title",
+        "label": { "$t": "system.preferences.siteTitle" },
+        "value": { "$bindState": "/site/title" },
+        "checks": [
+          { "type": "required", "message": { "$t": "system.preferences.siteTitleRequired" } }
+        ]
+      },
+      "children": []
+    },
+    "site-copyright": {
+      "type": "FormField",
+      "props": {
+        "name": "copyright",
+        "label": { "$t": "system.preferences.copyright" },
+        "value": { "$bindState": "/site/copyright" }
+      },
+      "children": []
+    }
+  }
+}
+```
+
+Aula 会在每次请求 `pages/settings.json` 时通过 `kit.TransformPage` 按访问者权限动态拼装所有可见分段。
+
+## 模式速查与规范提醒
+
+| 场景模式 | 核心组件 | 关键属性 |
+| :--- | :--- | :--- |
+| **数据字典** | `ListPage` 列、`Select` | `dictionary`、`source: { "dictionary": "..." }` |
+| **树形结构** | `ListPage`、`TreeSelect`、`Cascader` | `tree: true`、`defaultExpandDepth`、`checkStrategy: "leaf"` |
+| **批量操作** | `ListPage`、`Dialog`、`Popconfirm` | `selectable`、`bulkActions`、`selectedKeys`、`activeAction` |
+| **文件上传** | `FormField`、`Upload` | `fieldType: "custom"`、`variant: "image" \| "file"`、`maxFiles` |
+| **数据概览** | `DashboardPage`、`DashboardCard`、`MetricCard`、`BarChart` | `metrics`、`points`、`showValues` |
+| **系统设置** | `SettingsPage`、`SettingsForm` | `resource`、`id`、`valuesPath` |
+
+### 常见陷阱与校验
+
+- **标签页不带数量角标**：`views` 与 `Tabs` 的文案保持简洁等长纯文本（例如 `全部 / 启用 / 停用`），不要拼接 `(12)` 计数。
+- **小枚举筛选优先用 `chips`**：`filterFields` 中选项数 ≤ 6 的枚举应使用 `"widget": "chips"`，而非 `"widget": "select"`。
+- **图标与色板独占整行**：`IconPicker` 与 `ColorSwatches` 需分行放置，避免自定义色块按钮换行错位。
+- **变更后务必校验**：运行 `npx -y @duxweb/lumi-check pages/<file>.json --kind spec --json` 与 `go test -race -count=1 ./...`。

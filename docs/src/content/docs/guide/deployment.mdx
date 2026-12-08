@@ -1,0 +1,160 @@
+---
+title: Deployment & HTTP
+description: Configure the first-run setup wizard, HTTP routing and middleware conventions, single-binary builds, Docker, and Nginx reverse proxy for production.
+---
+
+Aula ships as a single self-contained Go binary with an embedded Lumi Admin UI and a visual first-run setup wizard. This guide covers database initialization, HTTP conventions, container builds, and reverse-proxy configuration.
+
+## First-Run Setup Wizard
+
+When `aula.WithSetup(aula.SetupConfig{Root: root})` is enabled and `storage/install.lock` does not exist yet, Aula exposes `/install` to configure the database and initial administrator account.
+
+### Database Preparation
+
+Before writing `config/database.toml`, the installer calls `aula.PrepareDatabase` to verify connectivity:
+
+- **SQLite**: Creates the local database file automatically (e.g., `storage/aula.db`).
+- **MySQL 8+**: Connects without a database name when the target database is missing, runs `CREATE DATABASE IF NOT EXISTS` with `utf8mb4`, and re-tests the target DSN.
+- **PostgreSQL 15+**: Connects to the `postgres` maintenance database (falling back to `template1`), creates the quoted database outside a transaction, and re-tests the target DSN.
+
+> Authentication failures and network errors never trigger database creation. Normal startup and `go run . db:sync` use `aula.OpenDatabase`, which never auto-creates missing databases.
+
+## HTTP Conventions
+
+### Route Groups
+
+Aula separates traffic into three orthogonal route groups on `aula.Kit`:
+
+| Group / Path | Access Policy | Typical Usage |
+| :--- | :--- | :--- |
+| `kit.Web()` (`/`) | Public by default | SSR pages, welcome fallback, `/install` |
+| `/admin` | Embedded Lumi SPA | Back-office UI shell & module assets |
+| `kit.Admin()` (`/api/admin/*`) | Admin auth + RBAC | Back-office CRUD APIs + `/api/admin/docs` |
+| `kit.API()` (`/api/*`) | HMAC-SHA256 app auth + RPM limit | Web, MiniProgram, mobile App, and server APIs |
+
+### Welcome Fallback & Custom Home
+
+`HTTPServer()` and `Frontend()` enable the built-in welcome page at `/`. It is an exact-root fallback that yields automatically to any module registering `/{$}` on `kit.Web()`:
+
+```go
+kit.Web().Get("/{$}", func(ctx *route.Context) error {
+	return ctx.HTML("<h1>My Site</h1>")
+}).Name("site.home").SkipDoc().SkipAuth().SkipPermission()
+```
+
+### Default Middleware & Negotiation
+
+`app.AccessLog(true)` (structured HTTP access logs) and `app.RequestID(true)` (`X-Request-Id` header propagation) are enabled by default and can be toggled on `aula.App`:
+
+```go
+app := aula.New().
+	AccessLog(true).
+	RequestID(true).
+	HTTPServer(":8080")
+```
+
+Runa's `ctx.Negotiate` respects HTTP `Accept` headers (with `Vary: Accept`): the welcome page serves HTML to browsers and JSON to `Accept: application/json`, error responses adapt to `Accept` (default JSON), and explicit `ctx.JSON(...)` always returns JSON.
+
+## Single-Binary Build
+
+Compile a statically linked Linux binary with the Lumi Admin UI embedded:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -ldflags="-s -w" -o dist/aula .
+```
+
+Run schema synchronization explicitly before starting in strict production environments (or leave `AutoSync(true)` enabled for automatic startup sync):
+
+```bash
+./dist/aula db:sync
+AULA_ADDR=:8080 AULA_ROOT=/app ./dist/aula serve
+```
+
+## Docker Deployment
+
+The official multi-stage `Dockerfile` from `aula-starter`:
+
+```dockerfile
+FROM golang:1.27.3 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /aula .
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --create-home aula \
+    && mkdir -p /app/config /app/storage /app/plugins \
+    && chown -R aula:aula /app
+WORKDIR /app
+COPY --from=build /aula /usr/local/bin/aula
+USER aula
+ENV AULA_ROOT=/app AULA_ADDR=:8080 AULA_RESTART_MODE=supervisor
+EXPOSE 8080
+VOLUME ["/app/config", "/app/storage", "/app/plugins"]
+ENTRYPOINT ["/usr/local/bin/aula"]
+```
+
+Persist `/app/config`, `/app/storage`, and `/app/plugins` as volumes so configuration, SQLite/uploads, and signed plugins survive container restarts.
+
+## Nginx Reverse Proxy
+
+Disable proxy buffering for SSE (AI streaming, real-time logs) and pass WebSocket upgrade headers:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name admin.example.com;
+
+    client_max_body_size 50m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket support
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # SSE / AI streaming support
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        chunked_transfer_encoding on;
+    }
+}
+```
+
+## Production Checklist
+
+| Check | Action |
+| :--- | :--- |
+| `AULA_DEV` | Ensure unset or `false` so embedded assets and locale tables stay cached |
+| `config/app.toml` | Set `environment = "production"` |
+| `storage/install.lock` | Confirm the lock file exists after running `/install` |
+| Secrets | Pass `AULA_AI_ENCRYPTION_KEY` via secret manager if using AI modules |
+| Database | Prefer MySQL 8+ or PostgreSQL 15+ for multi-replica or high-write workloads |
+| Backups | Back up `config/`, `storage/`, and your SQL database regularly |
+
+## Pitfalls & Verification
+
+- **Buffered AI streams**: If SSE responses hang until completion behind Nginx, verify `proxy_buffering off;` and `proxy_read_timeout 300s;`.
+- **Permission denied in container**: Ensure mounted `/app/config` and `/app/storage` volumes are writable by UID `10001`.
+- **Database creation tests**: Run `AULA_TEST_MYSQL_DSN=... go test ./...` or `AULA_TEST_POSTGRES_DSN=... go test ./...` against disposable instances to verify database preparation.
+
+Verify your deployed instance:
+
+```bash
+curl -I https://admin.example.com/admin
+curl -s -H "Accept: application/json" https://admin.example.com/
+```
+
+See also [Public API & Multi-Domain Stats](/aula/advanced/api-stats/), [CLI & Testing](/aula/reference/cli-testing/), and [Performance Benchmarks](/aula/performance/).

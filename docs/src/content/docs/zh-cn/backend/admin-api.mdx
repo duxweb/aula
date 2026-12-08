@@ -1,0 +1,168 @@
+---
+title: 后台 API 与 OpenAPI
+description: 使用 kit.Admin().Resource 与 aula.TypedList/TypedPost 编写强类型后台接口，通过结构体标签自动校验入参并生成 OpenAPI 3.1 文档。
+---
+
+后台管理接口统一挂载在 `/api/admin` 下，默认受管理员认证与 RBAC 路由权限保护。使用 Aula 的泛型资源辅助函数编写接口，一次声明即可同时驱动入参绑定、参数校验、统一响应封装、RBAC 权限名以及 OpenAPI 3.1 文档生成。
+
+## 强类型后台资源路由
+
+在模块的 `admin/` 包内通过 `kit.Admin().Resource(path).Name(resourceName)` 定义资源，并使用 `aula.TypedList`、`TypedGet`、`TypedPost`、`TypedPut`、`TypedPatch` 与 `TypedDelete` 注册处理器：
+
+```go
+package admin
+
+import (
+	"net/http"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+	"shop/internal/service"
+)
+
+type OrderListInput struct {
+	Page    int    `query:"page" default:"1" validate:"min=1"`
+	PerPage int    `query:"per_page" default:"20" validate:"min=1,max=100"`
+	Status  string `query:"status" validate:"omitempty,oneof=pending paid shipped"`
+}
+
+type OrderItem struct {
+	ID           uint64 `json:"id"`
+	OrderNo      string `json:"order_no"`
+	CustomerName string `json:"customer_name"`
+	Status       string `json:"status"`
+	TotalCents   int64  `json:"total_cents"`
+}
+
+type OrderListOutput struct {
+	Items []OrderItem `json:"items"`
+	Total int64       `json:"total"`
+}
+
+type OrderIDInput struct {
+	ID uint64 `path:"id" validate:"required,gt=0"`
+}
+
+type OrderCreateInput struct {
+	CustomerName string `json:"customer_name" validate:"required,min=2,max=128"`
+	TotalCents   int64  `json:"total_cents" validate:"required,gt=0"`
+}
+
+type RefundInput struct {
+	ID     uint64 `path:"id" validate:"required,gt=0"`
+	Reason string `json:"reason" validate:"required,max=255"`
+}
+
+type ActionResult struct {
+	OK bool `json:"ok"`
+}
+
+func Register(kit *aula.Kit, svc *service.OrderService) {
+	orders := kit.Admin().Resource("/orders").Name("shop.order")
+
+	// GET /api/admin/orders -> 权限标识："shop.order.list"
+	aula.TypedList(orders, func(ctx *route.Context, in *OrderListInput) (*OrderListOutput, error) {
+		res, err := svc.List(ctx.Request().Context(), in.Status, in.Page, in.PerPage)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]OrderItem, 0, len(res.Items))
+		for _, row := range res.Items {
+			items = append(items, OrderItem{
+				ID:           row.ID,
+				OrderNo:      row.OrderNo,
+				CustomerName: row.CustomerName,
+				Status:       row.Status,
+				TotalCents:   row.TotalCents,
+			})
+		}
+		return &OrderListOutput{Items: items, Total: res.Total}, nil
+	}).Summary("订单列表")
+
+	// GET /api/admin/orders/{id} -> 权限标识："shop.order.show"
+	aula.TypedGet(orders, "show", "/{id}", func(ctx *route.Context, in *OrderIDInput) (*OrderItem, error) {
+		row, err := svc.Get(ctx.Request().Context(), in.ID)
+		if err != nil {
+			return nil, ctx.Error(http.StatusNotFound, "order not found")
+		}
+		return &OrderItem{ID: row.ID, OrderNo: row.OrderNo, CustomerName: row.CustomerName, Status: row.Status, TotalCents: row.TotalCents}, nil
+	}).Summary("订单详情")
+
+	// POST /api/admin/orders -> 权限标识："shop.order.create"
+	aula.TypedPost(orders, "create", "", func(ctx *route.Context, in *OrderCreateInput) (*OrderItem, error) {
+		row, err := svc.Create(ctx.Request().Context(), in.CustomerName, in.TotalCents)
+		if err != nil {
+			return nil, err
+		}
+		return &OrderItem{ID: row.ID, OrderNo: row.OrderNo, CustomerName: row.CustomerName, Status: row.Status, TotalCents: row.TotalCents}, nil
+	}).Summary("创建订单")
+
+	// 自定义操作：POST /api/admin/orders/{id}/refund -> 权限标识："shop.order.refund"
+	aula.TypedPost(orders, "refund", "/{id}/refund", func(ctx *route.Context, in *RefundInput) (*ActionResult, error) {
+		if err := svc.Refund(ctx.Request().Context(), in.ID, in.Reason); err != nil {
+			return nil, err
+		}
+		return &ActionResult{OK: true}, nil
+	}).Summary("订单退款").Meta("labelKey", "shop.action.refund")
+}
+```
+
+### 开启 OpenAPI 3.1 与中间件开关
+
+在 `aula.App` 上调用 `OpenAPI()`（或在原生 Runa 应用中通过 `runa/openapi.Provider(aula.OpenAPIConfig())` 安装）：
+
+```go
+app := aula.New().
+	OpenAPI().        // 挂载 /api/admin/openapi.json 与 /api/admin/docs
+	AccessLog(true).  // 默认开启：控制 HTTP 访问日志中间件
+	RequestID(true)   // 默认开启：控制 X-Request-Id 请求头中间件
+```
+
+仅在基准压测或由上游网关统一接管访问日志与请求追踪时，才建议关闭 `AccessLog(false)` 或 `RequestID(false)`。
+
+## 统一响应格式与标签
+
+泛型处理器在执行业务函数前自动调用 `ctx.Input[Input]()`，返回后自动调用 `ctx.RenderOutput(output)`，输出 Runa 统一 JSON 响应结构：
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "items": [],
+    "total": 0
+  }
+}
+```
+
+当处理器返回 `ctx.Error(http.StatusBadRequest, "invalid status")` 时，框架自动输出对应的 HTTP 状态码与错误响应体。
+
+### 核心 API 与入参标签
+
+| 辅助函数 / 标签 | 用途说明 |
+| :--- | :--- |
+| `aula.TypedList[In, Out](res, fn)` | 注册 `GET <resource>`，动作名 `"list"`，自动附加 `route.TypedSchema[In, Out]()` |
+| `aula.TypedGet[In, Out](res, action, path, fn)` | 注册 `GET <resource><path>`，权限标识 `<name>.<action>` |
+| `aula.TypedPost` / `TypedPut` / `TypedPatch` / `TypedDelete` | 强类型 `POST`、`PUT`、`PATCH`、`DELETE` 路由，自动派生 OpenAPI Schema |
+| `res.List` / `res.Get` / `res.Post` / `res.Put` / `res.Patch` / `res.Delete` | 非泛型 `route.Handler` 版本，需手动调用 `.Schema(route.TypedSchema[In, Out]())` |
+| `` `query:"name"` `` | 绑定 URL 查询参数 |
+| `` `path:"id"` `` | 绑定 URL 路径参数（如 `/{id}`） |
+| `` `json:"field"` `` | 绑定 JSON 请求体字段并定义响应字段名 |
+| `` `validate:"required,min=1"` `` | 进入处理器前自动校验入参（校验失败返回 `422`） |
+| `app.AccessLog(bool)` / `app.RequestID(bool)` | 控制默认访问日志中间件与 `X-Request-Id` 注入中间件的开关 |
+| `app.OpenAPI(...)` / `aula.OpenAPIConfig(...)` | 在 `/api/admin/openapi.json` 输出 OpenAPI 3.1，并在 `/api/admin/docs` 提供 Scalar 界面 |
+
+## 常见误区与验证
+
+- **遗漏 `.Summary(...)` 或 Schema**：后台 OpenAPI 契约测试要求每条管理端路由都声明 `.Summary(...)` 与类型化 Schema（使用 `Typed*` 函数会自动附加 `route.TypedSchema[In, Out]()`）。
+- **自定义操作缺少翻译键**：除 `list`、`show`、`create`、`edit`、`delete` 外的自定义动作必须声明 `.Meta("labelKey", "<module>.action.<name>")`（只读辅助下拉接口可使用 `.SkipPermission()`），否则 `aulatest.InspectPermissions` 会报错。
+- **对外接口请使用 `kit.API()`**：面向前端站点、小程序、App 或第三方 Webhook 的接口不要挂在 `kit.Admin()` 下，详见[对外 API 与统计引擎](/aula/zh-cn/advanced/api-stats/)。
+
+验证 OpenAPI 文档与路由契约：
+
+```sh
+go test -race -count=1 ./...
+curl -s http://localhost:8080/api/admin/openapi.json | head -n 40
+```
+
+下一步：[RBAC 与数据权限](/aula/zh-cn/backend/rbac-scope/) 或 [后台元数据与导航](/aula/zh-cn/backend/admin-meta/)。

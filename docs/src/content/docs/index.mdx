@@ -1,32 +1,32 @@
 ---
 title: Aula
-description: Modern AI-native modular Go admin platform combining Runa, Oro, and zero-build Lumi JSON UI.
+description: AI-Driven Go Admin Framework built on high-performance Runa + Oro and zero-build Lumi JSON UI.
 template: splash
 prev: false
 next: false
 hero:
-  title: Modern AI-native modular Go admin platform
-  tagline: "Out-of-the-box admin built on Runa, Oro, and zero-build Lumi JSON UI — automated API docs, an embedded AI Agent that operates your admin, and official Skills so AI builds features for you."
+  title: AI-Driven Go Admin Framework
+  tagline: "Built on high-performance Runa + Oro and zero-build Lumi JSON UI — single-binary delivery, auto-generated OpenAPI & RBAC from Go routes, and official Skills for reliable AI-assisted admin development."
   actions:
     - text: Quick Start
       link: guide/quick-start/
       variant: primary
+    - text: First CRUD Module
+      link: guide/first-module/
+      variant: minimal
     - text: Live Demo
       link: https://duxweb.github.io/lumi/demo/
       variant: minimal
       attrs:
         target: _blank
         rel: noopener noreferrer
-    - text: GitHub
-      link: https://github.com/duxweb/aula
-      variant: minimal
 home:
   eyebrow: Aula
   badge: Go 1.27+
   pills:
-    - Out-of-the-box
-    - AI Agent Admin
-    - Zero-build JSON UI
+    - Single Binary
+    - 139k RPS
+    - Zero-Build JSON UI
     - AI Skills Dev
 ---
 
@@ -38,40 +38,40 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
 
 <section class="aula-sec aula-sec--flush">
   <div class="aula-sec__head">
-    <span class="aula-eyebrow">Core Capabilities</span>
-    <h2>Six reasons teams build admin platforms on Aula</h2>
-    <p>Everything needed to ship a modern Go admin — without frontend build pipelines or boilerplate glue code.</p>
+    <span class="aula-eyebrow">Why Aula</span>
+    <h2>Six reasons Go developers build admins with Aula</h2>
+    <p>A modern full-stack Go admin framework — eliminating frontend build pipelines and boilerplate glue so humans and AI focus on business logic.</p>
   </div>
   <div class="aula-grid6">
     <div class="aula-cell">
       <span class="aula-cell__num">01</span>
-      <h3>Out-of-the-Box Full Stack</h3>
-      <p>Standardized admin workspace integrating the high-performance Runa Go micro-kernel, Oro generic ORM, and embedded zero-build Lumi React frontend in a single binary.</p>
+      <h3>Single Binary · 139k RPS</h3>
+      <p>Combines the Runa Go micro-kernel, Oro generic ORM, and embedded Lumi React UI in one deployable binary with zero Node build steps.</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">02</span>
-      <h3>Modern AI Agent Workspace</h3>
-      <p>AI Agent is deeply fused into the admin UI with RBAC-scoped MCP tools and approval workflows — delegate queries, filters, forms, and admin operations directly to AI.</p>
+      <h3>Typed CRUD · Auto Docs &amp; RBAC</h3>
+      <p>Define Go routes once with TypedList / TypedPost to auto-derive OpenAPI 3.1 specs, RBAC permission trees, and public API route ACLs.</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">03</span>
-      <h3>Automated Route Docs &amp; ACLs</h3>
-      <p>Define Go routes once to auto-generate OpenAPI 3.1 interactive docs, admin RBAC permission trees, and visual public API route-tree authorization.</p>
+      <h3>JSON Pages · Zero Build, No AI Drift</h3>
+      <p>Compose admin pages with declarative JSON — standardized Lumi 141-component schemas stop AI UI drift and slash token cost, with JS extensions on demand.</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">04</span>
-      <h3>Zero-Build JSON Pages</h3>
-      <p>Compose pages with declarative JSON and zero frontend build steps — standardized Lumi schemas eliminate AI UI drift and slash development token usage, with custom JS when needed.</p>
+      <h3>AI-Assisted Dev · Official Skills</h3>
+      <p>Install official full-stack Skills so AI generates Oro models, Aula APIs, and JSON pages accurately, verified by lumi-check and aulatest.</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">05</span>
-      <h3>Modular &amp; Pluggable</h3>
-      <p>Dependency-ordered Go modules with self-contained routes, menus, permissions, and i18n, extensible with Ed25519-signed out-of-process gRPC plugins.</p>
+      <h3>Modular &amp; Signed Plugins</h3>
+      <p>Scaffold self-contained Go modules with aula gen module, boot in dependency order, and extend safely via Ed25519-signed gRPC plugins.</p>
     </div>
     <div class="aula-cell">
       <span class="aula-cell__num">06</span>
-      <h3>AI Develops for You (Skills)</h3>
-      <p>Install official full-stack Agent Skills so AI assistants generate Oro models, Aula routes, and lumi-check-validated JSON pages cleanly on the first pass.</p>
+      <h3>Built-in AI Agent · RBAC + MCP</h3>
+      <p>Expose business actions via kit.Tools() to the embedded admin AI Agent with RBAC scoping and human-in-the-loop approval flows.</p>
     </div>
   </div>
 </section>
@@ -87,8 +87,8 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
       <h3>Quick Start (No Node Build)</h3>
       <p class="aula-card__sub">Start and visit http://localhost:8080 for the visual setup wizard</p>
       <div class="aula-cmd">
-        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run . serve</code>
-        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run . serve" aria-label="Copy">
+        <code>git clone https://github.com/duxweb/aula-starter.git &amp;&amp; cd aula-starter &amp;&amp; go run .</code>
+        <button type="button" class="dux-copy aula-cmd__copy" data-copy="git clone https://github.com/duxweb/aula-starter.git && cd aula-starter && go run ." aria-label="Copy">
           <svg class="dux-copy__i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
           <svg class="dux-copy__ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
@@ -140,11 +140,11 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
 </section>
 
 <div class="aula-cta">
-  <h2>Start building with Aula</h2>
-  <p>Explore the Quick Start guide, install AI Skills, or review cross-framework benchmarks.</p>
+  <h2>Start building your Go admin</h2>
+  <p>Build your first CRUD module in 10 minutes, install AI Skills, or review cross-framework benchmarks.</p>
   <div class="aula-cta__row">
-    <a class="aula-btn aula-btn--primary" href="guide/quick-start/">Quick Start <span aria-hidden="true">→</span></a>
-    <a class="aula-btn aula-btn--ghost" href="extending/skills/">AI Skills Guide</a>
+    <a class="aula-btn aula-btn--primary" href="guide/first-module/">First CRUD Module <span aria-hidden="true">→</span></a>
+    <a class="aula-btn aula-btn--ghost" href="advanced/ai-dev/">AI-Assisted Dev</a>
     <a class="aula-btn aula-btn--ghost" href="performance/">Benchmarks</a>
   </div>
 </div>
@@ -152,12 +152,12 @@ import LanguageRedirect from '@duxweb/vela/components/LanguageRedirect.astro';
 <footer class="dux-footer not-content">
   <div class="dux-footer__brand">
     <span class="dux-footer__logo">Aula</span>
-    <span class="dux-footer__tagline">Modern AI-native modular Go admin platform</span>
+    <span class="dux-footer__tagline">AI-Driven Go Admin Framework</span>
   </div>
   <div class="dux-footer__meta">
     <nav class="dux-footer__nav" aria-label="Footer">
-      <a href="guide/quick-start/">Guide</a>
-      <a href="ecosystem/modules/">Modules</a>
+      <a href="guide/quick-start/">Getting Started</a>
+      <a href="reference/modules/">Modules</a>
       <a href="performance/">Benchmarks</a>
       <a href="https://github.com/duxweb/aula">GitHub</a>
     </nav>
