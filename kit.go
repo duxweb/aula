@@ -522,12 +522,21 @@ type capabilityIndex struct {
 }
 
 type capabilityCache struct {
-	mu    sync.RWMutex
-	built bool
-	count int
-	first *route.Route
-	last  *route.Route
-	index *capabilityIndex
+	mu      sync.RWMutex
+	built   bool
+	version uint64
+	index   *capabilityIndex
+}
+
+// InvalidateCapabilities clears the cached capability index so subsequent lookups rebuild it.
+func (kit *Kit) InvalidateCapabilities() {
+	if kit == nil || kit.capabilities == nil {
+		return
+	}
+	kit.capabilities.mu.Lock()
+	kit.capabilities.built = false
+	kit.capabilities.index = nil
+	kit.capabilities.mu.Unlock()
 }
 
 func (kit *Kit) capabilityIndex() *capabilityIndex {
@@ -538,17 +547,11 @@ func (kit *Kit) capabilityIndex() *capabilityIndex {
 			approvalFallback: http.NewServeMux(),
 		}
 	}
-	routes := kit.routes.Routes()
-	n := len(routes)
-	var first, last *route.Route
-	if n > 0 {
-		first = routes[0]
-		last = routes[n-1]
-	}
+	version := kit.routes.Version()
 	cache := kit.capabilities
 	if cache != nil {
 		cache.mu.RLock()
-		if cache.built && cache.count == n && cache.first == first && cache.last == last && cache.index != nil {
+		if cache.built && cache.version == version && cache.index != nil {
 			idx := cache.index
 			cache.mu.RUnlock()
 			return idx
@@ -556,22 +559,30 @@ func (kit *Kit) capabilityIndex() *capabilityIndex {
 		cache.mu.RUnlock()
 	}
 
+	routes := kit.routes.Routes()
 	idx := compileCapabilityIndex(routes)
 	if cache != nil {
 		cache.mu.Lock()
-		if cache.built && cache.count == n && cache.first == first && cache.last == last && cache.index != nil {
+		if cache.built && cache.version == version && cache.index != nil {
 			existing := cache.index
 			cache.mu.Unlock()
 			return existing
 		}
-		cache.built = true
-		cache.count = n
-		cache.first = first
-		cache.last = last
-		cache.index = idx
+		if kit.routes.Version() == version {
+			cache.built = true
+			cache.version = version
+			cache.index = idx
+		}
 		cache.mu.Unlock()
 	}
 	return idx
+}
+
+func safeMuxHandle(mux *http.ServeMux, pattern string, handler http.Handler) {
+	defer func() {
+		_ = recover()
+	}()
+	mux.Handle(pattern, handler)
 }
 
 func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
@@ -599,13 +610,13 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 		if r.FallbackRoute {
 			if _, dup := seenFallback[pattern]; !dup {
 				seenFallback[pattern] = struct{}{}
-				fallback.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+				safeMuxHandle(fallback, pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
 			}
 			continue
 		}
 		if _, dup := seenMux[pattern]; !dup {
 			seenMux[pattern] = struct{}{}
-			mux.Handle(pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
+			safeMuxHandle(mux, pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
 		}
 		if isBlockedAdminAPIPath(r.Path) || adminRouteSkipAuth(r) {
 			continue

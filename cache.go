@@ -71,6 +71,10 @@ func (c *Cache[K, V]) Set(key K, val V) {
 	}
 	now := time.Now()
 	c.mu.Lock()
+	if call, ok := c.inflight[key]; ok {
+		call.invalidated = true
+		delete(c.inflight, key)
+	}
 	c.setLocked(key, val, now)
 	c.mu.Unlock()
 }
@@ -166,35 +170,53 @@ func (c *Cache[K, V]) GetOrLoad(ctx context.Context, key K, loader func(context.
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	finished := false
-	defer func() {
-		if !finished {
-			c.mu.Lock()
-			if c.inflight[key] == call {
-				delete(c.inflight, key)
+	loadCtx := ctx
+	if loadCtx != nil {
+		loadCtx = context.WithoutCancel(loadCtx)
+	}
+
+	go func() {
+		finished := false
+		defer func() {
+			r := recover()
+			if r != nil || !finished {
+				c.mu.Lock()
+				if c.inflight[key] == call {
+					delete(c.inflight, key)
+				}
+				c.mu.Unlock()
+				call.err = errors.New("cache loader panicked")
+				close(call.done)
 			}
-			c.mu.Unlock()
-			call.err = errors.New("cache loader panicked")
-			close(call.done)
+		}()
+
+		val, err := loader(loadCtx)
+		call.val = val
+		call.err = err
+
+		c.mu.Lock()
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
 		}
+		if err == nil && c.gen == startGen && !call.invalidated {
+			c.setLocked(key, val, time.Now())
+		}
+		c.mu.Unlock()
+
+		finished = true
+		close(call.done)
 	}()
 
-	val, err := loader(ctx)
-	call.val = val
-	call.err = err
-
-	c.mu.Lock()
-	if c.inflight[key] == call {
-		delete(c.inflight, key)
+	if ctx == nil {
+		<-call.done
+		return call.val, call.err
 	}
-	if err == nil && c.gen == startGen && !call.invalidated {
-		c.setLocked(key, val, time.Now())
+	select {
+	case <-call.done:
+		return call.val, call.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
 	}
-	c.mu.Unlock()
-
-	finished = true
-	close(call.done)
-	return val, err
 }
 
 // Delete removes key from the cache and detaches any in-flight load for key.
@@ -218,6 +240,7 @@ func (c *Cache[K, V]) DeleteFunc(fn func(K, V) bool) {
 	}
 	now := time.Now()
 	c.mu.Lock()
+	c.gen++
 	for k, v := range c.items {
 		if c.expired(v, now) || fn(k, v.val) {
 			delete(c.items, k)

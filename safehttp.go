@@ -116,19 +116,31 @@ func SafeHTTPTransport() *http.Transport {
 				if err != nil {
 					return nil, err
 				}
-				if len(ips) == 0 {
-					return nil, errors.New("host resolved to no IP addresses")
-				}
-				for _, ip := range ips {
-					if IsBlockedIP(ip) {
-						return nil, errors.New("target resolved to a blocked private or loopback IP")
-					}
-				}
-				return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+				return dialValidatedIPs(ctx, dialer.DialContext, network, port, ips)
 			},
 		}
 	})
 	return safeHTTPTransportInst
+}
+
+func dialValidatedIPs(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), network, port string, ips []netip.Addr) (net.Conn, error) {
+	if len(ips) == 0 {
+		return nil, errors.New("host resolved to no IP addresses")
+	}
+	for _, ip := range ips {
+		if IsBlockedIP(ip) {
+			return nil, errors.New("target resolved to a blocked private or loopback IP")
+		}
+	}
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // NewSafeHTTPClient creates an *http.Client backed by the shared SafeHTTPTransport

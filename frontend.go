@@ -506,8 +506,15 @@ func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, node
 				entry["path"] = page.Path
 				if permission := publishedPermissions[page.Name]; permission != "" {
 					entry["access"] = splitPermission(permission)
-				} else if permissioned[page.Name] {
-					entry["access"] = splitPermission(page.Name)
+				} else {
+					permName := strings.TrimSpace(page.Permission)
+					explicitPerm := permName != ""
+					if !explicitPerm {
+						permName = page.Name
+					}
+					if explicitPerm || permissioned[permName] {
+						entry["access"] = splitPermission(permName)
+					}
 				}
 				if home == "" && !page.HasParams() {
 					home = page.Path

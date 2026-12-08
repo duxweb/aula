@@ -96,7 +96,7 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 	})
 
 	root.Get("/debug/metrics", func(c *route.Context) error {
-		if c.Request().URL.Query().Get("gc") == "1" {
+		if c.Query[string]("gc") == "1" {
 			runtime.GC()
 		}
 		var ms runtime.MemStats
@@ -151,16 +151,15 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 			return nil
 		}
 		r := c.Request()
-		q := r.URL.Query()
-		page, _ := strconv.Atoi(q.Get("page"))
+		page := c.Query[int]("page", 1)
 		if page < 1 {
 			page = 1
 		}
-		pageSize, _ := strconv.Atoi(q.Get("pageSize"))
+		pageSize := c.Query[int]("pageSize", 20)
 		if pageSize < 1 || pageSize > 100 {
 			pageSize = 20
 		}
-		status := strings.TrimSpace(q.Get("status"))
+		status := strings.TrimSpace(c.Query[string]("status"))
 
 		countQ := m.db.Use[StressItem]()
 		listQ := m.db.Use[StressItem]()
@@ -324,7 +323,7 @@ func seedItems(ctx context.Context, db *oro.DB, count int) error {
 func main() {
 	port := envOr("BENCH_PORT", "18380")
 	driver := envOr("BENCH_DRIVER", "mysql")
-	dsn := envOr("BENCH_DSN", "root:root@tcp(127.0.0.1:3306)/aula_stress?parseTime=true&multiStatements=true&clientFoundRows=true")
+	dsn := envOr("BENCH_DSN", "root:root@tcp(127.0.0.1:3306)/aula_stress?parseTime=true&interpolateParams=true&clientFoundRows=true")
 	seedCount, _ := strconv.Atoi(envOr("BENCH_SEED", "2000"))
 	maxOpen, _ := strconv.Atoi(envOr("BENCH_MAX_OPEN_CONNS", "64"))
 
