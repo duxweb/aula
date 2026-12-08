@@ -164,8 +164,9 @@
 }
 
 /* ── Two-column cards (Quick Start & AI Skills) ───────────── */
-.aula-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.aula-cmp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
 .aula-card {
+  min-width: 0;
   border: 1px solid var(--dux-line);
   border-radius: 1rem;
   padding: 1.55rem;
@@ -186,6 +187,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 0.95rem;
   padding: 0.58rem 0.75rem;
   border-radius: 0.6rem;
@@ -194,9 +197,17 @@
   font-family: var(--vela-font-mono);
   font-size: 0.79rem;
   color: var(--dux-ink);
-  overflow-x: auto;
 }
-.aula-cmd code { white-space: nowrap; background: transparent; padding: 0; border: 0; }
+.aula-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
 .aula-cmd__copy {
   flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -261,6 +272,6 @@
 }
 
 @media (max-width: 720px) {
-  .aula-grid6, .aula-mods, .aula-cmp { grid-template-columns: 1fr; }
+  .aula-grid6, .aula-mods, .aula-cmp { grid-template-columns: minmax(0, 1fr); }
   .aula-preview__frame { height: 500px; }
 }
