@@ -48,3 +48,11 @@ Release in dependency order:
 
 The tag workflow runs the published-dependency check. Run it locally with
 `./scripts/check-release.sh` from the Aula checkout.
+
+## AI Agent Skills
+
+Install the full Aula development skills chain (`aula`, `aula-ui`, `lumi`, `oro`, `runa`) for Claude Code, Cursor, Codex, Antigravity, or other Agent Skills clients:
+
+```sh
+npx skills add duxweb/aula
+```

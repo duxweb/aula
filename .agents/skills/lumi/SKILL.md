@@ -32,14 +32,16 @@ Omit `--catalog` to query the default Lumi Admin preset Catalog.
 
 ## 3. Admin UI Guardrails
 
-- **Two list layouts only**: `LumiListPage` with top two-tier `LumiFilterBar` (`primary: true` on toolbar filters; `chips` for ≤6-option enums in advanced panel) OR `LumiListPage` with `aside` (`TreeFilter` / persistent workbench). Never hand-roll custom split grids.
-- **Overlays**: ≤5 short fields → modal (`mode: "modal"`); larger forms or any textarea → drawer (`mode: "drawer"`); long-form content → dedicated page route. Controls inside modals/drawers always use default `md` size and `100%` width; `LumiSegmented` sets `fullWidth`.
-- **Components**: Use `LumiCascader` for hierarchical trees, `LumiRepeater` over raw JSON textareas, `LumiPopconfirm` for destructive deletes, `LumiEmptyState` / `LumiEmpty` for empty states (`LumiSelect` and `LumiCascader` render localized empty/loading states natively).
+- **Two list layouts only**:
+  - **JSON Specs**: `ListPage` uses `filterFields` + `filterLayout` (`"inline"` / `"panel"`, or `toolbar` slot) + `columns` (and `aside` slot for persistent tree/workbench filters). JSON Catalog component types omit the `Lumi` prefix (`ListPage`, `Cascader`, `Repeater`, `Popconfirm`, `EmptyState`, `Empty`, `Select`, `Segmented`); always verify exact props with `lumi-check describe <Component>`.
+  - **JS pages (`@duxweb/lumi-admin`)**: `LumiListPage` with top two-tier `LumiFilterBar` (`primary: true` on toolbar filters; `chips` for ≤6-option enums in advanced panel) + `grid`/`results`, OR `LumiListPage` with `aside` (`TreeFilter` / persistent workbench) + `grid`/`results`. Never hand-roll custom split grids.
+- **Overlays**: ≤5 short fields → modal (`mode: "modal"`); larger forms or any textarea → drawer (`mode: "drawer"`); long-form content → dedicated page route. Controls inside modals/drawers always use default `md` size and `100%` width; in JS pages `LumiSegmented` sets `fullWidth` (note: JSON Catalog `Segmented` is strict `{ options, value, ariaLabel }` with no `fullWidth` prop).
+- **Components**: Use `Cascader` / `LumiCascader` for hierarchical trees (falls back to placeholder for unmatched values and renders an empty state when options are empty), `Repeater` / `LumiRepeater` over raw JSON textareas, `Popconfirm` / `LumiPopconfirm` for destructive deletes, `EmptyState` / `LumiEmptyState` & `Empty` / `LumiEmpty` for empty states (`Select` / `LumiSelect` renders localized empty/loading states natively).
 - **Monochrome shell & typography**:
   - Color marks status only; one solid primary button per view; no nested bordered cards.
   - Keep non-body UI chrome (`nav`, tabs, buttons, badges, labels, headers, chips, options, toasts) at `font-normal` (400).
-  - **Never use `.text-body`**: it compiles to `color: var(--background)` (invisible in dark mode). Use `text-sm` + `text-foreground` / `text-muted-foreground` and `text-caption` for metadata.
-  - Never use middle-dot (`·` / `•`) separators, never put counts in tabs, and use only integer utilities from Lumi's `public-utilities.css` safelist (`gap-{0..6,8,10,12}`, `p-{0..6,8,10,12}`, `rounded-panel`, `bg-subtle`, `bg-card`).
+  - **Never use `.text-body`**: it compiles to `color: var(--background)` (invisible on page surfaces in both light and dark themes). Use `text-sm` + `text-foreground` / `text-muted-foreground` for body text, and `text-caption text-muted-foreground` for muted metadata.
+  - Never use middle-dot (`·` / `•`) separators, never put counts in tabs, and use only utilities from Lumi's `public-utilities.css` safelist (`gap-{0..6,8,10,12}`, `p-{0..6,8,10,12}`, `rounded-panel`, `bg-subtle`, `bg-card`, `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`).
 - **Package boundaries**: Keep zod Catalog definitions in framework-free `/catalog` subpaths (`@duxweb/lumi/catalog`, `@duxweb/lumi-ui/catalog`, `@duxweb/lumi-admin/catalog`) free of React so `lumi-check` and Node tooling can import them cleanly.
 - **i18n**: Wrap all user-facing copy in `{ "$t": "key" }`.
 

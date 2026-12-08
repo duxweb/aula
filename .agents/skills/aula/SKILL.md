@@ -48,7 +48,7 @@ Every Aula module lives in its own Go module directory with strict boundaries:
 
 ## 3. Core `Kit` APIs & Unified i18n
 
-- **Routes & Resources**: `kit.Admin()`, `kit.API()`, `kit.Web()`, `kit.Permissions().Resource(...)`, `kit.Menus()`, `kit.Pages().Add(...)`.
+- **Routes & Resources**: `kit.Admin()`, `kit.Web()`, `kit.RouteRegistry()`, `kit.Permissions().Resource(...)`, `kit.Menus()`, `kit.Pages().Add(...)`.
 - **Unified i18n & Runtime Overrides**:
   - Register module assets via `kit.Assets(assetsFS)`. Core shared keys (`aula.action.*`, `aula.welcome.*`) live in `aula/ui/locales/{en-US,zh-CN}.json`.
   - Always read enabled locales, display names, and merged overrides via `kit.Locales()`, `kit.LocaleLabel(locale)`, `kit.Locale(acceptLanguage)`, `kit.Translator(ctx)`, and `kit.AssetRegistry().Messages(locale)` — never hardcode `en-US`/`zh-CN` lists in pages or handlers so Admin **Languages** (`/system/languages`) additions and overrides take effect everywhere (Welcome, Install, Admin, API).
@@ -59,7 +59,7 @@ Every Aula module lives in its own Go module directory with strict boundaries:
 ```sh
 aula gen module <name>                        # Scaffold a compliant Aula module
 aula module list                              # Print installed modules as JSON
-aula module add <name> [--market <url|file>]  # Add a module from a market index
+aula module add [--market <url|file>] <name>  # Add a module from a market index (flags before name)
 aula module remove <name>                     # Remove a module
 aula module eject <name>                      # Eject a module into local source
 aula plugin keygen [--out .aula/signing.key]  # Generate Ed25519 plugin signing key

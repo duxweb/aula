@@ -8,8 +8,8 @@ Register resources with `aula.Resource`. A JSON `ListPage` uses the API path rel
 
 Every list or search page (both JSON `ListPage` and JS `admin.LumiListPage`) must use **one of two layouts only**:
 
-1. **Top `FilterBar` + results (default):** `LumiListPage` with `filters` (two-tier `LumiFilterBar`: `primary: true` controls in the toolbar, secondary fields in the expandable panel where ≤6-option enums use `chips` rather than `select`) or `panel`, paired with `grid` (table) or `results` (card grid or divided search list). Never hand-roll custom top search/filter boxes.
-2. **Left sidebar filter + right list:** `LumiListPage` with `aside` (fixed-width `TreeFilter` or persistent multi-condition filter form that stacks on narrow screens) paired with `grid` or `results`. Never invent custom CSS Grid split layouts.
+1. **Top `FilterBar` + results (default):** In JSON `ListPage`, use `filterFields` + `filterLayout` (`"inline"` / `"panel"`) + `columns`. In JS `admin.LumiListPage`, use `filters` (two-tier `LumiFilterBar`: `primary: true` controls in the toolbar, secondary fields in the expandable panel where ≤6-option enums use `chips` rather than `select`) or `panel`, paired with `grid` (table) or `results` (card grid or two-band standalone search cards). Never hand-roll custom top search/filter boxes.
+2. **Left sidebar filter + right list:** `ListPage` / `LumiListPage` with `aside` (fixed-width `TreeFilter` or persistent multi-condition filter form that stacks on narrow screens) paired with `columns` (JSON) or `grid` / `results` (JS). Never invent custom CSS Grid split layouts.
 
 ## Create and edit
 
@@ -43,4 +43,4 @@ be deleted. Booleans are a `Switch`, and records of another table are a
 
 Use `kit.AddSettingsSection` for a section contributed by a module. The system settings page assembles sections per reader. A section that owns its endpoint can continue using it.
 
-Module tests can call `aulatest.CheckModule`. Page-only fixtures can call `aulatest.CheckPages`.
+Module tests can call `aulatest.CheckModule`. Page-only fixtures can call `aulatest.CheckPages`. For AI-assisted authoring and CLI validation, install the full Aula skills chain with `npx skills add duxweb/aula` and validate specs with `npx -y @duxweb/lumi-check <page.json> --kind spec --json`.

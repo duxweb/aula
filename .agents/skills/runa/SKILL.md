@@ -25,7 +25,7 @@ Runa (`github.com/duxweb/runa`, Go 1.27+) is a microkernel framework: the root m
   - Use `Context.Negotiate("text/html", "application/json")` for content negotiation and `.Fallback()` for exact-root fallback routes that yield to module routes.
   - `Registry.Version()` exposes a monotonic revision counter for route-cache invalidation.
 - **Queue (`queue`)**:
-  - Register queues (`registry.Queue("default", Workers("default"))`), workers (`registry.Worker(...)`), and typed jobs (`registry.Job[Payload](...)`), then call `registry.Freeze()`.
+  - Register queues (`registry.Queue("default", queue.Workers("default"))`), workers (`registry.Worker(...)`), and typed jobs (`registry.Job[Payload](...)`), then call `registry.Freeze()`.
   - Use `unit := queue.NewUnit(registry, "default")`. Call `unit.Drain(ctx)` to stop new reservations while letting in-flight jobs finish, and `unit.Stop(ctx)` for bounded shutdown.
 - **CRUD & Resources**:
   - Use `crud` + `crud/orostore` for standard admin/API CRUD endpoints with automatic filter, sort, pagination, and OpenAPI metadata.

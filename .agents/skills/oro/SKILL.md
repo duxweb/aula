@@ -14,7 +14,7 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
   - `db.Table("users")` — untyped table queries using **DB column names**.
   - `db.Raw(sql, args...)` — raw SQL queries.
 - **Explicit updates**: Always pass `oro.Map{"Name": "Ada", "Active": false}`. Oro never guesses whether a struct zero value should be updated.
-- **Relations**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Load via `.Preload("Orders")`.
+- **Relations**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Load via `.With("Orders")`.
 - **Safe composable conditions**: Build filters with `oro.Field("Status").Eq("active")`, `oro.Time("CreatedAt")`, and `oro.JSON("Meta")`. Operators are allowlist-validated (`IsSafeConditionOperator` / `IsSafeColumnOperator`) — never interpolate raw operators or column names from user input.
 - **UTC time & half-open ranges**: All timestamps are stored in UTC and read in `Config.Location` (default UTC). Calendar helpers compile to half-open `>= start AND < end` predicates (index-friendly; never wrap indexed columns in DB date functions).
 
@@ -22,7 +22,7 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
 
 - **Pagination**:
   - `SimplePaginate(ctx, page, perPage)` — skips `COUNT(*)` (`LIMIT+1` probe) for high-throughput lists.
-  - `CursorPaginate(ctx, cursor, limit, opts...)` — keyset pagination (O(1) deep paging) with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns.
+  - `CursorPaginate(ctx, cursor, size)` — keyset pagination (O(1) deep paging) with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns.
 - **Streaming (`iter.Seq2`, Go 1.23+ / 1.27+)**:
   - `ChunkSeq(ctx, size)` / `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batchSize)` — stream large tables with bounded memory and early `break` cancellation.
 - **Context-Propagated Transactions & Nested Savepoints**:
