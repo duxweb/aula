@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Aula 单二进制模块化 Go 应用与管理平台">
+  <title>Aula — 基于 Runa、Oro 与 Lumi 的单二进制模块化 Go 管理平台</title>
+  <defs>
+    <linearGradient id="aulaBgZh" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1020"/>
+      <stop offset="60%" stop-color="#111833"/>
+      <stop offset="100%" stop-color="#0E172A"/>
+    </linearGradient>
+    <linearGradient id="aulaAccentZh" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="420" rx="18" fill="url(#aulaBgZh)"/>
+  <rect x="1" y="1" width="1198" height="418" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <g stroke="#1E293B" stroke-width="1" opacity="0.5">
+    <line x1="640" y1="24" x2="640" y2="396"/>
+    <line x1="680" y1="120" x2="1156" y2="120"/>
+    <line x1="680" y1="210" x2="1156" y2="210"/>
+    <line x1="680" y1="300" x2="1156" y2="300"/>
+  </g>
+
+  <rect x="52" y="48" width="266" height="34" rx="17" fill="#1E1B4B" stroke="#4F46E5" stroke-width="1.5"/>
+  <text x="185" y="71" text-anchor="middle" fill="#A5B4FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18" font-weight="600">GO 模块化全栈管理平台</text>
+
+  <text x="52" y="156" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="72" font-weight="800" letter-spacing="-1.5">Aula</text>
+  <rect x="52" y="172" width="128" height="5" rx="2.5" fill="url(#aulaAccentZh)"/>
+
+  <text x="52" y="218" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" font-weight="500">基于 Runa、Oro 与预构建 Lumi 引擎，</text>
+  <text x="52" y="250" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="22" font-weight="500">开箱即用的单二进制模块化后台系统。</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
+    <rect x="52" y="294" width="188" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
+    <text x="70" y="324" fill="#34D399" font-size="24" font-weight="700">47.6k RPS</text>
+    <text x="70" y="349" fill="#94A3B8" font-size="18">分页查询 P99 1.78ms</text>
+
+    <rect x="252" y="294" width="162" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
+    <text x="270" y="324" fill="#818CF8" font-size="24" font-weight="700">48.8 MB</text>
+    <text x="270" y="349" fill="#94A3B8" font-size="18">常驻总内存</text>
+
+    <rect x="426" y="294" width="180" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
+    <text x="444" y="324" fill="#F8FAFC" font-size="24" font-weight="700">单二进制</text>
+    <text x="444" y="349" fill="#94A3B8" font-size="18">无需前端构建</text>
+  </g>
+
+  <rect x="676" y="42" width="472" height="336" rx="16" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>
+  <text x="702" y="76" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">./aula  (单二进制运行时)</text>
+
+  <rect x="700" y="96" width="424" height="62" rx="10" fill="#1E1B4B" stroke="#6366F1" stroke-width="1.5"/>
+  <text x="720" y="126" fill="#E0E7FF" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="20" font-weight="700">内嵌 Lumi 预构建管理端</text>
+  <text x="720" y="149" fill="#A5B4FC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">JSON 页面协议 · 权限菜单 · AI 界面桥接</text>
+
+  <rect x="700" y="174" width="424" height="62" rx="10" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
+  <text x="720" y="204" fill="#ECFDF5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="20" font-weight="700">官方业务模块与签名进程插件</text>
+  <text x="720" y="227" fill="#6EE7B7" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">System · Install · AI · Knowledge · Data · Extensions</text>
+
+  <rect x="700" y="252" width="204" height="104" rx="10" fill="#172554" stroke="#3B82F6" stroke-width="1.5"/>
+  <text x="720" y="286" fill="#DBEAFE" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="21" font-weight="700">Runa 微内核</text>
+  <text x="720" y="314" fill="#93C5FD" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">路由 · 认证 · 队列</text>
+  <text x="720" y="338" fill="#93C5FD" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">OpenAPI 3.1 · WS</text>
+
+  <rect x="920" y="252" width="204" height="104" rx="10" fill="#27200B" stroke="#EAB308" stroke-width="1.5"/>
+  <text x="940" y="286" fill="#FEF9C3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="21" font-weight="700">Oro ORM</text>
+  <text x="940" y="314" fill="#FDE047" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">类型安全 · 自动迁移</text>
+  <text x="940" y="338" fill="#FDE047" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="18">SQLite / MySQL / PG</text>
+</svg>

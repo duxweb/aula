@@ -1,50 +1,119 @@
-<h1 align="center">Aula</h1>
+<p align="center">
+  <img src="assets/readme/hero.svg" alt="Aula — Single-binary modular Go admin and application platform built on Runa, Oro, and Lumi" width="100%" />
+</p>
 
-<p align="center"><strong>A ready-to-run admin system built on Runa, Oro and Lumi.</strong></p>
+<p align="center">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="./benchmarks/framework-bench/README.md">Benchmarks</a> ·
+  <a href="./docs/modules.md">Guides</a> ·
+  <a href="./LICENSE">MIT License</a>
+</p>
 
-<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
+---
 
-> Status: the core, four official modules, CLI and process plugins are implemented and locally tested. Public dependency releases are pending; see the release checks before distributing the starter.
+## Proof: Cross-Framework Benchmarks
 
-*Aula* is Latin for the hall where a court met to govern: the place where affairs are run. Aula brings the DuxWeb frameworks together into one admin product you can deploy as is or extend with your own modules.
+Measured on **Apple M4 Pro (14-core, 64 GB RAM, macOS arm64)** with `oha 1.17.0` against an identical 1,000-row SQLite WAL database (`PRAGMA journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000`), 3-round medians per scenario, zero mocked results.
 
-## The family
+<p align="center">
+  <img src="assets/readme/benchmark-chart.svg" alt="Cross-framework paginated database read throughput comparison showing Aula at 47,624 RPS" width="100%" />
+</p>
 
-| Project | Role |
-| --- | --- |
-| **Runa** | Go web framework |
-| **Oro** | Go ORM |
-| **Lumi** | JSON-driven admin frontend (`@duxweb/lumi`) |
-| **Aula** | The admin system that combines them |
+| Framework | Runtime | `GET /api/ping` RPS | `GET /api/items` RPS (P99) | `POST /api/items` RPS (P99) | RSS (MB) | Errors |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **Aula (Go + Oro)** | Go 1.27.4 | 95,849 | **47,624** (1.78 ms) | 19,261 (**3.31 ms**) | 48.8 | 0 |
+| **Goravel** | Go 1.27.4 | **136,153** | 46,817 (**1.66 ms**) | **22,065** (3.53 ms) | 45.8 | 2 |
+| **Laravel for Go** | Go 1.27.4 | 107,809 | 26,516 (2.76 ms) | 21,909 (3.96 ms) | 42.0 | 0 |
+| **Gin** | Go 1.27.4 | 95,245 | 22,528 (6.14 ms) | 20,068 (4.07 ms) | 59.5 | 0 |
+| **Axum** | Rust 1.100 | 105,609 | 42,089 (5.49 ms) | 7,371 (39.27 ms) | **10.5** | 0 |
+| **Loco.rs** | Rust 1.100 | 103,541 | 42,420 (4.90 ms) | 6,610 (39.27 ms) | 18.8 | 0 |
+| **Laravel for Rust** | Rust 1.100 | 81,602 | 28,092 (11.70 ms) | 5,455 (44.35 ms) | 34.3 | 0 |
+| **Webman** | PHP 8.4 (8w) | 90,312 | 23,465 (35.67 ms) | 11,895 (20.53 ms) | 147.5 | 0 |
+| **Laravel PHP** | PHP 8.4 FPM+Nginx | 5,965 | 3,402 (18.49 ms) | 2,087 (32.93 ms) | 317.0 | 0 |
 
-Runa, Oro and Lumi are libraries for developers. Aula is a product: it ships the features every admin needs and leaves room for business modules.
+> Full methodology, exact framework versions, cold-start times, internal Go micro-benchmarks, and one-command local reproduction live in [`benchmarks/framework-bench/README.md`](./benchmarks/framework-bench/README.md).
 
-## Current core
+---
 
-- Adapts Aula modules to the Runa lifecycle and dependency ordering.
-- Provides typed request events, permission-named admin routes, recursive menus, module-scoped assets, and OpenAPI 3.1 output.
-- Filters menu entries when their alias matches a registered route name.
-- Serves the embedded Lumi admin base or a project's own build, configuration, manifests, module pages, and translations.
-- Handles database setup, schema previews and synchronization, seeds, and upgrades.
+## What Aula Is
 
-The starter includes `system`, `install`, `ai` and `knowledge`: automatic installation/restarts, administrator management, AI providers/models/assistants, approvals, MCP tokens, document ingestion and knowledge search. Signed process plugins support installation, upgrade, disable, uninstall and recovery through the admin interface.
+*Aula* is Latin for the hall where affairs are governed. It combines the DuxWeb Go & React stack into one production-ready modular admin platform that ships as a **single binary**:
 
-The frontend base can come from a project directory, an embedded filesystem, or a CDN. See [frontend builds and paths](./docs/frontend.md) for the build contract and starter configuration.
+- **Zero frontend build required**: embeds the prebuilt [Lumi](https://github.com/duxweb/lumi) JSON-driven admin shell (`base/`, 4.8 MB) while still supporting custom project builds or CDN hosting.
+- **Modular from day one**: register Go business modules with dependency ordering, recursive menus, explicit page & route RBAC, module-scoped assets, OpenAPI 3.1, and signed gRPC process plugins.
+- **Built for AI workflows**: ships native MCP tool catalogs, approval workflows, and an AI UI bridge so assistants can inspect and operate admin pages safely under RBAC.
 
-## Development dependencies
+## Architecture
 
-Published modules use versioned dependencies. Cross-repository development uses temporary modfiles with local `replace` directives; published configuration does not depend on sibling repositories. See [development and release dependencies](./docs/development.md) for the local helper and release prerequisites. Public dependency downloads must pass before a clean checkout can be advertised as ready to run.
+<p align="center">
+  <img src="assets/readme/architecture.svg" alt="Aula architecture connecting Lumi JSON Admin UI, Aula core on Runa, and Oro ORM" width="100%" />
+</p>
 
-## Guides
+## Quick Start
 
-- [Modules, permissions and commands](./docs/modules.md)
-- [Signed plugins and the market](./docs/plugins.md)
-- [AI, knowledge and MCP](./docs/ai.md)
-- [System storage and upload methods](./docs/storage.md)
+Requires **Go 1.27+**.
+
+```bash
+go get github.com/duxweb/aula
+```
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+)
+
+type HelloModule struct{}
+
+func (HelloModule) Name() string { return "hello" }
+
+func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
+	kit.Web().Get("/api/hello", func(c *route.Context) error {
+		return c.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
+	})
+	return nil
+}
+
+func main() {
+	app := aula.New().Module(HelloModule{})
+	if err := app.Run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Run it directly:
+
+```bash
+go run . serve
+```
+
+## The DuxWeb Family
+
+| Project | Role | Repository |
+| --- | --- | --- |
+| **Runa** | Micro-kernel Go web framework | [duxweb/runa](https://github.com/duxweb/runa) |
+| **Oro** | Typed Go ORM with structural isolation | [duxweb/oro](https://github.com/duxweb/oro) |
+| **Lumi** | JSON-driven React UI & Admin framework | [duxweb/lumi](https://github.com/duxweb/lumi) |
+| **Aula** | Single-binary modular admin platform | `github.com/duxweb/aula` |
+| **Aula Modules** | Official `system`, `install`, `ai`, `knowledge`, `data`, `extensions` modules | `github.com/duxweb/aula-modules` |
+
+## Documentation
+
+- [Modules, permissions, and commands](./docs/modules.md)
+- [Admin JSON pages & custom JS extensions](./docs/admin-pages.md)
+- [Frontend base builds and paths](./docs/frontend.md)
+- [Signed process plugins and market](./docs/plugins.md)
+- [AI, knowledge, and MCP integration](./docs/ai.md)
+- [Storage drivers and uploads](./docs/storage.md)
 - [Homepage and HTTP responses](./docs/http.md)
-- [Installation database preparation](./docs/installation.md)
-- [Local verification and release boundary](./docs/verification.md)
-- [Architecture plan](./plan/README.md)
+- [Installation and database setup](./docs/installation.md)
+- [Development dependencies & verification](./docs/development.md)
 
 ## License
 

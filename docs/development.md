@@ -40,7 +40,8 @@ Release in dependency order:
 2. Update Aula to those published versions, tidy its module, run checks without
    local replacements, and publish Aula.
 3. Update and publish all official modules with directory-prefixed tags:
-   `system/v0.1.0`, `install/v0.1.0`, `ai/v0.1.0` and `knowledge/v0.1.0`.
+   `system/v0.1.0`, `install/v0.1.0`, `ai/v0.1.0`, `knowledge/v0.1.0`,
+   `data/v0.1.0`, and `extensions/v0.1.0`.
    Publish the AI contracts before the knowledge module that consumes them.
 4. Update the starter to those versions, tidy its module, and verify a clean
    checkout with the other repositories absent.

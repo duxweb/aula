@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Aula request lifecycle from Lumi Admin UI to Runa, modules, and Oro ORM">
+  <title>Aula Architecture — From JSON UI to Modular Go Backend &amp; Oro ORM</title>
+  <rect x="0" y="0" width="1200" height="360" rx="18" fill="#0B1020"/>
+  <rect x="1" y="1" width="1198" height="358" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <text x="44" y="48" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="700">How Aula Connects Frontend, Modules, and Data</text>
+
+  <!-- Column 1: Client -->
+  <rect x="44" y="78" width="310" height="240" rx="14" fill="#131B36" stroke="#6366F1" stroke-width="1.5"/>
+  <text x="68" y="114" fill="#A5B4FC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">1. Client &amp; AI Surface</text>
+  <text x="68" y="150" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Prebuilt Lumi Base (4.8 MB)</text>
+  <text x="68" y="184" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• JSON Spec + Custom JS Ext</text>
+  <text x="68" y="218" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• AI Assistant &amp; UI Bridge</text>
+  <text x="68" y="252" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• OpenAPI 3.1 / MCP Clients</text>
+
+  <!-- Arrow 1 -->
+  <line x1="354" y1="198" x2="416" y2="198" stroke="#6366F1" stroke-width="3"/>
+  <polygon points="416,190 432,198 416,206" fill="#6366F1"/>
+
+  <!-- Column 2: Aula Core -->
+  <rect x="434" y="78" width="332" height="240" rx="14" fill="#111C38" stroke="#10B981" stroke-width="1.5"/>
+  <text x="458" y="114" fill="#6EE7B7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">2. Aula Core (on Runa)</text>
+  <text x="458" y="150" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Dependency-Ordered Modules</text>
+  <text x="458" y="184" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Explicit Page &amp; Route RBAC</text>
+  <text x="458" y="218" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Bounded TTL + Singleflight Cache</text>
+  <text x="458" y="252" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Signed gRPC Process Plugins</text>
+  <text x="458" y="286" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Guided Setup &amp; Schema Sync</text>
+
+  <!-- Arrow 2 -->
+  <line x1="766" y1="198" x2="828" y2="198" stroke="#10B981" stroke-width="3"/>
+  <polygon points="828,190 844,198 828,206" fill="#10B981"/>
+
+  <!-- Column 3: Data & Infra -->
+  <rect x="846" y="78" width="310" height="240" rx="14" fill="#1B1910" stroke="#EAB308" stroke-width="1.5"/>
+  <text x="870" y="114" fill="#FDE047" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">3. Data &amp; Services</text>
+  <text x="870" y="150" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Oro ORM (SQLite / MySQL / PG)</text>
+  <text x="870" y="184" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Structural Tenant &amp; Soft-Delete</text>
+  <text x="870" y="218" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Storage Drivers (Local / S3)</text>
+  <text x="870" y="252" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">• Queues, Schedules &amp; Events</text>
+</svg>

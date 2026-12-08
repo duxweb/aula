@@ -1,0 +1,37 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchtime:
+        description: "Duration per benchmark iteration"
+        required: false
+        default: "500ms"
+      count:
+        description: "Number of runs"
+        required: false
+        default: "3"
+
+jobs:
+  aula-go-bench:
+    name: Aula Go Micro-Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go Benchmarks
+        run: |
+          go test -bench=. -benchmem -run '^$' \
+            -benchtime="${{ inputs.benchtime || '500ms' }}" \
+            -count="${{ inputs.count || '3' }}" \
+            ./... | tee aula-bench.txt
+
+      - name: Upload benchmark log
+        uses: actions/upload-artifact@v4
+        with:
+          name: aula-go-bench-results
+          path: aula-bench.txt

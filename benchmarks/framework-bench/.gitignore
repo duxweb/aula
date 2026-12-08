@@ -1,0 +1,16 @@
+# Build artifacts & dependencies
+bin/
+data/
+results/
+*/bin/
+*/target/
+*/vendor/
+*/node_modules/
+*/runtime/
+*/storage/
+*/bootstrap/cache/*.php
+laravel-php/.env
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

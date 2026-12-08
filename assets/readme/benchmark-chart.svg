@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Cross-framework paginated database read benchmark chart comparing Aula against 8 Go, Rust, and PHP frameworks">
+  <title>Cross-Framework Benchmark — Paginated DB Read (GET /api/items, RPS, Apple M4 Pro)</title>
+  <defs>
+    <linearGradient id="aulaBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="500" rx="18" fill="#0B1020"/>
+  <rect x="1" y="1" width="1198" height="498" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <text x="44" y="50" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="26" font-weight="700">Cross-Framework DB Read Throughput (GET /api/items, RPS)</text>
+  <text x="44" y="80" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">Apple M4 Pro · 1,000-row SQLite WAL · oha -c 32 (3-round median, higher is better)</text>
+
+  <!-- Bars: max width 720px = 47,624.4 RPS -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- 1. Aula -->
+    <text x="44" y="130" fill="#F8FAFC" font-size="20" font-weight="700">Aula (Go + Oro)</text>
+    <rect x="250" y="108" width="720" height="30" rx="6" fill="url(#aulaBar)"/>
+    <text x="986" y="130" fill="#34D399" font-size="20" font-weight="700">47,624 RPS · 1.78ms</text>
+
+    <!-- 2. Goravel -->
+    <text x="44" y="172" fill="#CBD5E1" font-size="20">Goravel (Go)</text>
+    <rect x="250" y="150" width="708" height="30" rx="6" fill="#334155"/>
+    <text x="974" y="172" fill="#CBD5E1" font-size="20">46,817 RPS · 1.66ms</text>
+
+    <!-- 3. Loco.rs -->
+    <text x="44" y="214" fill="#CBD5E1" font-size="20">Loco.rs (Rust)</text>
+    <rect x="250" y="192" width="641" height="30" rx="6" fill="#334155"/>
+    <text x="907" y="214" fill="#CBD5E1" font-size="20">42,420 RPS · 4.90ms</text>
+
+    <!-- 4. Axum -->
+    <text x="44" y="256" fill="#CBD5E1" font-size="20">Axum (Rust)</text>
+    <rect x="250" y="234" width="636" height="30" rx="6" fill="#334155"/>
+    <text x="902" y="256" fill="#CBD5E1" font-size="20">42,089 RPS · 5.49ms</text>
+
+    <!-- 5. Laravel for Rust -->
+    <text x="44" y="298" fill="#CBD5E1" font-size="20">Laravel Rust</text>
+    <rect x="250" y="276" width="425" height="30" rx="6" fill="#475569"/>
+    <text x="691" y="298" fill="#CBD5E1" font-size="20">28,092 RPS · 11.70ms</text>
+
+    <!-- 6. Laravel for Go -->
+    <text x="44" y="340" fill="#CBD5E1" font-size="20">Laravel Go</text>
+    <rect x="250" y="318" width="401" height="30" rx="6" fill="#475569"/>
+    <text x="667" y="340" fill="#CBD5E1" font-size="20">26,516 RPS · 2.76ms</text>
+
+    <!-- 7. Webman -->
+    <text x="44" y="382" fill="#CBD5E1" font-size="20">Webman (PHP)</text>
+    <rect x="250" y="360" width="355" height="30" rx="6" fill="#475569"/>
+    <text x="621" y="382" fill="#CBD5E1" font-size="20">23,465 RPS · 35.67ms</text>
+
+    <!-- 8. Gin -->
+    <text x="44" y="424" fill="#CBD5E1" font-size="20">Gin (Go)</text>
+    <rect x="250" y="402" width="341" height="30" rx="6" fill="#475569"/>
+    <text x="607" y="424" fill="#CBD5E1" font-size="20">22,528 RPS · 6.14ms</text>
+
+    <!-- 9. Laravel PHP-FPM -->
+    <text x="44" y="466" fill="#CBD5E1" font-size="20">Laravel PHP-FPM</text>
+    <rect x="250" y="444" width="52" height="30" rx="6" fill="#64748B"/>
+    <text x="318" y="466" fill="#94A3B8" font-size="20">3,402 RPS · 18.49ms</text>
+  </g>
+</svg>

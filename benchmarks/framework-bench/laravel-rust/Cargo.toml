@@ -1,0 +1,19 @@
+[package]
+name = "bench-laravel-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+laravel-rust = "0.2"
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.25"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

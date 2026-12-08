@@ -1,6 +1,6 @@
 # 多仓库发版与 Tag 检查清单
 
-本清单说明当 6 个关联仓库准备正式对外发布时，如何按 Go 模块依赖顺序打 tag 并推送，使 [scripts/check-release.sh](file:///Volumes/Web/aula/scripts/check-release.sh) 在 `GOWORK=off` 下全部通过。
+本清单说明当 6 个关联仓库准备正式对外发布时，如何按 Go 模块依赖顺序打 tag 并推送，使 [scripts/check-release.sh](../scripts/check-release.sh) 在 `GOWORK=off` 下全部通过。
 
 ## 依赖顺序（严格自底向上）
 

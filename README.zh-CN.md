@@ -1,51 +1,120 @@
-<h1 align="center">Aula</h1>
+<p align="center">
+  <img src="assets/readme/hero-zh.svg" alt="Aula — 基于 Runa、Oro 与 Lumi 的单二进制模块化 Go 管理平台" width="100%" />
+</p>
 
-<p align="center"><strong>基于 Runa、Oro 和 Lumi 的开箱即用后台系统</strong></p>
+<p align="center">
+  <a href="./README.md">English</a> · <strong>简体中文</strong> ·
+  <a href="./benchmarks/framework-bench/README.md">性能基准</a> ·
+  <a href="./docs/modules.md">开发指南</a> ·
+  <a href="./LICENSE">MIT 协议</a>
+</p>
 
-<p align="center"><a href="./README.md">English</a> · <strong>简体中文</strong></p>
+---
 
-> 状态：core、四个官方模块、CLI 和进程插件已实现并通过本地联调；公开依赖版本仍待发布，分发 starter 前须完成发布检查。
+## 实测对比：跨语言全栈框架基准测试
 
-*Aula* 在拉丁语里指宫廷议事、理政的大殿，也就是处理事务的地方。Aula 把 DuxWeb 的几个框架整合成一个完整的后台产品，可以直接部署使用，也可以在上面开发自己的业务模块。
+以下数据在 **Apple M4 Pro（14 核 / 64 GB RAM，macOS arm64）** 本机静默环境下，使用 `oha 1.17.0` 针对同一份 1,000 行 SQLite WAL 数据库（`journal_mode=WAL; synchronous=NORMAL; busy_timeout=5000`）连续运行 3 轮取中位数，完整脚本可一键复现。
 
-## 产品家族
+<p align="center">
+  <img src="assets/readme/benchmark-chart.svg" alt="跨框架分页查询吞吐对比图：Aula 达到 47,624 RPS" width="100%" />
+</p>
 
-| 项目 | 定位 |
-| --- | --- |
-| **Runa** | Go Web 框架 |
-| **Oro** | Go ORM |
-| **Lumi** | JSON 驱动的后台前端框架（`@duxweb/lumi`） |
-| **Aula** | 整合以上三者的后台系统 |
+| 框架 | 运行时 | `GET /api/ping` RPS | `GET /api/items` RPS（P99） | `POST /api/items` RPS（P99） | 常驻内存 (MB) | 错误数 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **Aula (Go + Oro)** | Go 1.27.4 | 95,849 | **47,624**（1.78 ms） | 19,261（**3.31 ms**） | 48.8 | 0 |
+| **Goravel** | Go 1.27.4 | **136,153** | 46,817（**1.66 ms**） | **22,065**（3.53 ms） | 45.8 | 2 |
+| **Laravel for Go** | Go 1.27.4 | 107,809 | 26,516（2.76 ms） | 21,909（3.96 ms） | 42.0 | 0 |
+| **Gin** | Go 1.27.4 | 95,245 | 22,528（6.14 ms） | 20,068（4.07 ms） | 59.5 | 0 |
+| **Axum** | Rust 1.100 | 105,609 | 42,089（5.49 ms） | 7,371（39.27 ms） | **10.5** | 0 |
+| **Loco.rs** | Rust 1.100 | 103,541 | 42,420（4.90 ms） | 6,610（39.27 ms） | 18.8 | 0 |
+| **Laravel for Rust** | Rust 1.100 | 81,602 | 28,092（11.70 ms） | 5,455（44.35 ms） | 34.3 | 0 |
+| **Webman** | PHP 8.4（8 进程） | 90,312 | 23,465（35.67 ms） | 11,895（20.53 ms） | 147.5 | 0 |
+| **Laravel PHP** | PHP 8.4 FPM+Nginx | 5,965 | 3,402（18.49 ms） | 2,087（32.93 ms） | 317.0 | 0 |
 
-Runa、Oro、Lumi 是给开发者引用的库；Aula 是产品，提供每个后台都要用的通用功能，并留出业务模块的扩展空间。
+> 完整测试方法、精确框架版本、冷启动耗时、Aula 内部 Go 微基准与一键复现脚本见 [`benchmarks/framework-bench/README.md`](./benchmarks/framework-bench/README.md)。
 
-## 当前 core
+---
 
-- 将 Aula 模块接入 Runa 生命周期并按依赖排序。
-- 提供类型化请求事件、以权限名命名的管理路由、递归菜单、模块资源和 OpenAPI 3.1 输出。
-- 菜单 alias 与已注册路由名一致时，按该路由权限过滤菜单。
-- 输出默认内嵌或项目自编译的 Lumi 后台基座、配置、manifest、模块页面与翻译。
-- 提供数据库安装、表结构预览与同步、seed 和升级函数。
+## Aula 是什么
 
-starter 已预装 `system`、`install`、`ai`、`knowledge`，提供自动安装重启、系统管理、AI 模型与助手、审批、MCP 令牌、文档入库和知识检索。已签名进程插件支持后台安装、升级、启停、卸载与恢复。
+*Aula* 源自拉丁语，意为「议事之厅」。它将 DuxWeb 生态的 Go 后端与 React 管理端整合成一个**单二进制可部署**的模块化后台产品平台：
 
-前端基座支持项目自己的构建目录、嵌入文件系统或 CDN。构建约定与 starter 配置见[前端基座和路径说明](./docs/frontend.md)。
+- **零前端构建部署**：内嵌预构建的 [Lumi](https://github.com/duxweb/lumi) JSON 驱动管理端基础包（`base/`，4.8 MB），同时也支持自定义项目前端或 CDN 托管。
+- **开箱即用的模块体系**：提供按依赖排序的 Go 模块生命周期、递归菜单、显式页面与路由 RBAC 鉴权、模块静态资源、OpenAPI 3.1 与签名 gRPC 进程插件。
+- **面向 AI 时代设计**：内置 MCP 工具目录、审批流与 AI 界面桥接能力，让智能体在权限边界内安全检查并操作管理后台页面。
 
-## 开发依赖
+## 架构总览
 
-发布配置使用带版本的模块依赖。跨仓库联调用临时 modfile 的 `replace`，发布配置不依赖兄弟仓库或开发机目录。[开发与发布说明](./docs/development.md)提供本地联调工具和发布前提。必须先通过公开依赖下载检查，才能保证外部开发者干净克隆后直接运行。
+<p align="center">
+  <img src="assets/readme/architecture.svg" alt="Aula 架构图：连接 Lumi JSON 管理端、基于 Runa 的 Aula 核心与 Oro ORM" width="100%" />
+</p>
 
-## 开发说明
+## 快速开始
+
+环境要求：**Go 1.27+**。
+
+```bash
+go get github.com/duxweb/aula
+```
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/duxweb/aula"
+	"github.com/duxweb/runa/route"
+)
+
+type HelloModule struct{}
+
+func (HelloModule) Name() string { return "hello" }
+
+func (HelloModule) Register(_ context.Context, kit *aula.Kit) error {
+	kit.Web().Get("/api/hello", func(c *route.Context) error {
+		return c.JSON(map[string]any{"ok": true, "message": "Hello from Aula"})
+	})
+	return nil
+}
+
+func main() {
+	app := aula.New().Module(HelloModule{})
+	if err := app.Run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+直接启动：
+
+```bash
+go run . serve
+```
+
+## DuxWeb 生态矩阵
+
+| 项目 | 定位 | 仓库 |
+| --- | --- | --- |
+| **Runa** | 微内核 Go Web 框架 | [duxweb/runa](https://github.com/duxweb/runa) |
+| **Oro** | 类型安全 Go ORM（双层结构隔离） | [duxweb/oro](https://github.com/duxweb/oro) |
+| **Lumi** | JSON 驱动的 React UI 与管理端框架 | [duxweb/lumi](https://github.com/duxweb/lumi) |
+| **Aula** | 单二进制模块化后台平台 | `github.com/duxweb/aula` |
+| **Aula Modules** | 官方 `system` / `install` / `ai` / `knowledge` / `data` / `extensions` 模块 | `github.com/duxweb/aula-modules` |
+
+## 开发文档
 
 - [模块、权限与命令](./docs/modules.md)
-- [签名插件与市场](./docs/plugins.md)
-- [AI、知识库与 MCP](./docs/ai.md)
-- [系统存储与上传方式](./docs/storage.md)
-- [默认首页与 HTTP 响应](./docs/http.md)
-- [安装时自动创建数据库](./docs/installation.md)
-- [本地验证与发布边界](./docs/verification.md)
-- [架构方案](./plan/README.md)
+- [管理端 JSON 页面与自定义 JS 扩展](./docs/admin-pages.md)
+- [前端基础包构建与路径](./docs/frontend.md)
+- [签名进程插件与插件市场](./docs/plugins.md)
+- [AI、知识库与 MCP 集成](./docs/ai.md)
+- [存储驱动与上传策略](./docs/storage.md)
+- [首页与 HTTP 响应约定](./docs/http.md)
+- [安装引导与数据库准备](./docs/installation.md)
+- [开发依赖与本地验证](./docs/development.md)
 
-## 许可证
+## 开源协议
 
 MIT
