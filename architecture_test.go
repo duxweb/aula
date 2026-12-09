@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,6 +40,57 @@ func TestCoreImportDirection(t *testing.T) {
 				if imp == consumer || strings.HasPrefix(imp, consumer+"/") {
 					t.Errorf("%s imports consumer %s", path, imp)
 				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCoreDomainBoundaries ensures core Aula stays free of business-module-specific
+// files, events, routes, and ownership literals (such as CMS or data-module internals).
+func TestCoreDomainBoundaries(t *testing.T) {
+	forbiddenFiles := map[string]bool{
+		"cms.go":          true,
+		"report_pages.go": true,
+	}
+	forbiddenLiterals := []string{
+		`"aula.cms.`,
+		`"cms.entry.`,
+		`"cms.form.`,
+		`"/api/admin/data/`,
+		`"data.entry.`,
+		`"data.reports"`,
+		`"data.models"`,
+		`Owner: "data"`,
+	}
+
+	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != "." && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "testdata" || entry.Name() == "vendor" || entry.Name() == "node_modules" || entry.Name() == "benchmarks" || entry.Name() == "docs") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		if forbiddenFiles[filepath.Base(path)] {
+			t.Errorf("core must not contain business-module file %s", path)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		content := string(raw)
+		for _, literal := range forbiddenLiterals {
+			if strings.Contains(content, literal) {
+				t.Errorf("%s contains business-module literal %s; keep core domain-agnostic", path, literal)
 			}
 		}
 		return nil

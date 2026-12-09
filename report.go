@@ -19,9 +19,6 @@ const (
 
 	// ReportQueryEventPrefix routes structured queries to dataset executors.
 	ReportQueryEventPrefix = "aula.report.query."
-
-	// ReportPagesEvent collects report pages visible in the current manifest.
-	ReportPagesEvent = "aula.report.pages"
 )
 
 type ReportField struct {
@@ -114,19 +111,6 @@ type ReportResult struct {
 }
 
 type ReportQueryHandler func(ctx context.Context, query ReportQuery) (*ReportResult, error)
-
-type ReportPublishedPage struct {
-	Slug       string `json:"slug"`
-	Title      string `json:"title"`
-	Icon       string `json:"icon,omitempty"`
-	MenuParent string `json:"menu_parent,omitempty"`
-	MenuSort   int    `json:"menu_sort,omitempty"`
-	Permission string `json:"permission,omitempty"`
-}
-
-type ReportPublishedPages struct {
-	Items []ReportPublishedPage `json:"items"`
-}
 
 var reportIdentifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 var reportDatasetKey = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)

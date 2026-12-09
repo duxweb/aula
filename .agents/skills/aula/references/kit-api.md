@@ -59,10 +59,11 @@ kit.Host(units ...host.Unit)        // background host units started during serv
 // Multi-Domain Analytics & Stats
 kit.Stats() *aula.Stats             // atomic in-memory merge + async flush + UV dedup
 
-// Assets, Menus & Unified i18n
+// Assets, Menus, Dynamic Pages & Unified i18n
 kit.Assets(filesystem fs.FS) error  // embed all:pages all:locales (and settings)
 kit.AssetRegistry() *moduleassets.Registry
 kit.Menus() *aula.ModuleMenus
+kit.AddDynamicPages(name string, build func(ctx context.Context) ([]aula.DynamicPage, error))
 kit.Locales() []string
 kit.LocaleLabel(locale string) string
 kit.Locale(acceptLanguage string) string
