@@ -308,10 +308,12 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 							add("drawer_mode", name, location+"/params/mode", "Open the multiline field "+id+" in a drawer")
 						}
 					})
-					expected := pageResource(document)
-					actual := pageResource(target)
-					if expected != "" && actual != "" && expected != actual {
-						add("drawer_resource", name, location+"/params/src", "The form and its list must use the same API resource")
+					if pageRoot(document)["type"] == "ListPage" {
+						expected := pageResource(document)
+						actual := pageResource(target)
+						if expected != "" && actual != "" && expected != actual {
+							add("drawer_resource", name, location+"/params/src", "The form and its list must use the same API resource")
+						}
 					}
 				}
 			}

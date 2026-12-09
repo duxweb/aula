@@ -135,12 +135,14 @@ func TestDrawerResourceCheckLooksThroughPageWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 	filesystem := pageFixture(t, func(d map[string]any) {
+		pageRoot(d)["type"] = "ListPage"
 		object(d["elements"])["open"] = map[string]any{"type": "Button", "on": map[string]any{"press": map[string]any{"action": "openDrawer", "params": map[string]any{"src": "pages/roles-create.json"}}}}
 	})
 	var target map[string]any
 	if err := json.Unmarshal(filesystem["pages/roles.json"].Data, &target); err != nil {
 		t.Fatal(err)
 	}
+	pageRoot(target)["type"] = "FormPage"
 	object(pageRoot(target)["props"])["resource"] = "departments"
 	object(target["elements"])["wrapper"] = map[string]any{"type": "Page", "props": map[string]any{}, "children": []string{"page"}}
 	target["root"] = "wrapper"

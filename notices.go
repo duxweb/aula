@@ -41,6 +41,9 @@ type Notice struct {
 // NoticeRoleRecipients returns the active administrators in the supplied roles.
 var NoticeRoleRecipients = RequestOf[[]uint64, []uint64]("aula.notices.role_recipients")
 
+// NoticeAllRecipients returns all active administrator IDs.
+var NoticeAllRecipients = RequestOf[struct{}, []uint64]("aula.notices.all_recipients")
+
 // NoticeResolveInput marks the notices with a key as dealt with, for the
 // given recipients or, when none are named, for everyone.
 type NoticeResolveInput struct {

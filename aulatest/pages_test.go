@@ -326,4 +326,66 @@ func TestListPageDriftRules(t *testing.T) {
 			t.Fatalf("expected settings_page_wrapper, got %#v", issues)
 		}
 	})
+
+	t.Run("FormPage opening related-resource drawer is allowed", func(t *testing.T) {
+		parent, err := json.Marshal(map[string]any{
+			"root": "page",
+			"elements": map[string]any{
+				"page": map[string]any{
+					"type": "FormPage",
+					"props": map[string]any{
+						"resource":   "sample/rules",
+						"id":         "default",
+						"title":      map[string]any{"$t": "sample.items"},
+						"valuesPath": "/values",
+					},
+					"children": []any{"openBtn"},
+				},
+				"openBtn": map[string]any{
+					"type":  "Button",
+					"props": map[string]any{"label": map[string]any{"$t": "sample.items"}},
+					"on": map[string]any{
+						"press": map[string]any{
+							"action": "openDrawer",
+							"params": map[string]any{
+								"src":  "/admin/assets/sample/pages/tpl-edit.json",
+								"mode": "drawer",
+								"id":   map[string]any{"$state": "/row/code"},
+							},
+						},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		drawer, err := json.Marshal(map[string]any{
+			"root": "form",
+			"elements": map[string]any{
+				"form": map[string]any{
+					"type": "FormPage",
+					"props": map[string]any{
+						"resource":   "sample/templates",
+						"id":         map[string]any{"$state": "/drawer/id"},
+						"title":      map[string]any{"$t": "sample.items"},
+						"valuesPath": "/values",
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := fstest.MapFS{
+			"pages/rules.json":    {Data: parent},
+			"pages/tpl-edit.json": {Data: drawer},
+			"locales/en-US.json":  {Data: []byte(`{"sample.items":"Sample"}`)},
+			"locales/zh-CN.json":  {Data: []byte(`{"sample.items":"示例"}`)},
+		}
+		issues := InspectPages(files, nil, Options{})
+		if hasIssue(issues, "drawer_resource") {
+			t.Fatalf("did not expect drawer_resource for FormPage cross-resource drawer, got %#v", issues)
+		}
+	})
 }
