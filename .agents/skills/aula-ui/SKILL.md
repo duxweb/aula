@@ -9,10 +9,13 @@ Follow these rules strictly whenever creating, editing, or reviewing any Aula / 
 
 ## 1. JSON-First Rule & Mandatory Field → Component Mapping
 
+**Never Reinvent — Use Built-In Catalog Components & Actions First**: Whenever Lumi's 141 built-in Catalog components or 24 built-in actions already cover the requirement (verify via `lumi-check catalog` / `describe`), **always use them directly** — never hand-roll custom React/JS widgets, custom filter bars, custom dialogs, or ad-hoc `fetch` wrappers.
+
 Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; drop down to JS module pages (`pages/*.js`) only when custom interactivity cannot be expressed in JSON, and build custom React components last. **Never fall back to a plain text `Input` when a native Lumi Catalog component exists** (full 141-component & 24-action inventory is in the companion **`lumi`** skill):
 
 | Data / Field Type | Mandatory JSON Component | Notes |
 | :--- | :--- | :--- |
+| **Registered / subscribed / injected lists & FK refs** (drivers, providers, channels, event topics, handlers, queues, tasks, disks, dictionaries, modules, roles) | **`Select` / `MultiSelect` / `Cascader` / `TreeSelect` / `RecordPicker`** (with remote `source` / options API) | **NEVER** downgrade to plain `Input` forcing manual code entry; always display localized human-readable labels (`label` / `{ "$t": "..." }`) instead of bare internal codes |
 | Date (`YYYY-MM-DD`) | `DatePicker` (`clearable: true`) | Never use a plain text input with `"YYYY-MM-DD"` placeholder |
 | DateTime / Time / Range | `DateTimePicker` / `TimePicker` / `DateRangePicker` | Native calendar/time pickers |
 | Number / Quota / Sort | `NumberInput` (`min`, `max`, `step`) | Never use plain text input |

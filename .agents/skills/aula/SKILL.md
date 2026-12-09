@@ -17,7 +17,9 @@ Install the full chain in one command via `npx skills add duxweb/aula`. Route sp
 | Aula Admin UI layout, FilterBar, overlays, typography, components, JS module pages | **`aula-ui`** |
 | Native json-render JSON Specs (`$state`/`Query`/`submitForm`), Catalog/Registry, `lumi-check` | **`lumi`** |
 | Database models, generic queries, relations, pagination, streaming, transactions, encryption | **`oro`** |
-| HTTP router, middleware, queues, schedules, auth/RBAC, AI, capability drivers | **`runa`** |
+| HTTP router, middleware, CRUD, crypt, queues, schedules, auth/RBAC, AI, capability drivers | **`runa`** |
+
+> **Never Reinvent — Use Built-In APIs First**: Whenever `Kit`, Runa, Oro, or Lumi already provides a method or component (`kit.Crypt()`, `kit.Cache()`, `kit.Queues()`, `kit.Tasks()`, `kit.Storage()`, `kit.Events()`, `kit.Stats()`, `kit.Auth()`, `kit.Tools()`, `kit.Translator(ctx)`, `kit.Locales()`, `kit.Admin()`, `kit.API()`), **always use it directly** instead of hand-rolling custom AES/HMAC/JWT wrappers, custom `.key` files, custom cache/queue/i18n/router helpers, or manual UI widgets. Check **`references/kit-api.md`** before writing helper code.
 
 ## 2. Strict Module Structure (Enforced by `aulatest.InspectStructure`)
 
@@ -61,8 +63,13 @@ Every Aula module lives in its own Go module directory with strict boundaries:
 - **Universal Multi-Domain, Multi-Dimensional Stats (`kit.Stats()`)**:
   - Backed by `system_stats` (`aula-modules/system`): atomic in-memory merge + periodic/shutdown async flush + 30-day automatic hourly bucket pruning + UV deduplication via `kit.Cache()`.
   - Record orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device` — never Cartesian products!), set `Hourly: true` for trend charts (high-cardinality `"target"` skips hourly by default), and attach an optional offline GeoIP resolver via `kit.Stats().SetRegionResolver(fn)` for map charts.
-- **Oro Models & Hidden Secrets**:
-  - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, and mark sensitive columns `.Hidden()` in `Define` whenever querying with `SelectHidden(...)`. Encrypt stored secrets with AES-256-GCM.
+- **Oro Models, Hidden Columns & Unified `kit.Crypt()`**:
+  - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, and mark sensitive columns `.Hidden()` in `Define` whenever querying with `SelectHidden(...)`.
+  - Module business credentials (e.g. AI provider keys, storage keys, API app secrets) are stored directly in DB behind RBAC + `.Hidden()`/`SelectHidden(...)` + API response masking — **do NOT create per-module `.key` files**.
+  - Whenever application-level encryption, HMAC signing, or purpose-isolated key derivation (including JWT keys via `kit.Crypt().DeriveKey("jwt")`) is needed, always use **`kit.Crypt()`** (`config/app.toml` `secret` & `previous_secrets`, auto-generated during `/install` or backfilled on installed startup, rotated via `crypt:key` / `crypt:rotate`).
+- **Registered / Subscribed Options Contract**:
+  - Every registered, plugin-injected, or event-subscribed item (drivers, providers, handlers, channels, extensions, option providers) **MUST carry a human-readable display name & i18n key** (`label` / `labelKey`, plus optional `descriptionKey`) and expose an admin options endpoint returning `{ value, label }` resolved via `kit.Translator(ctx)` so Admin UI binds cleanly to `Select` / `MultiSelect` / `TreeSelect` instead of manual text `Input`.
+- **OpenAPI Docs Protection**: Protect `/api/admin/docs` and `/api/docs` via `openapi.BasicAuth` / `openapi.BasicAuthUsers` or `config/app.toml` `[docs]` / `config/openapi.toml` (multi-account Basic Auth supported).
 - **Unified i18n & Runtime Overrides**:
   - Register module assets via `kit.Assets(assetsFS)`. Core shared keys (`aula.action.*`, `aula.welcome.*`) live in `aula/ui/locales/{en-US,zh-CN}.json`.
   - Every UI string in JSON pages (including `placeholder` and `help`) **MUST** use `{ "$t": "key" }` with 100% `en-US.json` / `zh-CN.json` parity.

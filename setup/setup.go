@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/duxweb/aula/internal/sqlitedsn"
+	"github.com/duxweb/runa/crypt"
 	"github.com/gofrs/flock"
 )
 
@@ -110,11 +112,50 @@ func (manager *Manager) Configure(ctx context.Context, config DatabaseConfig, te
 	if err := test(ctx, config); err != nil {
 		return err
 	}
+	if _, err := manager.ensureAppSecretLocked(); err != nil {
+		return err
+	}
 	var content bytes.Buffer
 	if err := toml.NewEncoder(&content).Encode(config); err != nil {
 		return err
 	}
 	return writeNewFile(filepath.Join(manager.root, "config", "database.toml"), content.Bytes())
+}
+
+// EnsureAppSecret guarantees config/app.toml contains a non-empty root secret.
+// If config/app.toml already has a secret, it is preserved untouched; otherwise
+// a cryptographically random 64-hex key is generated and persisted with mode 0600.
+func (manager *Manager) EnsureAppSecret() (string, error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	return manager.ensureAppSecretLocked()
+}
+
+func (manager *Manager) ensureAppSecretLocked() (string, error) {
+	path := filepath.Join(manager.root, "config", "app.toml")
+	existing, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if len(existing) > 0 {
+		var parsed struct {
+			Secret string `toml:"secret"`
+		}
+		if _, err := toml.Decode(string(existing), &parsed); err != nil {
+			return "", fmt.Errorf("setup: parse config/app.toml: %w", err)
+		}
+		if secret := strings.TrimSpace(parsed.Secret); secret != "" {
+			return secret, nil
+		}
+	}
+	secret, err := crypt.GenerateKey()
+	if err != nil {
+		return "", err
+	}
+	if err := crypt.UpdateConfigFile(path, secret, nil); err != nil {
+		return "", err
+	}
+	return secret, nil
 }
 
 // Complete records a successful administrator creation before publishing the installation lock.

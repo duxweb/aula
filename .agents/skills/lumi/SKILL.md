@@ -9,7 +9,9 @@ Lumi renders plain JSON `json-render` Specs against a typed Catalog (zod props, 
 
 ## 1. JSON-First Decision Ladder (Zero-Mistakes Rule)
 
-1. **Always start with pure JSON Specs (`pages/*.json`)** using the exact built-in Catalog component below — **never** fall back to a plain text `Input` when a dedicated component exists (`DatePicker`, `NumberInput`, `TagsInput`, `TreeSelect`, `Cascader`, `Switch`, `Repeater`, `IconPicker`, `ColorPicker`, `AvatarPicker`, `RichText`, `CodeEditor`).
+**Never Reinvent**: Whenever Lumi's 141 built-in Catalog components or 24 built-in actions already cover the need, use them directly — never hand-roll custom JS/React widgets, custom modals/filter bars, or ad-hoc `fetch` wrappers.
+
+1. **Always start with pure JSON Specs (`pages/*.json`)** using the exact built-in Catalog component below — **never** fall back to a plain text `Input` when a dedicated component exists (`Select`/`MultiSelect` with remote `source` for any registered/subscribed/injected list or foreign-key reference, `DatePicker`, `NumberInput`, `TagsInput`, `TreeSelect`, `Cascader`, `Switch`, `Repeater`, `IconPicker`, `ColorPicker`, `AvatarPicker`, `RichText`, `CodeEditor`). Always display localized labels rather than raw internal codes.
 2. **Drop down to a JS module page (`pages/*.js`)** using `@duxweb/lumi-admin` / `@duxweb/lumi-ui` **only** when the page requires custom interactive orchestration (drag-and-drop canvas, live streaming, multi-step stateful builders) that JSON Specs cannot express.
 3. **Build a custom React Catalog/Registry component last**, only when neither the 141 built-in components nor a JS page covers the requirement.
 4. **Always inspect props & validate with `@duxweb/lumi-check`** before finishing (never guess prop names like `checked` vs `value` or `description` vs `help`):

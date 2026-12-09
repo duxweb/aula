@@ -24,6 +24,7 @@ import (
 	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/cache"
 	"github.com/duxweb/runa/config"
+	"github.com/duxweb/runa/crypt"
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/host"
 	"github.com/duxweb/runa/lock"
@@ -61,6 +62,7 @@ type Kit struct {
 	tasks          *task.Registry
 	queues         *queue.Registry
 	config         *config.Store
+	crypt          *crypt.Cipher
 	logger         *slog.Logger
 	propagation    *contextKeys
 	definitions    *definitionRegistry
@@ -118,6 +120,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		tasks:              task.New(),
 		queues:             queue.New(),
 		config:             cfgStore,
+		crypt:              crypt.NewEphemeral(),
 		logger:             logger,
 		propagation:        &contextKeys{},
 		definitions:        &definitionRegistry{settings: map[string]SettingDefinition{}, dictionaries: map[string]DictionaryDefinition{}},
@@ -200,6 +203,10 @@ func (kit *Kit) Host(units ...host.Unit) {
 
 // Config returns application configuration shared with process modules.
 func (kit *Kit) Config() *config.Store { return kit.config }
+
+// Crypt returns the application-wide Runa cipher wired to config/app.toml secret.
+// Modules can use kit.Crypt().Encrypt/Decrypt, Sign/Verify, Derive(purpose), or DeriveKey(purpose).
+func (kit *Kit) Crypt() *crypt.Cipher { return kit.crypt }
 
 // Logger returns the application logger.
 func (kit *Kit) Logger() *slog.Logger { return kit.logger }

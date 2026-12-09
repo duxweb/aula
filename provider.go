@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
+	"github.com/duxweb/aula/setup"
 	"github.com/duxweb/oro"
 	"github.com/duxweb/runa/auth"
 	authmiddleware "github.com/duxweb/runa/auth/middleware"
 	"github.com/duxweb/runa/cache"
 	"github.com/duxweb/runa/config"
+	"github.com/duxweb/runa/crypt"
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/lock"
 	runalog "github.com/duxweb/runa/log"
@@ -140,6 +143,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*runalog.Registry, error) { return runalog.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*task.Registry, error) { return task.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*queue.Registry, error) { return queue.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*crypt.Cipher, error) { return crypt.NewEphemeral(), nil })
 
 	routes, err := runaprovider.Invoke[*route.Registry](ctx)
 	if err != nil {
@@ -178,12 +182,16 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		return err
 	}
 	cfgStore, _ := runaprovider.Invoke[*config.Store](ctx)
+	cryptCipher, _ := runaprovider.Invoke[*crypt.Cipher](ctx)
 
 	app := p.cfg.app
 	if app == nil {
 		kit := newKitShell(routes, authReg, eventReg, cacheReg, storageReg, lockReg, logReg, cfgStore)
 		kit.tasks = taskReg
 		kit.queues = queueReg
+		if cryptCipher != nil {
+			kit.crypt = cryptCipher
+		}
 		app = &App{runa: runaApp, kit: kit}
 	} else {
 		kit := app.kit
@@ -194,6 +202,9 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		kit.storage = storageReg
 		kit.tasks = taskReg
 		kit.queues = queueReg
+		if cryptCipher != nil {
+			kit.crypt = cryptCipher
+		}
 		if cfgStore != nil {
 			for key, value := range kit.config.Values() {
 				_ = cfgStore.Set(key, value)
@@ -265,6 +276,19 @@ func (p *aulaProvider) Register(ctx runaprovider.Context) error {
 	if p.cfg.setup != nil {
 		app.Setup(*p.cfg.setup)
 	}
+	if !hasConfiguredAppSecret(kit.config) && kit.Setup() != nil {
+		if state, err := kit.Setup().State(); err == nil && state == setup.Ready {
+			secretVal, ensureErr := kit.Setup().EnsureAppSecret()
+			if ensureErr == nil && strings.TrimSpace(secretVal) != "" {
+				_ = kit.config.Set("app.secret", secretVal)
+			} else if ensureErr != nil {
+				kit.Logger().Warn("aula: failed to persist auto-generated app.secret; set APP_SECRET or make config/ writable", "error", ensureErr)
+			}
+		}
+	}
+	if err := crypt.ConfigureFromStore(kit.Crypt(), kit.config); err != nil {
+		return err
+	}
 	if p.cfg.db != nil {
 		app.Database(p.cfg.db)
 	}
@@ -302,4 +326,20 @@ func (p *aulaProvider) Register(ctx runaprovider.Context) error {
 		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
 	}
 	return nil
+}
+
+func hasConfiguredAppSecret(store *config.Store) bool {
+	if store != nil {
+		for _, key := range []string{"app.secret", "runa.secret"} {
+			if strings.TrimSpace(store.GetString(key, "")) != "" {
+				return true
+			}
+		}
+	}
+	for _, env := range []string{"APP_SECRET", "RUNA_SECRET"} {
+		if strings.TrimSpace(os.Getenv(env)) != "" {
+			return true
+		}
+	}
+	return false
 }

@@ -7,6 +7,8 @@ description: Write, optimize, or review database models, queries, relations, pag
 
 Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1.27 generic methods (`db.Use[T]()`).
 
+> **Never Reinvent — Use Oro Built-Ins First**: Always use Oro's built-in generic query builder, `SchemaBuilder`, composable conditions (`oro.Field`/`oro.Time`/`oro.JSON`), `SimplePaginate`/`CursorPaginate`, `ChunkByIDSeq`/`LazyByID`, `TransactionContext`, and `extensions/encrypted` instead of hand-rolling raw SQL pagination, manual `BEGIN/COMMIT` wrappers, or ad-hoc SQL string builders. Check **`references/query-cheatsheet.md`** before writing ORM code.
+
 ## 1. Core Entry Points & Conventions (Do Not Break)
 
 - **Three entry points**:
