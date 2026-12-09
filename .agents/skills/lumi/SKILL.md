@@ -33,7 +33,7 @@ All JSON Catalog component types omit the `Lumi` prefix (e.g. `DatePicker`, `Tre
 
 - **Page Shells & Layout (20)**: `Page`, `PageHeader`, `PageFrame`, `ListPage`, `FormPage`, `DetailPage`, `DashboardPage`, `SettingsPage`, `SettingsForm`, `AgentWorkspace`, `Card`, `Stack`, `Grid`, `Tabs`, `Accordion`, `ScrollArea`, `Separator`, `Fragment`, `Include`, `Example`
 - **Form Inputs & Pickers (44)**:
-  - Text / Code / Rich: `Input`, `Textarea`, `RichText`, `Markdown`, `CodeEditor`, `InputOTP`, `InlineEdit`, `AutoComplete`, `Mention`
+  - Text / Code / Rich: `Input`, `Textarea`, `RichText` (lazy Tiptap v3 WYSIWYG HTML editor: `preset: "minimal" | "standard" | "full"`, tables, resizable images, video, attachments, HTML source, fullscreen), `Markdown`, `CodeEditor`, `InputOTP`, `InlineEdit`, `AutoComplete`, `Mention`
   - Numeric & Scale: `NumberInput`, `Slider`, `Rating`
   - Date & Time: `DatePicker` (`yyyy-MM-dd`), `TimePicker`, `DateTimePicker`, `DateRangePicker`, `Calendar`, `ScheduleCalendar`
   - Choice & Tags: `Select`, `MultiSelect`, `Switch` (uses `value`, not `checked`), `Checkbox`, `CheckboxGroup`, `CheckboxCards`, `RadioGroup`, `RadioCards`, `Segmented`, `Listbox`, `TagSelect`, `TagsInput` (`string[]` chips), `Transfer`, `RecordPicker`

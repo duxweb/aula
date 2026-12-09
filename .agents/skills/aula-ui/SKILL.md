@@ -27,7 +27,7 @@ Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; dr
 | Structured array of objects | `Repeater` | Never raw JSON textarea |
 | Small enum (≤6 options) | `Segmented` / `RadioGroup` / `TagSelect` | Use `Select` / `MultiSelect` for >6 or remote options |
 | Icon / Color / Avatar / File | `IconPicker` / `ColorPicker` / `ColorSwatches` / `AvatarPicker` / `Upload` | Keep `IconPicker` and `ColorSwatches` on separate full-width rows |
-| Rich text / Markdown / Code | `RichText` / `Markdown` / `CodeEditor` | — |
+| Rich text / Markdown / Code | `RichText` (Tiptap WYSIWYG HTML, `preset: "minimal" \| "standard" \| "full"`, tables/images/videos/attachments/source/fullscreen) / `Markdown` / `CodeEditor` | Use `RichText` for CMS/article/HTML content; `Markdown` for raw Markdown |
 
 Before writing or editing any JSON page (`pages/*.json` or `settings/*.json`), look up exact Catalog props and validate with `@duxweb/lumi-check`:
 
