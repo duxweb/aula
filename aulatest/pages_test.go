@@ -295,4 +295,35 @@ func TestListPageDriftRules(t *testing.T) {
 			t.Fatalf("expected list_duplicate_search, got %#v", issues)
 		}
 	})
+
+	t.Run("SettingsForm missing id", func(t *testing.T) {
+		doc := map[string]any{
+			"root": "form",
+			"elements": map[string]any{
+				"form": map[string]any{
+					"type": "SettingsForm",
+					"props": map[string]any{
+						"resource": "sample/settings",
+						"title":    map[string]any{"$t": "sample.items"},
+					},
+				},
+			},
+		}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := fstest.MapFS{
+			"pages/settings.json": {Data: data},
+			"locales/en-US.json":  {Data: []byte(`{"sample.items":"Sample settings"}`)},
+			"locales/zh-CN.json":  {Data: []byte(`{"sample.items":"示例设置"}`)},
+		}
+		issues := InspectPages(files, nil, Options{})
+		if !hasIssue(issues, "settings_form_id") {
+			t.Fatalf("expected settings_form_id, got %#v", issues)
+		}
+		if !hasIssue(issues, "settings_page_wrapper") {
+			t.Fatalf("expected settings_page_wrapper, got %#v", issues)
+		}
+	})
 }

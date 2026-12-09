@@ -96,7 +96,7 @@ Before finishing any module or core change:
 1. **Module & Page Contract Suite**: Ensure the module has a `TestModulePages` calling `aulatest.CheckModule(t, root, assets, locales, aulatest.Options{Module: ..., Kit: kit})`. It validates:
    - Go package structure & import rules (`InspectStructure`)
    - Permission declarations & translations (`InspectPermissions`)
-   - Page JSON syntax, drawer/modal rules (including mandatory `/admin/assets/<module>/pages/...` URLs), `ListPage` guards (`activeRow` with `rowActions`, no duplicate `all` view or `keyword` search filter), state bindings, API links, and i18n keys (`InspectPages`)
+   - Page JSON syntax, drawer/modal rules (including mandatory `/admin/assets/<module>/pages/...` URLs), `ListPage` guards (`activeRow` with `rowActions`, no duplicate `all` view or `keyword` search filter), `SettingsPage` / `SettingsForm` guards (`settings_page_wrapper`, `settings_form_id`), state bindings, API links, and i18n keys (`InspectPages`)
    - Live `@duxweb/lumi-check` Catalog validation on all `pages/*.json` and `settings/*.json` (honors `AULA_LUMI_CHECK` env var, `lumi-check` on PATH, local `dux-js/packages/check/dist/cli.js`, or `npx --yes @duxweb/lumi-check`).
 2. **Go Toolchain Checks**:
    ```sh

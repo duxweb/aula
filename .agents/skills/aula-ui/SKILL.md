@@ -9,14 +9,15 @@ Follow these rules strictly whenever creating, editing, or reviewing any Aula / 
 
 ## 1. JSON-First Rule & Mandatory Field → Component Mapping
 
-**Never Reinvent — Use Built-In Catalog Components & Actions First**: Whenever Lumi's 141 built-in Catalog components or 24 built-in actions already cover the requirement (verify via `lumi-check catalog` / `describe`), **always use them directly** — never hand-roll custom React/JS widgets, custom filter bars, custom dialogs, or ad-hoc `fetch` wrappers.
+**Never Reinvent — Use Built-In Catalog Components & Actions First**: Whenever Lumi's 143 built-in Catalog components or 24 built-in actions already cover the requirement (verify via `lumi-check catalog` / `describe`), **always use them directly** — never hand-roll custom React/JS widgets, custom filter bars, custom dialogs, or ad-hoc `fetch` wrappers.
 
-Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; drop down to JS module pages (`pages/*.js`) only when custom interactivity cannot be expressed in JSON, and build custom React components last. **Never fall back to a plain text `Input` when a native Lumi Catalog component exists** (full 141-component & 24-action inventory is in the companion **`lumi`** skill):
+Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; drop down to JS module pages (`pages/*.js`) only when custom interactivity cannot be expressed in JSON, and build custom React components last. **Never fall back to a plain text `Input` when a native Lumi Catalog component exists** (full 143-component & 24-action inventory is in the companion **`lumi`** skill):
 
 | Data / Field Type | Mandatory JSON Component | Notes |
 | :--- | :--- | :--- |
 | **Registered / subscribed / injected lists & FK refs** (drivers, providers, channels, event topics, handlers, queues, tasks, disks, dictionaries, modules, roles) | **`Select` / `MultiSelect` / `Cascader` / `TreeSelect` / `RecordPicker`** (with remote `source` / options API) | **NEVER** downgrade to plain `Input` forcing manual code entry; always display localized human-readable labels (`label` / `{ "$t": "..." }`) instead of bare internal codes |
 | **Backend-schema-driven dynamic config** (payment drivers, SMS/email drivers, subscription kind entitlements) | **`SchemaFields`** (`source` + `match` + `valueFormat: "json" \| "object"`, optional `dependsOn`) | Dynamically renders `string`/`password`/`textarea`/`number`/`boolean`/`select`/`multi_select`/`string_list`/`date`/`datetime`/`code` from backend field metadata; never fall back to a hand-written JS page or raw JSON textarea |
+| **2D grouped toggle / routing matrix** (notification scene × channel matrix, permission/capability grids) | **`ChoiceMatrix`** (`rowsSource` × `columnsSource` or static `rows`/`columns`, `valueFormat: "list" \| "map"`) | Supports grouped rows, dynamic columns, row/column select-all, and unsupported-cell dashes (`columns` allowlist); never hand-roll JS matrix tables |
 | Date (`YYYY-MM-DD`) | `DatePicker` (`clearable: true`) | Never use a plain text input with `"YYYY-MM-DD"` placeholder |
 | DateTime / Time / Range | `DateTimePicker` / `TimePicker` / `DateRangePicker` | Native calendar/time pickers |
 | Number / Quota / Sort | `NumberInput` (`min`, `max`, `step`) | Never use plain text input |
@@ -27,7 +28,7 @@ Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; dr
 | Structured array of objects | `Repeater` | Never raw JSON textarea |
 | Small enum (≤6 options) | `Segmented` / `RadioGroup` / `TagSelect` | Use `Select` / `MultiSelect` for >6 or remote options |
 | Icon / Color / Avatar / File | `IconPicker` / `ColorPicker` / `ColorSwatches` / `AvatarPicker` / `Upload` | Keep `IconPicker` and `ColorSwatches` on separate full-width rows |
-| Rich text / Markdown / Code | `RichText` (Tiptap WYSIWYG HTML, `preset: "minimal" \| "standard" \| "full"`, tables/images/videos/attachments/source/fullscreen) / `Markdown` / `CodeEditor` | Use `RichText` for CMS/article/HTML content; `Markdown` for raw Markdown |
+| Rich text / Markdown / Code | `RichText` (Tiptap v3 WYSIWYG, `format: "html" \| "markdown"`, `preset: "minimal" \| "standard" \| "full"`, tables/images/videos/attachments/LaTeX math/`.docx` import/CodeMirror source/canvas width/`/` slash commands/OpenAI-compatible AI writing & 1K-4K image gen via global `config.json` `ai` or `ai: false`) / `Markdown` / `CodeEditor` | Use `RichText` for CMS/article/HTML or WYSIWYG Markdown; `Markdown` for raw Markdown preview/editing |
 
 Before writing or editing any JSON page (`pages/*.json` or `settings/*.json`), look up exact Catalog props and validate with `@duxweb/lumi-check`:
 
@@ -73,6 +74,7 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 - Form controls inside modals, drawers, and `FormPage`/`SettingsForm` ALWAYS use default `md` size and `100%` width — never `size="sm"`.
 - **`openDrawer.params.src` MUST be an absolute module asset URL** (`"/admin/assets/<module>/pages/<file>.json"`). Never use relative `"pages/<file>.json"` (it resolves against `/admin/...` in the browser and 404s; enforced by `aulatest`).
 - **`ListPage` built-ins & `activeRow`**: `ListPage` automatically renders a built-in `"All"` view tab and keyword search box — NEVER add a duplicate view with `"name": "all"` or a duplicate `"widget": "search"` for `keyword` in `filterFields`. Whenever `slots.rowActions` is present, ALWAYS bind `"activeRow": { "$bindState": "/list/row" }` on `ListPage.props` (all three are enforced by `aulatest`).
+- **`SettingsForm` MUST live inside `SettingsPage` and set `id` (with `GET/PUT /{resource}/{id}`)**: Standalone settings pages (`pages/*.json`) MUST use `SettingsPage` (`sections` with `layout: "rows"`, `showHeader: false`, and `visible: { "$state": "/section", "eq": "<sec>" }`) as root — never dump `SettingsForm` into a bare `Page` (breaks Aula settings CSS layout; enforced by `aulatest`). Always set `props.id` (e.g. `"default"` or a section key like `"code"`), otherwise `SettingsForm` skips initial `GET` and submits `POST` → 405 (`Method Not Allowed`; enforced by `aulatest`). Pair with `icon`, `columns: 2`, and `saveMode: "manual"`.
 - **JS runtime namespace split** (only when a JS escape hatch is truly needed): `LumiSegmented`, `LumiListPage`, `LumiFormPage`, `LumiSchemaFields`, `LumiSettingsForm`, `LumiEmptyState` live on **`runtime.admin`** (NOT `runtime.ui`). Accessing `ui.LumiSegmented` crashes with React error #130.
 - In JS pages, `admin.LumiSegmented` inside modals/drawers must set `fullWidth` (note: JSON Catalog `Segmented` is strict `{ options, value, ariaLabel }` and has no `fullWidth` prop).
 - Hierarchical choices (menus, departments, categories, folders) MUST use `ui.LumiCascader` / `Cascader` with tree `{ value, label, children }` options (ignores unmatched values by falling back to placeholder and renders an empty state automatically when options are empty) — never flatten paths with `" / "` in `LumiSelect`.
@@ -92,6 +94,7 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 - **Valid `LumiButton` sizes only:** `'sm' | 'md' | 'lg'` (never `'xs'`).
 - **Empty states:** Always use `admin.LumiEmptyState` (standalone page/surface) or `ui.LumiEmpty` (inside cards/drawers/popovers) — never bare `<p>`/`<div>` text.
 - **Public Tailwind safelist only:** In JS/JSON pages, only utilities compiled in `public-utilities.css` exist (`{0,1,2,3,4,5,6,8,10,12}` spacing, `border`, `border-{t,b,l,r}`, `rounded-*`, `bg-subtle`, `bg-card`, `gap-*`, and soft tints `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`). Never use fractional utilities (`px-3.5`, `py-2.5`, `gap-1.5`), `divide-*`, un-safelisted opacity modifiers like `border-border/60`, or arbitrary brackets (`max-h-[60vh]`) — use scoped CSS with `--lumi-*` variables instead.
+- **Verified bundled icons only:** Lumi bundles a curated HugeIcons subset; unknown icon names render as blank squares. Never guess `-01` suffixes — use verified names like `credit-card`, `shield`, `bell`, `users`, `cpu`, `git-branch`, `server-stack-01`, `message-01` (NOT `credit-card-01`, `shield-01`, `bell-01`, `users-01`, `cpu-charge`, `server-01`, `route`).
 - **i18n parity:** Every user-facing string must use `t('key', 'fallback')` or `{ "$t": "key" }`, keeping `zh-CN.json` and `en-US.json` in 100% key parity and compatible with `AssetRegistry` runtime overrides.
 
 ## 5. Verification Gate

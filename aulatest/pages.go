@@ -168,6 +168,14 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 					add("specific_title", name, location+"/props/title", "Give the form a specific translated title")
 				}
 			}
+			if kind == "SettingsForm" && props["id"] == nil && props["initialValues"] == nil {
+				add("settings_form_id", name, location+"/props/id", "SettingsForm must set props.id (e.g. \"default\") so it loads via GET /{resource}/{id} and saves via PUT /{resource}/{id}")
+			}
+			if kind == "SettingsForm" && strings.HasPrefix(name, "pages/") {
+				if rootNode := pageRoot(document); rootNode == nil || rootNode["type"] != "SettingsPage" {
+					add("settings_page_wrapper", name, location, "Standalone pages containing SettingsForm must use SettingsPage as their root element so Lumi settings layout and navigation apply")
+				}
+			}
 			if kind == "ListPage" {
 				slots := object(value["slots"])
 				if rowActions, _ := slots["rowActions"].([]any); len(rowActions) > 0 && props["activeRow"] == nil {
