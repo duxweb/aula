@@ -57,7 +57,7 @@ Every Aula module lives in its own Go module directory with strict boundaries:
   - **`kit.API()`** (`/api`): Universal public/client APIs for Web, MiniProgram, mobile App, and server clients (`docs/src/content/docs/core/api-and-stats.mdx`).
     - Independent OpenAPI via `aula.APIOpenAPIConfig()` (`/api/openapi.json` & `/api/docs`), with CORS preflight pre-configured for `X-App-*` headers and `X-RateLimit-*` exposed headers.
     - Unified HMAC-SHA256 signing (`X-App-Key`, `X-Timestamp`, `X-Nonce`, `X-Signature`; canonical string `METHOD\nPATH\nSORTED_QUERY\nTIMESTAMP\nNONCE\nSHA256_HEX(RAW_BODY)`), anti-replay nonce cache, IP/CIDR & Origin allowlists, and per-app RPM rate limiting (`429`).
-    - **No manual scope registry**: `kit.APIRoutes()` automatically discovers every authenticated `/api` route grouped by module for Admin `TreeSelect` (`/system/api-apps`); empty selection allows all `/api` routes.
+    - **No manual scope registry**: `kit.APIRoutes()` automatically discovers every authenticated `/api` route grouped by module for Admin `TreeSelect` (`/system/api-apps`); empty selection allows all `/api` routes. Routes requiring API app authentication should explicitly declare `.Meta("auth", true)` (or use `aula.SkipAPIAuth(r)` for webhook opt-outs).
     - Use `aula.APIAppFrom(ctx)` to read the authenticated app, `aula.SkipAPIAuth(r)` for webhook opt-outs, and Runa's shared `kit.Auth().Auth("member", ...)` + `authmiddleware.Use("member")` when adding end-user login guards on top of `kit.API()`.
   - **`kit.Web()`** (`/`): Public web pages & SSR routes.
 - **Universal Multi-Domain, Multi-Dimensional Stats (`kit.Stats()`)**:
@@ -96,7 +96,7 @@ Before finishing any module or core change:
 1. **Module & Page Contract Suite**: Ensure the module has a `TestModulePages` calling `aulatest.CheckModule(t, root, assets, locales, aulatest.Options{Module: ..., Kit: kit})`. It validates:
    - Go package structure & import rules (`InspectStructure`)
    - Permission declarations & translations (`InspectPermissions`)
-   - Page JSON syntax, drawer/modal rules, state bindings, API links, and i18n keys (`InspectPages`)
+   - Page JSON syntax, drawer/modal rules (including mandatory `/admin/assets/<module>/pages/...` URLs), `ListPage` guards (`activeRow` with `rowActions`, no duplicate `all` view or `keyword` search filter), state bindings, API links, and i18n keys (`InspectPages`)
    - Live `@duxweb/lumi-check` Catalog validation on all `pages/*.json` and `settings/*.json` (honors `AULA_LUMI_CHECK` env var, `lumi-check` on PATH, local `dux-js/packages/check/dist/cli.js`, or `npx --yes @duxweb/lumi-check`).
 2. **Go Toolchain Checks**:
    ```sh

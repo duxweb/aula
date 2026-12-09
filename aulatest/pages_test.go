@@ -131,7 +131,7 @@ func TestDrawerSourcesRetainValidationWithNamedDrawers(t *testing.T) {
 		params map[string]any
 		valid  bool
 	}{
-		{"relative page", map[string]any{"src": "pages/roles.json"}, true},
+		{"relative page", map[string]any{"src": "pages/roles.json"}, false},
 		{"module asset URL", map[string]any{"src": "/admin/assets/sample/pages/roles.json"}, true},
 		{"missing page", map[string]any{"src": "pages/missing.json"}, false},
 		{"unavailable module", map[string]any{"src": "/admin/assets/other/pages/roles.json"}, false},
@@ -230,4 +230,69 @@ func TestCatalogChecksSettingsFragments(t *testing.T) {
 	if !hasIssue(issues, "catalog_validation") {
 		t.Fatalf("expected catalog_validation issue for settings/bad.json, got %v", issues)
 	}
+}
+
+func TestListPageDriftRules(t *testing.T) {
+	baseList := func(props map[string]any, slots map[string]any) fstest.MapFS {
+		doc := map[string]any{
+			"root": "list",
+			"elements": map[string]any{
+				"list": map[string]any{
+					"type":  "ListPage",
+					"props": props,
+					"slots": slots,
+				},
+			},
+		}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fstest.MapFS{
+			"pages/items.json":   {Data: data},
+			"locales/en-US.json": {Data: []byte(`{"sample.items":"Items","sample.all":"All","sample.search":"Search"}`)},
+			"locales/zh-CN.json": {Data: []byte(`{"sample.items":"项目","sample.all":"全部","sample.search":"搜索"}`)},
+		}
+	}
+
+	t.Run("missing activeRow with rowActions", func(t *testing.T) {
+		files := baseList(
+			map[string]any{"title": map[string]any{"$t": "sample.items"}, "resource": "items"},
+			map[string]any{"rowActions": []any{"edit"}},
+		)
+		issues := InspectPages(files, nil, Options{})
+		if !hasIssue(issues, "list_active_row") {
+			t.Fatalf("expected list_active_row, got %#v", issues)
+		}
+	})
+
+	t.Run("duplicate all view", func(t *testing.T) {
+		files := baseList(
+			map[string]any{
+				"title":    map[string]any{"$t": "sample.items"},
+				"resource": "items",
+				"views":    []any{map[string]any{"name": "all", "label": map[string]any{"$t": "sample.all"}}},
+			},
+			nil,
+		)
+		issues := InspectPages(files, nil, Options{})
+		if !hasIssue(issues, "list_duplicate_all") {
+			t.Fatalf("expected list_duplicate_all, got %#v", issues)
+		}
+	})
+
+	t.Run("duplicate search filter field", func(t *testing.T) {
+		files := baseList(
+			map[string]any{
+				"title":        map[string]any{"$t": "sample.items"},
+				"resource":     "items",
+				"filterFields": []any{map[string]any{"name": "keyword", "widget": "search", "label": map[string]any{"$t": "sample.search"}}},
+			},
+			nil,
+		)
+		issues := InspectPages(files, nil, Options{})
+		if !hasIssue(issues, "list_duplicate_search") {
+			t.Fatalf("expected list_duplicate_search, got %#v", issues)
+		}
+	})
 }

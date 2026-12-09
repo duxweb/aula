@@ -16,6 +16,7 @@ Always author Admin pages as **pure Lumi JSON Specs (`pages/*.json`) first**; dr
 | Data / Field Type | Mandatory JSON Component | Notes |
 | :--- | :--- | :--- |
 | **Registered / subscribed / injected lists & FK refs** (drivers, providers, channels, event topics, handlers, queues, tasks, disks, dictionaries, modules, roles) | **`Select` / `MultiSelect` / `Cascader` / `TreeSelect` / `RecordPicker`** (with remote `source` / options API) | **NEVER** downgrade to plain `Input` forcing manual code entry; always display localized human-readable labels (`label` / `{ "$t": "..." }`) instead of bare internal codes |
+| **Backend-schema-driven dynamic config** (payment drivers, SMS/email drivers, subscription kind entitlements) | **`SchemaFields`** (`source` + `match` + `valueFormat: "json" \| "object"`, optional `dependsOn`) | Dynamically renders `string`/`password`/`textarea`/`number`/`boolean`/`select`/`multi_select`/`string_list`/`date`/`datetime`/`code` from backend field metadata; never fall back to a hand-written JS page or raw JSON textarea |
 | Date (`YYYY-MM-DD`) | `DatePicker` (`clearable: true`) | Never use a plain text input with `"YYYY-MM-DD"` placeholder |
 | DateTime / Time / Range | `DateTimePicker` / `TimePicker` / `DateRangePicker` | Native calendar/time pickers |
 | Number / Quota / Sort | `NumberInput` (`min`, `max`, `step`) | Never use plain text input |
@@ -70,7 +71,10 @@ Every list, log, or search/retrieval page MUST use `LumiListPage` (`admin.LumiLi
 | Long content (articles, products) | Dedicated page route (`Resource.Route`) |
 
 - Form controls inside modals, drawers, and `FormPage`/`SettingsForm` ALWAYS use default `md` size and `100%` width — never `size="sm"`.
-- In JS pages, `LumiSegmented` inside modals/drawers must set `fullWidth` (note: JSON Catalog `Segmented` is strict `{ options, value, ariaLabel }` and has no `fullWidth` prop).
+- **`openDrawer.params.src` MUST be an absolute module asset URL** (`"/admin/assets/<module>/pages/<file>.json"`). Never use relative `"pages/<file>.json"` (it resolves against `/admin/...` in the browser and 404s; enforced by `aulatest`).
+- **`ListPage` built-ins & `activeRow`**: `ListPage` automatically renders a built-in `"All"` view tab and keyword search box — NEVER add a duplicate view with `"name": "all"` or a duplicate `"widget": "search"` for `keyword` in `filterFields`. Whenever `slots.rowActions` is present, ALWAYS bind `"activeRow": { "$bindState": "/list/row" }` on `ListPage.props` (all three are enforced by `aulatest`).
+- **JS runtime namespace split** (only when a JS escape hatch is truly needed): `LumiSegmented`, `LumiListPage`, `LumiFormPage`, `LumiSchemaFields`, `LumiSettingsForm`, `LumiEmptyState` live on **`runtime.admin`** (NOT `runtime.ui`). Accessing `ui.LumiSegmented` crashes with React error #130.
+- In JS pages, `admin.LumiSegmented` inside modals/drawers must set `fullWidth` (note: JSON Catalog `Segmented` is strict `{ options, value, ariaLabel }` and has no `fullWidth` prop).
 - Hierarchical choices (menus, departments, categories, folders) MUST use `ui.LumiCascader` / `Cascader` with tree `{ value, label, children }` options (ignores unmatched values by falling back to placeholder and renders an empty state automatically when options are empty) — never flatten paths with `" / "` in `LumiSelect`.
 - `ui.LumiSelect` natively renders localized empty and loading states inside its dropdown popover; never build ad-hoc empty overlays around selects.
 - Prefer `ui.LumiRepeater` over raw JSON textareas or hand-rolled `.map(...)` lists: use `layout="table"` (default) for inline tabular rows, and `layout="card"` (wrapped in `ui.LumiFormField`, with `span: 2` on full-width inputs/textareas) for repeatable form-card blocks.

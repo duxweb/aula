@@ -168,6 +168,37 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 					add("specific_title", name, location+"/props/title", "Give the form a specific translated title")
 				}
 			}
+			if kind == "ListPage" {
+				slots := object(value["slots"])
+				if rowActions, _ := slots["rowActions"].([]any); len(rowActions) > 0 && props["activeRow"] == nil {
+					add("list_active_row", name, location+"/props/activeRow", "ListPage with rowActions must bind props.activeRow (e.g. {\"$bindState\": \"/list/row\"})")
+				}
+				if views, _ := props["views"].([]any); len(views) > 0 {
+					for _, item := range views {
+						if view := object(item); view != nil && view["name"] == "all" {
+							add("list_duplicate_all", name, location+"/props/views", "ListPage renders a built-in 'All' view automatically; remove the duplicate view named 'all'")
+							break
+						}
+					}
+				}
+				if filterFields, _ := props["filterFields"].([]any); len(filterFields) > 0 {
+					searchField, _ := props["searchField"].(string)
+					if searchField == "" {
+						searchField = "keyword"
+					}
+					for _, item := range filterFields {
+						ff := object(item)
+						fieldName := ff["field"]
+						if fieldName == nil {
+							fieldName = ff["name"]
+						}
+						if ff != nil && ff["widget"] == "search" && (fieldName == "keyword" || fieldName == searchField) {
+							add("list_duplicate_search", name, location+"/props/filterFields", "ListPage already renders a built-in search box; remove the duplicate search filter field")
+							break
+						}
+					}
+				}
+			}
 			if resource, ok := value["resource"].(string); ok && options.Kit != nil {
 				target := "/api/admin/" + strings.Trim(resource, "/")
 				if id, exists := value["id"]; exists {
@@ -242,6 +273,9 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 					if len(parts) == 2 {
 						sourcePath = parts[1]
 					}
+				} else if options.Module != "" {
+					add("drawer_source", name, location+"/params/src", "Drawer page source inside a module must use an absolute asset URL (/admin/assets/<module>/pages/...): "+source)
+					return
 				}
 				data, err := readPage(targetFS, sourcePath)
 				if err != nil {
