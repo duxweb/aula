@@ -1,28 +1,42 @@
 # Aula Documentation (llms.txt)
 
-> Single-binary modular Go application & admin platform built on Runa, Oro, and Lumi.
+> AI-Driven Go Admin Framework built on Runa, Oro, and zero-build Lumi JSON UI.
 
 ## Install
 - Go module: `go get github.com/duxweb/aula`
+- Starter template: `git clone https://github.com/duxweb/aula-starter.git`
 - AI Agent Skills: `npx skills add duxweb/aula`
 - Lumi JSON validator: `npx -y @duxweb/lumi-check <page.json> --kind spec --json`
 
-## Documentation Index
+## Guide
 - Overview: https://duxweb.github.io/aula/
 - Quick Start: https://duxweb.github.io/aula/guide/quick-start/
-- Installation & Setup: https://duxweb.github.io/aula/guide/installation/
-- HTTP & Home Page: https://duxweb.github.io/aula/guide/http/
-- Modules, Permissions & Menus: https://duxweb.github.io/aula/core/modules/
-- Public API & Multi-Domain Stats (`kit.API()` & `kit.Stats()`): https://duxweb.github.io/aula/core/api-and-stats/
-- Lumi JSON Admin Pages: https://duxweb.github.io/aula/core/admin-pages/
-- Frontend Base Assets: https://duxweb.github.io/aula/core/frontend/
-- Storage & Uploads: https://duxweb.github.io/aula/core/storage/
-- Signed Plugins & Market: https://duxweb.github.io/aula/extending/plugins/
-- AI, Knowledge & MCP: https://duxweb.github.io/aula/extending/ai/
-- AI Agent Skills: https://duxweb.github.io/aula/extending/skills/
-- Official Modules (aula-modules): https://duxweb.github.io/aula/ecosystem/modules/
+- Build Your First Module: https://duxweb.github.io/aula/guide/first-module/
+- Deployment & Production: https://duxweb.github.io/aula/guide/deployment/
+
+## Backend Development
+- Module Architecture & Lifecycle: https://duxweb.github.io/aula/backend/modules/
+- Database & Oro ORM: https://duxweb.github.io/aula/backend/database/
+- Admin API, CRUD & OpenAPI: https://duxweb.github.io/aula/backend/admin-api/
+- Menus, i18n, Settings & Dictionaries: https://duxweb.github.io/aula/backend/admin-meta/
+- RBAC & Data Scopes: https://duxweb.github.io/aula/backend/rbac-scope/
+- Infrastructure (Events, Queues, Cache, Storage & Crypt): https://duxweb.github.io/aula/backend/infra/
+
+## Admin UI & Lumi
+- JSON Declarative Pages: https://duxweb.github.io/aula/ui/json-pages/
+- Common Admin Page Patterns: https://duxweb.github.io/aula/ui/patterns/
+- JS Module Extensions: https://duxweb.github.io/aula/ui/js-extensions/
+
+## Advanced & AI
+- AI-Assisted Development (Skills & Spec): https://duxweb.github.io/aula/advanced/ai-dev/
+- Built-in AI Agent, Tools & MCP: https://duxweb.github.io/aula/advanced/ai-agent/
+- Public API & Multi-Domain Stats: https://duxweb.github.io/aula/advanced/api-stats/
+- Signed Plugins & Market: https://duxweb.github.io/aula/advanced/plugins/
+
+## Reference & Benchmarks
 - Performance & Benchmarks: https://duxweb.github.io/aula/performance/
-- Development & Verification: https://duxweb.github.io/aula/reference/development/
+- Official Modules (`aula-modules`): https://duxweb.github.io/aula/reference/modules/
+- CLI & Testing (`aulatest` & `lumi-check`): https://duxweb.github.io/aula/reference/cli-testing/
 
 ## Chinese Documentation
-- https://duxweb.github.io/aula/zh-cn/
+- Mirror of all 20 pages under `/zh-cn/`: https://duxweb.github.io/aula/zh-cn/
