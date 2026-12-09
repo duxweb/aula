@@ -137,7 +137,7 @@ func (Module) Register(_ context.Context, kit *aula.Kit) error {
 
 ## 常见陷阱与验证命令
 
-- **持久化加密密钥**：务必备份 `config/ai.key`（或在多实例间统一设置 `AULA_AI_ENCRYPTION_KEY`），否则重启后无法解密服务商 API 密钥。
+- **应用密钥持久化**：备份 `config/app.toml` 中的 `secret`（或在多实例间统一设置 `APP_SECRET`）供 `kit.Crypt()` 与 JWT 密钥派生使用，轮换密钥请运行 `go run . crypt:rotate`。AI 服务商 API 密钥由 RBAC、隐藏字段与响应脱敏保护，无需额外维护 `ai.key` 文件。
 - **PostgreSQL 缺少 `pgvector`**：创建基于数据库的知识库前，请确认已执行 `CREATE EXTENSION vector;`。
 - **无付费密钥本地测试**：自动化测试采用 HTTP 模型桩（stub），CI 与本地测试无需真实服务商 API Key。
 

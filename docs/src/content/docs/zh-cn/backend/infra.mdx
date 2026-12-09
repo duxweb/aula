@@ -145,6 +145,30 @@ if err := disk.Put(ctx, "exports/orders.csv", bytes.NewReader(csvBytes)); err !=
 | `kit.Cache().Of[V](pool)` / `aula.NewCache[K, V]` | 共享命名缓存池与进程内 singleflight TTL 缓存 |
 | `kit.Locker().With(ctx, key, fn)` | 在分布式锁保护下执行临界区回调 |
 | `kit.Storage().Of(disk)` | 读写命名 `local` 或 `s3` 对象存储盘 |
+| `kit.Crypt()` | 统一 AES-256-GCM 加解密、HMAC-SHA256 签名、密钥轮换与 `DeriveKey("jwt")` 派生 |
+
+## 统一加解密与密钥管理（`kit.Crypt()`）
+
+Aula 内置接入 `github.com/duxweb/runa/crypt`，通过 `kit.Crypt()` 统一读取 `config/app.toml` 中的 `secret` 与 `previous_secrets`（也支持环境变量 `APP_SECRET` / `RUNA_SECRET`）：
+
+- **自动生成与升级补全**：首次通过 `/install` 向导完成安装时，自动在 `config/app.toml` 生成 64 位十六进制随机 `secret`（`0600` 权限）；已安装旧版本升级后若检测到 `secret` 与环境变量均为空，启动时也会自动安全补全（不会覆盖已有配置，也不影响只读容器的环境变量注入）。
+- **用途隔离与 JWT 派生**：使用 `kit.Crypt().Derive("webhook")` 获取按业务隔离的子加密器，或用 `kit.Crypt().DeriveKey("jwt")` 生成 32 字节密钥传给 `runa/auth.JWTAuth` / `auth.JWTSign`。
+- **内置轮换命令**：在 `main.go` 安装 `crypt.Provider()` 后开箱即得：
+
+```sh
+go run . crypt:key --show        # 仅生成并打印 64 位十六进制密钥（适用于 APP_SECRET）
+go run . crypt:key               # 若 config/app.toml 缺少 secret 则自动写入
+go run . crypt:rotate --keep 3   # 生成新 secret 并将旧 secret 自动移入 previous_secrets
+```
+
+```go
+// 加解密（自动兼容 previous_secrets 无缝解密历史密文）
+sealed, err := kit.Crypt().Encrypt("sensitive-payload")
+plain, err := kit.Crypt().Decrypt(sealed)
+
+// 为业务 JWT 派生独立 32 字节密钥
+jwtKey := kit.Crypt().DeriveKey("jwt")
+```
 
 ## 常见误区与验证
 

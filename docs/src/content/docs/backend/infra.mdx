@@ -145,6 +145,30 @@ When the `system` module is installed, administrators manage named `local` and `
 | `kit.Cache().Of[V](pool)` / `aula.NewCache[K, V]` | Shared named cache pools and local singleflight TTL cache |
 | `kit.Locker().With(ctx, key, fn)` | Executes a callback under a distributed lock |
 | `kit.Storage().Of(disk)` | Reads/writes objects on named `local` or `s3` disks |
+| `kit.Crypt()` | Unified AES-256-GCM encryption, HMAC-SHA256 signing, key rotation, and `DeriveKey("jwt")` |
+
+## Unified Crypt (`kit.Crypt()`)
+
+Aula wires `github.com/duxweb/runa/crypt` directly onto `kit.Crypt()`, backed by `secret` and `previous_secrets` in `config/app.toml` (or `APP_SECRET` / `RUNA_SECRET` environment variables):
+
+- **Automatic secret provisioning**: Completing `/install` automatically generates a 64-hex random `secret` in `config/app.toml` (`0600`). For existing upgraded installations (`storage/install.lock` present with no `secret` or `APP_SECRET`), Aula automatically backfills `config/app.toml` on startup.
+- **Purpose isolation & JWT keys**: Use `kit.Crypt().Derive("webhook")` for domain-isolated encryption and `kit.Crypt().DeriveKey("jwt")` to pass a 32-byte key to `runa/auth.JWTAuth` / `auth.JWTSign`.
+- **Safe key rotation via CLI**: Install `crypt.Provider()` in `main.go` to get built-in commands:
+
+```sh
+go run . crypt:key --show        # Print a new 64-hex key for APP_SECRET
+go run . crypt:key               # Write app.secret into config/app.toml if missing
+go run . crypt:rotate --keep 3   # Generate a new secret and move the old one to previous_secrets
+```
+
+```go
+// Encrypt & decrypt with automatic previous_secrets fallback
+sealed, err := kit.Crypt().Encrypt("sensitive-payload")
+plain, err := kit.Crypt().Decrypt(sealed)
+
+// Derive an isolated 32-byte key for business JWTs
+jwtKey := kit.Crypt().DeriveKey("jwt")
+```
 
 ## Pitfalls & Verification
 

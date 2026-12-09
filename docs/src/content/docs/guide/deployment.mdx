@@ -145,7 +145,7 @@ server {
 | `config/app.toml` | Set `environment = "production"` |
 | `storage/install.lock` | Confirm the lock file exists after running `/install` |
 | `config/openapi.toml` | Protect `/api/admin/docs` with Basic Auth (`[[basic_auth.users]]`) or set `enabled = false` |
-| Secrets | Pass `AULA_AI_ENCRYPTION_KEY` via secret manager if using AI modules |
+| Secrets | Persist `config/app.toml` `secret` (or inject `APP_SECRET` identically across replicas); rotate safely with `go run . crypt:rotate` |
 | Database | Prefer MySQL 8+ or PostgreSQL 15+ for multi-replica or high-write workloads |
 | Backups | Back up `config/`, `storage/`, and your SQL database regularly |
 
