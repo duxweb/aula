@@ -37,6 +37,7 @@ Before writing helper code or guessing method signatures, read **`references/api
 - **Crypt (`crypt`)**:
   - Install `crypt.Provider()` to inject `*crypt.Cipher` (reads `app.secret` & `app.previous_secrets` from `config/app.toml`, or `APP_SECRET` / `RUNA_SECRET`) and register `crypt:key` (`--show`, `--force`) and `crypt:rotate` (`--keep N`) CLI commands.
   - Use `cipher.Derive("purpose")` for domain-isolated encryption and `cipher.DeriveKey("jwt")` for `auth.JWTAuth` / `auth.JWTSign`.
+  - **NO unsolicited key encryption**: Except for user login passwords (hashed with bcrypt/argon2), do NOT encrypt or one-way-hash API keys, channel secrets, or tokens unless the user explicitly requests encryption — keep them plaintext in DB behind RBAC for easy configuration, copying, and debugging.
 - **Queue (`queue`)**:
   - Register queues (`registry.Queue("default", queue.Workers("default"))`), workers (`registry.Worker(...)`), and typed jobs (`registry.Job[Payload](...)`), then call `registry.Freeze()`.
   - Use `unit := queue.NewUnit(registry, "default")`. Call `unit.Drain(ctx)` to stop new reservations while letting in-flight jobs finish, and `unit.Stop(ctx)` for bounded shutdown.
@@ -65,3 +66,4 @@ Before finishing any Runa change:
    go test -race -count=1 ./... && go vet ./...
    ```
 3. Never import optional capability or external driver modules from the core `github.com/duxweb/runa` package.
+4. **Global English-first code standard**: All Go source code, comments, built-in prompts, tool descriptions, error messages, and test names/fixtures MUST be written in English.

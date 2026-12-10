@@ -55,11 +55,12 @@ type Registry struct {
 	// they define, each locale's module text, and that text with the
 	// overrides applied. A module being registered or removed drops all
 	// three; new overrides drop merged only.
-	locales    []string
-	base       map[string]map[string]string
-	merged     map[string]*localeTable
-	languages  languages
-	generation uint64
+	locales       []string
+	base          map[string]map[string]string
+	merged        map[string]*localeTable
+	languages     languages
+	augmentLocale func(locale string, texts map[string]string)
+	generation    uint64
 }
 
 // NewRegistry creates an empty asset registry.
@@ -315,14 +316,42 @@ type localeTable struct {
 	tag   string
 }
 
+// SetLocaleAugmenter installs an optional callback that appends synthesized
+// keys (such as tool display labels) to each merged locale map before it is
+// cached and ETag-hashed.
+func (registry *Registry) SetLocaleAugmenter(fn func(locale string, texts map[string]string)) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	registry.augmentLocale = fn
+	registry.merged = nil
+	registry.generation++
+}
+
+// InvalidateLocales drops cached merged locale tables so the next read rebuilds
+// them with fresh augmenter output and a new ETag.
+func (registry *Registry) InvalidateLocales() {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	registry.merged = nil
+	registry.generation++
+}
+
 // LocaleDocument opens an independent reader over the encoded JSON and returns its strong ETag.
 func (registry *Registry) LocaleDocument(locale string) (*bytes.Reader, string, error) {
 	table, err := registry.messagesFor(locale)
 	if err != nil {
 		return nil, "", err
 	}
+	registry.mu.RLock()
+	augment := registry.augmentLocale
+	registry.mu.RUnlock()
 	table.once.Do(func() {
-		data, _ := json.Marshal(table.texts) // A map[string]string is always JSON encodable.
+		texts := table.texts
+		if augment != nil {
+			texts = maps.Clone(texts)
+			augment(locale, texts)
+		}
+		data, _ := json.Marshal(texts) // A map[string]string is always JSON encodable.
 		sum := sha256.Sum256(data)
 		table.body, table.tag = data, `"`+hex.EncodeToString(sum[:16])+`"`
 	})

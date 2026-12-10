@@ -15,6 +15,7 @@ import (
 	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/route"
 	runtime "github.com/duxweb/runa/runtime"
+	"github.com/duxweb/runa/schedule"
 	"github.com/duxweb/runa/storage"
 	"github.com/duxweb/runa/task"
 )
@@ -60,6 +61,7 @@ func New(options ...runtime.Option) *App {
 	provider.ProvideValueOnce(runaApp, kit.cache)
 	provider.ProvideValueOnce(runaApp, kit.tasks)
 	provider.ProvideValueOnce(runaApp, kit.queues)
+	provider.ProvideValueOnce(runaApp, kit.schedules)
 	kit.auth = runtime.MustInvoke[*auth.Registry](runaApp)
 	kit.events = runtime.MustInvoke[*event.Registry](runaApp)
 	kit.tools = runtime.MustInvoke[*tool.Registry](runaApp)
@@ -67,6 +69,7 @@ func New(options ...runtime.Option) *App {
 	kit.cache = runtime.MustInvoke[*cache.Registry](runaApp)
 	kit.tasks = runtime.MustInvoke[*task.Registry](runaApp)
 	kit.queues = runtime.MustInvoke[*queue.Registry](runaApp)
+	kit.schedules = runtime.MustInvoke[*schedule.Registry](runaApp)
 	kit.routes.Service(logs)
 	kit.routes.Service(kit.auth)
 	runaApp.Install(
@@ -78,6 +81,7 @@ func New(options ...runtime.Option) *App {
 		storage.Provider(),
 		task.Provider(),
 		queue.Provider(),
+		schedule.Provider(),
 	)
 	app := &App{runa: runaApp, kit: kit}
 	return app
@@ -86,6 +90,14 @@ func New(options ...runtime.Option) *App {
 // AccessLog enables or disables the default HTTP access logger middleware (enabled by default).
 func (app *App) AccessLog(enabled bool) *App {
 	app.kit.skipAccessLog = !enabled
+	return app
+}
+
+// AccessLogSkipPaths appends path patterns (exact paths, trailing-slash prefixes,
+// or * wildcards) to skip in the default HTTP access logger in addition to Aula's
+// built-in static/public asset skips.
+func (app *App) AccessLogSkipPaths(patterns ...string) *App {
+	app.kit.AccessLogSkipPaths(patterns...)
 	return app
 }
 

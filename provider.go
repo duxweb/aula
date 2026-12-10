@@ -25,6 +25,7 @@ import (
 	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/route"
 	runtime "github.com/duxweb/runa/runtime"
+	"github.com/duxweb/runa/schedule"
 	"github.com/duxweb/runa/storage"
 	"github.com/duxweb/runa/task"
 	"github.com/samber/do/v2"
@@ -34,15 +35,17 @@ import (
 type Option func(*providerConfig)
 
 type providerConfig struct {
-	app      *App
-	setup    *SetupConfig
-	db       *oro.DB
-	plugins  *PluginConfig
-	frontend *FrontendConfig
-	modules  []Module
-	autoSync *bool
-	welcome  *bool
-	docsURL  string
+	app                *App
+	setup              *SetupConfig
+	db                 *oro.DB
+	plugins            *PluginConfig
+	frontend           *FrontendConfig
+	modules            []Module
+	autoSync           *bool
+	welcome            *bool
+	accessLog          *bool
+	accessLogSkipPaths []string
+	docsURL            string
 }
 
 // WithSetup configures Aula's installation lifecycle and persistent config root.
@@ -94,6 +97,19 @@ func WithWelcome(enabled bool) Option {
 // WithDocsURL sets an explicit OpenAPI docs link shown on the welcome page.
 func WithDocsURL(path string) Option {
 	return func(c *providerConfig) { c.docsURL = path }
+}
+
+// WithAccessLog enables or disables Aula's default HTTP access logger middleware.
+func WithAccessLog(enabled bool) Option {
+	return func(c *providerConfig) { c.accessLog = &enabled }
+}
+
+// WithAccessLogSkipPaths appends path patterns (exact paths, trailing-slash prefixes,
+// or * wildcards) to skip in Aula's HTTP access logger in addition to built-in static/public skips.
+func WithAccessLogSkipPaths(patterns ...string) Option {
+	return func(c *providerConfig) {
+		c.accessLogSkipPaths = append(c.accessLogSkipPaths, patterns...)
+	}
 }
 
 func withExistingApp(app *App) Option {
@@ -181,6 +197,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	if err != nil {
 		return err
 	}
+	schedReg, _ := runaprovider.Invoke[*schedule.Registry](ctx)
 	cfgStore, _ := runaprovider.Invoke[*config.Store](ctx)
 	cryptCipher, _ := runaprovider.Invoke[*crypt.Cipher](ctx)
 
@@ -189,6 +206,9 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		kit := newKitShell(routes, authReg, eventReg, cacheReg, storageReg, lockReg, logReg, cfgStore)
 		kit.tasks = taskReg
 		kit.queues = queueReg
+		if schedReg != nil {
+			kit.schedules = schedReg
+		}
 		if cryptCipher != nil {
 			kit.crypt = cryptCipher
 		}
@@ -202,6 +222,9 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		kit.storage = storageReg
 		kit.tasks = taskReg
 		kit.queues = queueReg
+		if schedReg != nil {
+			kit.schedules = schedReg
+		}
 		if cryptCipher != nil {
 			kit.crypt = cryptCipher
 		}
@@ -227,22 +250,28 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	}
 	p.app = app
 	app.kit.runa = runaApp
+	if p.cfg.accessLog != nil {
+		app.AccessLog(*p.cfg.accessLog)
+	}
+	if len(p.cfg.accessLogSkipPaths) > 0 {
+		app.AccessLogSkipPaths(p.cfg.accessLogSkipPaths...)
+	}
 
 	if !app.kit.routesConfigured {
 		app.kit.routesConfigured = true
 		routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
 		routes.Use(
 			requestid.New(requestid.Config{Next: func(*route.Context) bool { return app.kit.skipRequestID }}),
-			httplogger.New(httplogger.Config{Next: func(*route.Context) bool { return app.kit.skipAccessLog }}),
+			httplogger.New(httplogger.Config{Next: app.kit.shouldSkipAccessLog}),
 			recovermw.New(),
 		)
 		routes.Service(logReg)
 		routes.Service(authReg)
 		if app.kit.admin == nil {
-			app.kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
+			app.kit.admin = routes.Group("/api/admin").Doc("admin").Tags("core").Security("adminBearer").Use(authmiddleware.Use(), authmiddleware.Permission())
 		}
 		if app.kit.api == nil {
-			app.kit.api = routes.Group("/api").Doc("api").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), app.kit.apiMiddleware())
+			app.kit.api = routes.Group("/api").Doc("api").Tags("core").Security("apiKey:header:X-App-Key:appKey").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), app.kit.apiMiddleware())
 			app.kit.registerAPIPreflight()
 		}
 	}
@@ -323,6 +352,7 @@ func (p *aulaProvider) Register(ctx runaprovider.Context) error {
 		app.servicesAdded = true
 		runaApp.Service(&kitService{kit: kit, app: app})
 		runaApp.Host(newQueueHost(kit))
+		runaApp.Host(schedule.NewUnit(kit.schedules, kit.tasks))
 		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
 	}
 	return nil

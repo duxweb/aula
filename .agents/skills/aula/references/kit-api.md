@@ -1,78 +1,99 @@
-# Aula `Kit` & Module API Reference (Verified Signatures)
+# Aula `Kit` & Backend Patterns Reference (Verified Signatures)
 
-Consult this reference before writing Aula module code. Always use `Kit` built-in methods instead of hand-rolling wrappers or custom `.key`/config/i18n helpers.
+Consult this reference before writing Aula module code. Always use `Kit` built-ins instead of hand-rolling wrappers or custom `.key`/config/i18n helpers.
 
-## 1. Module Registration Skeleton
+## 1. Module Registration Skeleton (`module.go` + `assets.go`)
 
 ```go
+// assets.go
+package orders
+
+import "embed"
+
+//go:embed all:pages all:locales
+var moduleAssets embed.FS
+
+// module.go
+package orders
+
 type Module struct{}
 
 func (Module) Name() string { return "orders" }
 
 func (Module) Register(ctx context.Context, kit *aula.Kit) error {
-	if err := kit.Assets(assetsFS); err != nil {
+	if err := kit.Assets(moduleAssets); err != nil {
 		return err
 	}
-	// Register Oro models, admin/api/web routes, menus, events, tools...
+	// Register models, services, admin/api/web routes, menus, events, queues, schedules, tools...
 	return nil
 }
 ```
 
-## 2. Core `Kit` Methods (`github.com/duxweb/aula`)
+## 2. Core `Kit` & `Provider` APIs (`github.com/duxweb/aula`)
 
 ```go
-// Identity & Configuration
+// Identity, Config, Logging & Errors
 kit.ModuleName() string
 kit.Config() *config.Store
 kit.Logger() *slog.Logger
 kit.Setup() *setup.Manager
+kit.AccessLogSkipPaths(patterns ...string) // module-level static/public access-log skip (thread-safe)
+aula.FieldErrors(message string, fields map[string]string) *aula.FieldError // HTTP 422 field errors
 
-// Database (Oro)
+// App / Provider Entry Options
+aula.Provider(
+	aula.WithSetup(aula.SetupConfig{Root: root}),
+	aula.WithFrontend(cfg),
+	aula.WithPlugins(pluginCfg),
+	aula.WithAccessLog(true),
+	aula.WithAccessLogSkipPaths("/themes/", "/health"),
+	aula.WithAutoSync(true),
+	aula.WithModules(modules...),
+)
+
+// Database (Oro) & Unified Crypt
 kit.DB() *oro.DB
+kit.Crypt() *crypt.Cipher // Encrypt/Decrypt/Derive("purpose")/DeriveKey("jwt")
 
-// Unified Crypt (AES-256-GCM, HMAC-SHA256, key rotation, purpose isolation)
-// Reads config/app.toml `secret` & `previous_secrets` (or APP_SECRET / RUNA_SECRET).
-kit.Crypt() *crypt.Cipher
-// Examples:
-//   ct, err := kit.Crypt().Encrypt(plain)
-//   pt, err := kit.Crypt().Decrypt(ct)
-//   sub := kit.Crypt().Derive("webhook")
-//   jwtKey := kit.Crypt().DeriveKey("jwt") // 32-byte key for runa/auth.JWTAuth & JWTSign
-
-// Three Route Groups (strict separation)
+// Three Route Groups & OpenAPI
 kit.Admin() *aula.AdminGroup        // /api/admin (admin auth + RBAC + Admin OpenAPI)
 kit.API() *aula.APIGroup            // /api (HMAC-SHA256 app auth + RPM + API OpenAPI)
-kit.Web() *route.Group              // / (public web / SSR)
+kit.Web() *route.Group              // / (public web / SSR, defaults to SkipDoc)
 kit.RouteRegistry() *route.Registry
+kit.APIRoutes() []aula.APIRouteOption
+aula.APIAppFrom(ctx)                // authenticated API app
+aula.SkipAPIAuth(r)                 // webhook opt-out
+aula.OpenAPIConfig() / aula.APIOpenAPIConfig()
 
-// Runa Infrastructure Registries
+// Runa Infrastructure, Queues, Schedules & AI
 kit.Auth() *auth.Registry
-kit.Tools() *tool.Registry          // expose backend actions to AI Agent
 kit.Storage() *storage.Registry     // kit.Storage().Of("public")
 kit.Cache() *cache.Registry         // kit.Cache().Of[T]("default")
-kit.Tasks() *task.Registry
-kit.Queues() *queue.Registry
 kit.Locker() lock.Locker
 kit.Events() *aula.Events
-kit.Host(units ...host.Unit)        // background host units started during serve
-
-// Multi-Domain Analytics & Stats
-kit.Stats() *aula.Stats             // atomic in-memory merge + async flush + UV dedup
+kit.Stats() *aula.Stats
+kit.Tasks() *task.Registry
+kit.Queues() *queue.Registry        // kit.AddQueue(...), kit.AddQueueWorker(...)
+kit.Schedules() *schedule.Registry  // kit.AddScheduledTask(...), kit.UpsertScheduledJob(...)
+kit.Tools() *tool.Registry          // expose domain tools to AI Agent
+kit.AddAssistantMention(mention aula.AssistantMention) error
+kit.AddDashboardWidget(id, permission string, build func(context.Context, int) (*aula.DashboardWidget, error)) error
+kit.DeclareDataScope(resource string, fields aula.DataScopeFields) error
+kit.Settings() *aula.Settings
+kit.Dictionaries() *aula.Dictionaries
 
 // Assets, Menus, Dynamic Pages & Unified i18n
-kit.Assets(filesystem fs.FS) error  // embed all:pages all:locales (and settings)
+kit.Assets(filesystem fs.FS) error
 kit.AssetRegistry() *moduleassets.Registry
 kit.Menus() *aula.ModuleMenus
-kit.AddDynamicPages(name string, build func(ctx context.Context) ([]aula.DynamicPage, error))
+kit.AddDynamicPages(name string, build func(context.Context) ([]aula.DynamicPage, error))
 kit.Locales() []string
 kit.LocaleLabel(locale string) string
 kit.Locale(acceptLanguage string) string
 kit.Translator(ctx context.Context) func(key, fallback string) string
 ```
 
-## 3. Registered / Subscribed Options Pattern (Required for Select UI)
-
-When modules register drivers, channels, handlers, or extensions (directly or via events), always attach a `LabelKey` + fallback `Label`, and expose a localized options endpoint for Admin `Select` / `MultiSelect` / `TreeSelect`:
+## 3. Registered / Subscribed Options Pattern (Static/Plugin Lists)
 
 ```go
 type OptionItem struct {
@@ -80,7 +101,6 @@ type OptionItem struct {
 	Label string `json:"label"`
 }
 
-// Inside admin handler:
 tr := kit.Translator(ctx.Context())
 items := make([]OptionItem, 0, len(registered))
 for _, item := range registered {
@@ -92,7 +112,65 @@ for _, item := range registered {
 return ctx.JSON(items)
 ```
 
-## 4. Mandatory Module Contract Test (`admin/pages_test.go`)
+## 4. Async Searchable `/options` + `ids` Echo Pattern (Relational Selectors)
+
+Expose a searchable options endpoint for every foreign-key target (`members`, `plans`, `categories`, etc.) so Admin forms use `Select`/`MultiSelect` (`source` + `searchField` + `filterable: true`) instead of manual `Input`:
+
+```go
+// GET /api/admin/<module>/<resource>/options?keyword=...&page=1&pageSize=20&ids=1,2
+// Supports: (1) keyword search, (2) pagination, (3) ids batch echo for editing existing values.
+kit.Admin().Get("/members/options", func(ctx *route.Context) error {
+	kw := strings.TrimSpace(ctx.Query("keyword"))
+	ids := parseUint64List(ctx.Query("ids")) // echo pre-selected IDs when editing
+	page, pageSize := parsePage(ctx, 1, 20, 100)
+
+	q := kit.DB().Use[model.Member]()
+	if len(ids) > 0 {
+		q = q.Where(oro.Field("ID").In(ids))
+	} else if kw != "" {
+		q = q.Where(oro.Or(
+			oro.Field("Nickname").Like("%"+kw+"%"),
+			oro.Field("Email").Like("%"+kw+"%"),
+		))
+	}
+	rows, total, err := q.OrderBy("ID", oro.Desc).Paginate(ctx.Context(), page, pageSize)
+	if err != nil {
+		return err
+	}
+	data := make([]map[string]any, 0, len(rows))
+	for _, m := range rows {
+		data = append(data, map[string]any{
+			"id":          m.ID,
+			"label":       m.DisplayName(),
+			"description": m.Email,
+			"avatar":      m.Avatar,
+		})
+	}
+	return ctx.JSON(map[string]any{"data": data, "total": total})
+}).Summary("Search member options").SkipPermission()
+```
+
+## 5. Oro Relation Preload, Default Sort & 422 Field Errors
+
+```go
+// List with Oro HasOne/BelongsTo preload (never N+1, never return bare *_id for display):
+rows, total, err := kit.DB().Use[model.Order]().
+	With("Member", "Plan").
+	OrderBy("ID", oro.Desc). // standard records: ID DESC; categories/menus: Sort ASC, ID ASC
+	Paginate(ctx.Context(), page, pageSize)
+
+// Unbound relation rows MUST return "" (never "-") so LumiTable renders "—" cleanly:
+// owner_name: "", owner_avatar: "", owner_sub: ""
+
+// Return 422 field errors so Lumi submitForm highlights exact FormField controls:
+if strings.TrimSpace(in.Name) == "" {
+	return aula.FieldErrors("Validation failed", map[string]string{
+		"name": tr("orders.error.nameRequired", "Name is required"),
+	})
+}
+```
+
+## 6. Mandatory Module Contract Test (`admin/pages_test.go`)
 
 ```go
 func TestModulePages(t *testing.T) {

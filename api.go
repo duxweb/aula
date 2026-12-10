@@ -218,7 +218,7 @@ func (kit *Kit) APIRoutes() []APIRouteOption {
 // (for example, third-party payment webhooks).
 func SkipAPIAuth(r *route.Route) *route.Route {
 	if r != nil {
-		r.Meta(APISkipAuthMeta, true)
+		r.Meta(APISkipAuthMeta, true).Security()
 	}
 	return r
 }

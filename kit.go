@@ -38,6 +38,7 @@ import (
 	"github.com/duxweb/runa/queue"
 	"github.com/duxweb/runa/route"
 	runaruntime "github.com/duxweb/runa/runtime"
+	"github.com/duxweb/runa/schedule"
 	"github.com/duxweb/runa/storage"
 	"github.com/duxweb/runa/task"
 )
@@ -61,6 +62,7 @@ type Kit struct {
 	cache          *cache.Registry
 	tasks          *task.Registry
 	queues         *queue.Registry
+	schedules      *schedule.Registry
 	config         *config.Store
 	crypt          *crypt.Cipher
 	logger         *slog.Logger
@@ -87,7 +89,105 @@ type Kit struct {
 	loggerCustom       bool
 	lockerCustom       bool
 	skipAccessLog      bool
+	accessLog          *accessLogFilter
 	skipRequestID      bool
+}
+
+type accessLogFilter struct {
+	mu         sync.RWMutex
+	skipPaths  []string
+	basePrefix string
+}
+
+var defaultAccessLogSkipPrefixes = []string{
+	"/admin/lumi/",
+	"/admin/assets/",
+	"/admin/i18n/",
+	"/admin/uploads/",
+	"/public/",
+	"/assets/",
+	"/static/",
+	"/uploads/",
+}
+
+var defaultAccessLogSkipExact = []string{
+	"/favicon.ico",
+	"/favicon.svg",
+	"/robots.txt",
+}
+
+func matchesPrefixPath(reqPath, prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	return reqPath == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(reqPath, prefix)
+}
+
+// AccessLogSkipPaths appends path patterns (exact paths, trailing-slash prefixes,
+// or * wildcards) to skip in Aula's HTTP access logger in addition to built-in
+// static/public asset skips. Safe to call from modules during Register/Boot.
+func (kit *Kit) AccessLogSkipPaths(patterns ...string) {
+	if kit.accessLog == nil {
+		kit.accessLog = &accessLogFilter{}
+	}
+	kit.accessLog.mu.Lock()
+	defer kit.accessLog.mu.Unlock()
+	for _, pattern := range patterns {
+		if trimmed := strings.TrimSpace(pattern); trimmed != "" {
+			kit.accessLog.skipPaths = append(kit.accessLog.skipPaths, trimmed)
+		}
+	}
+}
+
+func (kit *Kit) setFrontendBasePrefix(baseURL string) {
+	if !strings.HasPrefix(baseURL, "/") {
+		return
+	}
+	if kit.accessLog == nil {
+		kit.accessLog = &accessLogFilter{}
+	}
+	kit.accessLog.mu.Lock()
+	kit.accessLog.basePrefix = strings.TrimRight(baseURL, "/") + "/"
+	kit.accessLog.mu.Unlock()
+}
+
+func (kit *Kit) shouldSkipAccessLog(ctx *route.Context) bool {
+	if kit.skipAccessLog {
+		return true
+	}
+	if ctx == nil || ctx.Request() == nil {
+		return false
+	}
+	req := ctx.Request()
+	reqPath := req.URL.Path
+	basePrefix := ""
+	if kit.accessLog != nil {
+		kit.accessLog.mu.RLock()
+		basePrefix = kit.accessLog.basePrefix
+		for _, pattern := range kit.accessLog.skipPaths {
+			if httplogger.MatchPath(reqPath, pattern) {
+				kit.accessLog.mu.RUnlock()
+				return true
+			}
+		}
+		kit.accessLog.mu.RUnlock()
+	}
+	if req.Method == http.MethodGet || req.Method == http.MethodHead {
+		if matchesPrefixPath(reqPath, basePrefix) {
+			return true
+		}
+		for _, prefix := range defaultAccessLogSkipPrefixes {
+			if matchesPrefixPath(reqPath, prefix) {
+				return true
+			}
+		}
+		for _, exact := range defaultAccessLogSkipExact {
+			if reqPath == exact {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event.Registry, cacheReg *cache.Registry, storageReg *storage.Registry, lockReg *lock.Registry, logReg *runalog.Registry, cfgStore *config.Store) *Kit {
@@ -119,6 +219,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		cache:              cacheReg,
 		tasks:              task.New(),
 		queues:             queue.New(),
+		schedules:          schedule.New(),
 		config:             cfgStore,
 		crypt:              crypt.NewEphemeral(),
 		logger:             logger,
@@ -132,8 +233,27 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		schema:             &schemaRegistry{locker: locker},
 		realtime:           newRealtimeHub(),
 		frontendExtensions: &frontendExtensions{transforms: map[string]PageTransform{}},
+		accessLog:          &accessLogFilter{},
 	}
 	kit.stats = newStats(kit)
+	kit.assets.SetLocaleAugmenter(func(locale string, texts map[string]string) {
+		for _, info := range kit.tools.List() {
+			key := "lumi.agent.tool." + info.Name
+			if texts[key] != "" {
+				continue
+			}
+			meta := kit.toolMeta.get(info.Name)
+			if meta.LabelKey != "" {
+				if translated := texts[meta.LabelKey]; translated != "" {
+					texts[key] = translated
+					continue
+				}
+			}
+			if meta.Label != "" && locale == "en-US" {
+				texts[key] = meta.Label
+			}
+		}
+	})
 	if eventReg != nil {
 		eventReg.ContextPropagation(func(c context.Context) json.RawMessage {
 			data, _ := json.Marshal(wire.CaptureContext(c, kit.PropagatedKeys()))
@@ -157,11 +277,11 @@ func newKit() *Kit {
 	kit := newKitShell(routes, registry, event.New(), cache.New(), storage.New(storage.Root("storage")), lock.New(), nil, config.New("", nil))
 	routes.Use(
 		requestid.New(requestid.Config{Next: func(*route.Context) bool { return kit.skipRequestID }}),
-		httplogger.New(httplogger.Config{Next: func(*route.Context) bool { return kit.skipAccessLog }}),
+		httplogger.New(httplogger.Config{Next: kit.shouldSkipAccessLog}),
 		recovermw.New(),
 	)
-	kit.admin = routes.Group("/api/admin").Doc("admin").Use(authmiddleware.Use(), authmiddleware.Permission())
-	kit.api = routes.Group("/api").Doc("api").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), kit.apiMiddleware())
+	kit.admin = routes.Group("/api/admin").Doc("admin").Tags("core").Security("adminBearer").Use(authmiddleware.Use(), authmiddleware.Permission())
+	kit.api = routes.Group("/api").Doc("api").Tags("core").Security("apiKey:header:X-App-Key:appKey").Meta(APIRouteMeta, true).SkipAuth().SkipPermission().Use(realip.New(), cors.New(apiCORSConfig()), kit.apiMiddleware())
 	kit.registerAPIPreflight()
 	kit.routesConfigured = true
 	return kit
@@ -193,6 +313,9 @@ func (kit *Kit) Tasks() *task.Registry { return kit.tasks }
 
 // Queues returns Runa's shared multi-worker queue registry.
 func (kit *Kit) Queues() *queue.Registry { return kit.queues }
+
+// Schedules returns Runa's shared cron schedule registry.
+func (kit *Kit) Schedules() *schedule.Registry { return kit.schedules }
 
 // Host registers one or more background host units on the Runa runtime (started during serve).
 func (kit *Kit) Host(units ...host.Unit) {
@@ -253,7 +376,11 @@ func (kit *Kit) RouteRegistry() *route.Registry { return kit.routes }
 
 // Admin returns the route group mounted below /api/admin.
 func (kit *Kit) Admin() *AdminGroup {
-	return &AdminGroup{Group: kit.admin, module: kit.module}
+	group := kit.admin
+	if kit.module != "" {
+		group = kit.admin.Group("").Meta("module", kit.module).Tags(kit.module)
+	}
+	return &AdminGroup{Group: group, module: kit.module}
 }
 
 // API returns the universal public/client API route group mounted below /api.
@@ -262,7 +389,7 @@ func (kit *Kit) Admin() *AdminGroup {
 func (kit *Kit) API() *APIGroup {
 	group := kit.api
 	if kit.module != "" {
-		group = kit.api.Group("").Meta("module", kit.module)
+		group = kit.api.Group("").Meta("module", kit.module).Tags(kit.module)
 	}
 	return &APIGroup{Group: group, module: kit.module}
 }
@@ -286,7 +413,7 @@ func (kit *Kit) SetStatsStore(store StatsStore) {
 
 // Web returns a public route group at the site root, scoped to this module.
 func (kit *Kit) Web() *route.Group {
-	return kit.routes.Group("").Meta("module", kit.module)
+	return kit.routes.Group("").SkipDoc().Meta("module", kit.module)
 }
 
 // Menus returns the preset menu declarations scoped to the current module.

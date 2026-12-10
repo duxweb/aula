@@ -44,17 +44,18 @@ kit.Web().Get("/{$}", func(ctx *route.Context) error {
 
 ### 默认中间件与协商
 
-`app.AccessLog(bool)`、`app.RequestID(bool)` 与 `app.AutoSync(bool)` 是 `*aula.App`（`aula.New()`）上的链式配置方法（访问日志与请求 ID 默认开启）：
+`app.AccessLog(bool)`、`app.AccessLogSkipPaths(...string)`、`app.RequestID(bool)` 与 `app.AutoSync(bool)` 是 `*aula.App`（`aula.New()`）上的链式配置方法（访问日志与请求 ID 默认开启，且默认自动跳过对 `/admin/lumi/`、`/admin/assets/`、`/admin/i18n/`、`/admin/uploads/`、`/public/`、`/assets/`、`/static/`、`/uploads/`、`/favicon.ico`、`/favicon.svg`、`/robots.txt` 的 `GET`/`HEAD` 静态资源访问日志）：
 
 ```go
 app := aula.New().
 	AccessLog(true).
+	AccessLogSkipPaths("/health", "/media/*").
 	RequestID(true).
 	AutoSync(true).
 	HTTPServer(":8080")
 ```
 
-若在 Runa 宿主（如 `aula-starter`）中直接使用 `aula.Provider(...)`，请通过 `aula.WithAutoSync(bool)` 或 `aula.SetupConfig{DisableAutoSync: true}` 控制自动同步，并在 Runa HTTP Provider 上管理访问日志与请求 ID 中间件。
+若在 Runa 宿主（如 `aula-starter`）中直接使用 `aula.Provider(...)`，可通过 `aula.WithAutoSync(bool)` 或 `aula.SetupConfig{DisableAutoSync: true}` 控制自动同步，并通过 `aula.WithAccessLog(bool)` 与 `aula.WithAccessLogSkipPaths(...string)` 控制 HTTP 访问日志与额外跳过路径。
 
 Runa 的 `ctx.Negotiate` 遵循 HTTP `Accept` 头部并附加 `Vary: Accept`：欢迎页对浏览器返回 HTML、对 `Accept: application/json` 返回 JSON；错误响应按 `Accept` 协商（默认 JSON）；显式 `ctx.JSON(...)` 始终返回 JSON。
 

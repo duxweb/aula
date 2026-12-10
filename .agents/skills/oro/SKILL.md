@@ -16,7 +16,7 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
   - `db.Table("users")` — untyped table queries using **DB column names**.
   - `db.Raw(sql, args...)` — raw SQL queries.
 - **Explicit updates**: Always pass `oro.Map{"Name": "Ada", "Active": false}`. Oro never guesses whether a struct zero value should be updated.
-- **Relations**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Load via `.With("Orders")`.
+- **Relations & Default Ordering**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Always preload via `.With("Member", "Plan")` on list endpoints to avoid N+1 queries (never return bare foreign-key IDs without display fields). Default list ordering to `OrderBy("ID", oro.Desc)` for standard business records, and `OrderBy("Sort", oro.Asc).OrderBy("ID", oro.Asc)` (or `ID ASC`) for categories, menus, and ordered collections.
 - **Safe composable conditions**: Build filters with `oro.Field("Status").Eq("active")`, `oro.Time("CreatedAt")`, and `oro.JSON("Meta")`. Operators are allowlist-validated (`IsSafeConditionOperator` / `IsSafeColumnOperator`) — never interpolate raw operators or column names from user input.
 - **UTC time & half-open ranges**: All timestamps are stored in UTC and read in `Config.Location` (default UTC). Calendar helpers compile to half-open `>= start AND < end` predicates (index-friendly; never wrap indexed columns in DB date functions).
 
@@ -40,3 +40,4 @@ Before finishing any Oro change:
 1. `gofmt -l .` (must be empty).
 2. `go build ./... && go vet ./...`
 3. `go test -race -count=1 ./...` (in-memory SQLite tests always run; run MySQL/PostgreSQL integration tests when DSNs are configured).
+4. **Global English-first code standard**: All Go source code, comments, error messages, and test names/fixtures MUST be written in English.

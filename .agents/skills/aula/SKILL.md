@@ -9,103 +9,95 @@ Aula (`github.com/duxweb/aula`, Go 1.27+) composes **Runa** (microkernel HTTP/qu
 
 ## 1. Companion Skills in This Chain
 
-Install the full chain in one command via `npx skills add duxweb/aula`. Route specialized work to the matching skill:
+Install the full chain via `npx skills add duxweb/aula`. Route specialized work to the matching skill:
 
 | Task | Skill |
 | :--- | :--- |
-| Module architecture, `Kit` wiring, permissions, menus, i18n, `aula` CLI, `aulatest` | **`aula`** (this skill) |
-| Aula Admin UI layout, FilterBar, overlays, typography, components, JS module pages | **`aula-ui`** |
-| Native json-render JSON Specs (`$state`/`Query`/`submitForm`), Catalog/Registry, `lumi-check` | **`lumi`** |
+| Module architecture, file organization, `Kit` APIs, backend contracts, `aula` CLI, `aulatest` | **`aula`** (this skill) |
+| Aula Admin UI scenario → component selection, layouts, overlays, visual/i18n rules | **`aula-ui`** |
+| Framework-agnostic Lumi JSON Specs (`$state`/`Query`/`submitForm`), Catalog, `lumi-check` | **`lumi`** |
 | Database models, generic queries, relations, pagination, streaming, transactions, encryption | **`oro`** |
 | HTTP router, middleware, CRUD, crypt, queues, schedules, auth/RBAC, AI, capability drivers | **`runa`** |
 
-> **Never Reinvent — Use Built-In APIs First**: Whenever `Kit`, Runa, Oro, or Lumi already provides a method or component (`kit.Crypt()`, `kit.Cache()`, `kit.Queues()`, `kit.Tasks()`, `kit.Storage()`, `kit.Events()`, `kit.Stats()`, `kit.Auth()`, `kit.Tools()`, `kit.Translator(ctx)`, `kit.Locales()`, `kit.Admin()`, `kit.API()`), **always use it directly** instead of hand-rolling custom AES/HMAC/JWT wrappers, custom `.key` files, custom cache/queue/i18n/router helpers, or manual UI widgets. Check **`references/kit-api.md`** before writing helper code.
+> **Never Reinvent — Use Built-In APIs First**: Always use `Kit`, Runa, Oro, and Lumi built-ins (`kit.Crypt()`, `kit.Cache()`, `kit.Queues()`, `kit.Tasks()`, `kit.Schedules()`, `kit.Storage()`, `kit.Events()`, `kit.Stats()`, `kit.Auth()`, `kit.Tools()`, `kit.Translator(ctx)`, `kit.Locales()`, `aula.FieldErrors(...)`) instead of hand-rolling custom wrappers or `.key` files. Check **`references/kit-api.md`** for verified signatures and copy-paste backend patterns.
 
-## 2. Strict Module Structure (Enforced by `aulatest.InspectStructure`)
+## 2. Standardized Module Structure & File Organization
 
-Every Aula module lives in its own Go module directory with strict boundaries:
+Every Aula module is its own Go module with strict boundaries enforced by `aulatest.InspectStructure`:
 
 ```text
 <module>/
-├── module.go               # Module struct & Register(ctx, kit) wiring ONLY (no HTTP handlers/CRUD here)
-├── assets.go               # //go:embed all:pages all:locales (and optional settings/views)
-├── admin/                  # Admin HTTP controllers + *_test.go (incl. pages_test.go calling aulatest.CheckModule)
-├── api/                    # Public/external API controllers
-├── web/                    # Public web pages (e.g. install wizard, CMS routes)
-├── contract/               # Cross-module interfaces & DTOs (MUST NOT import module implementation)
-├── event/                  # Event listeners & registration
+├── module.go                  # Module struct + Register(ctx, kit) / Boot(ctx, kit) wiring ONLY
+├── assets.go                  # //go:embed all:pages all:locales (and optional settings/views)
+├── admin/                     # Admin HTTP controllers + tests
+│   ├── <resource>.go          # One file per resource (list/show/create/update/delete/options)
+│   └── pages_test.go          # Mandatory aulatest.CheckModule contract test
+├── api/                       # Public/client API controllers (kit.API())
+├── web/                       # Public SSR / webhook / static controllers (kit.Web())
+├── contract/                  # Cross-module interfaces & DTOs (zero dependency on own module)
+├── event/                     # Event names, payloads & listener registration
 ├── internal/
-│   ├── model/              # Oro models
-│   ├── service/            # Business logic (MUST NOT import github.com/duxweb/runa/route)
-│   ├── seed/               # Initial seed data
-│   └── upgrade/            # Schema/data migrations
-├── pages/                  # Lumi JSON Specs (*.json) and JS module pages (*.js)
-├── settings/               # Optional settings fragments (*.json)
-└── locales/                # en-US.json & zh-CN.json (100% key parity)
+│   ├── model/<entity>.go      # Oro models (one entity/aggregate per file)
+│   ├── service/<domain>.go    # Pure business logic (NO runa/route imports)
+│   ├── seed/                  # Idempotent initial seed data
+│   └── upgrade/               # Versioned schema/data migrations
+├── pages/                     # Lumi Admin pages
+│   ├── <resource>.json        # Primary ListPage / SettingsPage / DashboardPage
+│   ├── <resource>-form.json   # Create/Edit FormPage (modal or drawer)
+│   ├── <resource>-<act>.json  # Action drawer/modal (e.g. members-adjust.json)
+│   └── <custom>.js            # JS escape hatch ONLY when JSON cannot express it
+├── settings/<section>.json    # Optional settings fragments
+└── locales/                   # en-US.json & zh-CN.json (100% key parity)
 ```
 
-- **Root rule**: Only `module.go` and `assets.go` may sit at the module root.
-- **No handler logic in `module.go`**: Register HTTP endpoints and CRUD resources inside `admin/`, `api/`, or `web/`.
-- **Clean boundaries**: `internal/service/` must not import `runa/route`; `admin/`/`api/` must not import the module root package; `contract/` must not depend on its own module implementation.
+- **Four hard structure rules (`aulatest.InspectStructure`)**:
+  1. `module_root`: Only `module.go` and `assets.go` may sit at the module root.
+  2. `service_transport`: `internal/service/` MUST NOT import `github.com/duxweb/runa/route`.
+  3. `controller_root_import`: `admin/` and `api/` MUST NOT import the module root package (receive `*aula.Kit` / services via constructor).
+  4. `contract_dependency`: `contract/` MUST NOT import its own module or subpackages.
+- **No handler logic in `module.go`**: Keep `module.go` strictly for wiring (`kit.Assets`, models, services, `admin.Register`, `api.Register`, menus, events, scheduled tasks, queues, tools).
 
-## 3. Core `Kit` APIs, Routes, Stats & Unified i18n
+## 3. Core Backend Contracts
 
-- **Three Route Groups (strict separation)**:
-  - **`kit.Admin()`** (`/api/admin`): Back-office APIs protected by administrator auth + RBAC route-name permissions + Admin OpenAPI (`aula.OpenAPIConfig()` -> `/api/admin/openapi.json` & `/api/admin/docs`).
-    - Every admin route **MUST** declare `.Summary(...)` and `.Schema(route.TypedSchema[In, Out]())` (enforced by OpenAPI schema tests).
-    - Every custom non-CRUD action (anything besides `list`/`show`/`create`/`edit`/`delete`) **MUST** declare `.Meta("labelKey", "<module>.action.<name>")` (or `.SkipPermission()` if helper lookup like `/routes`).
-  - **`kit.API()`** (`/api`): Universal public/client APIs for Web, MiniProgram, mobile App, and server clients (`docs/src/content/docs/core/api-and-stats.mdx`).
-    - Independent OpenAPI via `aula.APIOpenAPIConfig()` (`/api/openapi.json` & `/api/docs`), with CORS preflight pre-configured for `X-App-*` headers and `X-RateLimit-*` exposed headers.
-    - Unified HMAC-SHA256 signing (`X-App-Key`, `X-Timestamp`, `X-Nonce`, `X-Signature`; canonical string `METHOD\nPATH\nSORTED_QUERY\nTIMESTAMP\nNONCE\nSHA256_HEX(RAW_BODY)`), anti-replay nonce cache, IP/CIDR & Origin allowlists, and per-app RPM rate limiting (`429`).
-    - **No manual scope registry**: `kit.APIRoutes()` automatically discovers every authenticated `/api` route grouped by module for Admin `TreeSelect` (`/system/api-apps`); empty selection allows all `/api` routes. Routes requiring API app authentication should explicitly declare `.Meta("auth", true)` (or use `aula.SkipAPIAuth(r)` for webhook opt-outs).
-    - Use `aula.APIAppFrom(ctx)` to read the authenticated app, `aula.SkipAPIAuth(r)` for webhook opt-outs, and Runa's shared `kit.Auth().Auth("member", ...)` + `authmiddleware.Use("member")` when adding end-user login guards on top of `kit.API()`.
-  - **`kit.Web()`** (`/`): Public web pages & SSR routes.
-- **Universal Multi-Domain, Multi-Dimensional Stats (`kit.Stats()`)**:
-  - Backed by `system_stats` (`aula-modules/system`): atomic in-memory merge + periodic/shutdown async flush + 30-day automatic hourly bucket pruning + UV deduplication via `kit.Cache()`.
-  - Record orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device` — never Cartesian products!), set `Hourly: true` for trend charts (high-cardinality `"target"` skips hourly by default), and attach an optional offline GeoIP resolver via `kit.Stats().SetRegionResolver(fn)` for map charts.
-- **Oro Models, Hidden Columns & Unified `kit.Crypt()`**:
-  - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, and mark sensitive columns `.Hidden()` in `Define` whenever querying with `SelectHidden(...)`.
-  - Module business credentials (e.g. AI provider keys, storage keys, API app secrets) are stored directly in DB behind RBAC + `.Hidden()`/`SelectHidden(...)` + API response masking — **do NOT create per-module `.key` files**.
-  - Whenever application-level encryption, HMAC signing, or purpose-isolated key derivation (including JWT keys via `kit.Crypt().DeriveKey("jwt")`) is needed, always use **`kit.Crypt()`** (`config/app.toml` `secret` & `previous_secrets`, auto-generated during `/install` or backfilled on installed startup, rotated via `crypt:key` / `crypt:rotate`).
-- **Unified Scheduled Tasks & Queues (NO unnecessary `kit.Host(...)`)**:
-  - Periodic background jobs MUST register via `kit.AddScheduledTask(spec, handler)` (in `Register`) + `kit.UpsertScheduledJob(ctx, aula.ManagedScheduledJob{..., PreserveSchedule: true})` (in `Boot`) so they are governed by `system.schedule` in「系统 → 运维 → 定时任务」with UI visibility, cron editing, manual runs, and run logs.
-  - Async queues MUST register via `kit.AddQueueWorker(...)` + `kit.AddQueue(...)` (never manual `kit.Host(queue.NewUnit(...))`) so Aula's built-in `queue` host manages them uniformly.
-  - **Do NOT register custom `kit.Host(...)` units** (no hand-rolled `time.NewTicker` loops) unless a module genuinely requires a long-lived persistent server/socket listener that cannot be modeled as a scheduled task or queue worker.
-- **Registered / Subscribed Options Contract**:
-  - Every registered, plugin-injected, or event-subscribed item (drivers, providers, handlers, channels, extensions, option providers) **MUST carry a human-readable display name & i18n key** (`label` / `labelKey`, plus optional `descriptionKey`) and expose an admin options endpoint returning `{ value, label }` resolved via `kit.Translator(ctx)` so Admin UI binds cleanly to `Select` / `MultiSelect` / `TreeSelect` instead of manual text `Input`.
-- **OpenAPI Docs Protection**: Protect `/api/admin/docs` and `/api/docs` via `openapi.BasicAuth` / `openapi.BasicAuthUsers` or `config/app.toml` `[docs]` / `config/openapi.toml` (multi-account Basic Auth supported).
-- **Unified i18n & Runtime Overrides**:
-  - Register module assets via `kit.Assets(assetsFS)`. Core shared keys (`aula.action.*`, `aula.welcome.*`) live in `aula/ui/locales/{en-US,zh-CN}.json`.
-  - Every UI string in JSON pages (including `placeholder` and `help`) **MUST** use `{ "$t": "key" }` with 100% `en-US.json` / `zh-CN.json` parity.
-  - Always read enabled locales, display names, and merged overrides via `kit.Locales()`, `kit.LocaleLabel(locale)`, `kit.Locale(acceptLanguage)`, `kit.Translator(ctx)`, and `kit.AssetRegistry().Messages(locale)`.
-- **Welcome & Setup**: `App.Welcome()` registers an exact-root fallback `/` that yields to any module route; `kit.Setup()` manages `unconfigured` → `installing` → `ready` transitions.
-- **Docs & Skills Sync**: Whenever adding or changing public `Kit` APIs, modules, or Catalog rules, update `README*.md`, `docs/src/content/docs/**/*.mdx` (EN + `zh-cn/`), and `.agents/skills/*/SKILL.md` together so `npx skills add duxweb/aula` always stays in sync.
+- **Three Route Groups & OpenAPI Domain Isolation**:
+  - **`kit.Admin()`** (`/api/admin`): Admin auth + RBAC + Admin OpenAPI (`aula.OpenAPIConfig()`). Every admin route MUST declare `.Summary(...)` and `.Schema(route.TypedSchema[In, Out]())`; custom non-CRUD actions MUST declare `.Meta("labelKey", "<module>.action.<name>")` (or `.SkipPermission()` for helper lookups like `/options` or `/routes`).
+  - **`kit.API()`** (`/api`): Public/client APIs with HMAC-SHA256 app auth (`X-App-Key`/`Timestamp`/`Nonce`/`Signature`), RPM rate limiting, CORS, and `aula.APIOpenAPIConfig()`. `kit.APIRoutes()` auto-discovers authenticated `/api` routes for Admin `TreeSelect`; use `aula.APIAppFrom(ctx)` and `aula.SkipAPIAuth(r)` (webhooks).
+  - **`kit.Web()`** (`/`): Public web/SSR routes (defaults to `.SkipDoc()`).
+  - **Isolation**: NEVER register routes directly on `kit.RouteRegistry().Group(...)` without `.Doc("<domain>")` or `.SkipDoc()`, or they leak into every OpenAPI doc. Protect docs via `openapi.BasicAuth` / `config/app.toml` `[openapi]`.
+- **List Pagination, Default Sorting & 422 Validation**:
+  - Honor Lumi's DataProvider query contract: `page`, `pageSize`, `sort` (comma-separated, leading `-` = `DESC`, e.g. `sort=-id`), `keyword`, filter params, and `ids` (for `getMany` batch echo). Prefer `crud` + `crud/orostore` for standard CRUD.
+  - **Default sort**: Standard business records/logs/orders/users MUST default to **`id DESC`** (newest first); categories, menus, departments, dictionaries, and ordered collections MUST default to **ascending** (`sort ASC, id ASC`, or `id ASC`).
+  - **Field errors**: Return `aula.FieldErrors("Invalid input", map[string]string{"field": "reason"})` (HTTP 422) so Lumi `submitForm` highlights exact `FormField` errors automatically.
+- **Relational Data Contract (Forms & Lists)**:
+  - **Forms**: NEVER require typing raw foreign-key IDs (`*_id`). Expose a searchable async `/options` (or list) endpoint supporting `keyword`, `page`/`pageSize`, and `ids` batch echo so UI binds `Select`/`MultiSelect` (`source` + `filterable: true`), `RecordPicker`, or `TreeSelect`/`Cascader`.
+  - **Lists**: NEVER expose bare foreign-key IDs in list tables. Preload relations via Oro `HasOne`/`BelongsTo` (`.With(...)`) or batched `IN`/contract lookup (never N+1) and return display fields for `kind: "entity"` (unbound rows return `""`, never `"-"`).
+- **Registered Options & Dynamic Flat Configs**:
+  - Every registered/plugin/event item (drivers, providers, channels, handlers) MUST carry `label`/`labelKey` and expose a localized `{ value, label }` options endpoint via `kit.Translator(ctx)`.
+  - For dynamic flat/parallel configs (headers, params, metadata) or driver schemas, exchange structured arrays (`[]KeyValueItem` ↔ JSON column) or field-schema metadata for `Repeater` / `SchemaFields` — NEVER ask admins to edit raw JSON.
+- **Oro Models, Plaintext Keys & `kit.Crypt()`**:
+  - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, mark password hashes `.Hidden()`.
+  - **NO unsolicited key encryption**: Except user login passwords (bcrypt/argon2), NEVER encrypt or one-way-hash API keys, channel secrets, or tokens unless explicitly requested — keep them plaintext in DB behind RBAC. When encryption/HMAC/JWT key derivation is explicitly needed, use `kit.Crypt()` (never custom `.key` files).
+- **Unified Schedules, Queues, Stats, Tools & Access Logs**:
+  - Periodic jobs: `kit.AddScheduledTask(...)` (in `Register`) + `kit.UpsertScheduledJob(..., PreserveSchedule: true)` (in `Boot`). Async queues: `kit.AddQueueWorker(...)` + `kit.AddQueue(...)`. Do NOT register custom `kit.Host(...)` ticker loops.
+  - Analytics: `kit.Stats()` with orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device`).
+  - AI Agent tools: expose safe domain actions via `kit.Tools()` and context providers via `kit.AddAssistantMention(...)`.
+  - Access log static skip: Aula skips `GET`/`HEAD` on `/admin/lumi/`, `/admin/assets/`, `/admin/i18n/`, `/admin/uploads/`, `/public/`, `/assets/`, `/static/`, `/uploads/`, `/favicon.*`, `/robots.txt` automatically; add custom paths at app entry via `aula.WithAccessLogSkipPaths(...)` / `app.AccessLogSkipPaths(...)` or inside modules via `kit.AccessLogSkipPaths(...)`.
+- **Unified i18n, Global English-First Code & Docs/Skills Sync**:
+  - **Global English-first code standard**: All Go/JS source code, comments, built-in AI system prompts, assistant presets, tool names/descriptions, error messages, and test names/fixtures MUST be written in English. Non-English UI strings belong strictly in locale files (`locales/<locale>.json`, e.g. `locales/zh-CN.json`) or localized docs (`*.zh-CN.md`, `docs/.../zh-cn/`).
+  - Register assets via `kit.Assets(assetsFS)`, maintain 100% `en-US.json` / `zh-CN.json` parity, read locales via `kit.Locales()` / `kit.Translator(ctx)`. AI tool display names in the admin chat timeline resolve via `lumi.agent.tool.<toolName>` (and auto-synthesize from `ToolMeta.LabelKey` / `ToolMeta.Label` in `/admin/i18n/<locale>`). Keep `README*.md`, `docs/`, and `.agents/skills/` in sync when public contracts change.
 
-## 4. `aula` CLI Commands
+## 4. `aula` CLI & Mandatory Verification Gate
 
 ```sh
 aula gen module <name>                        # Scaffold a compliant Aula module
-aula module list                              # Print installed modules as JSON
-aula module add [--market <url|file>] <name>  # Add a module from a market index (flags before name)
-aula module remove <name>                     # Remove a module
-aula module eject <name>                      # Eject a module into local source
-aula plugin keygen [--out .aula/signing.key]  # Generate Ed25519 plugin signing key
-aula plugin build <dir> [--version v0.1.0]    # Build & sign a plugin package
+aula module list | add | remove | eject       # Manage modules
+aula plugin keygen | build <dir>              # Sign & build plugin packages
 ```
 
-## 5. Mandatory Verification Gate
-
 Before finishing any module or core change:
-
-1. **Module & Page Contract Suite**: Ensure the module has a `TestModulePages` calling `aulatest.CheckModule(t, root, assets, locales, aulatest.Options{Module: ..., Kit: kit})`. It validates:
-   - Go package structure & import rules (`InspectStructure`)
-   - Permission declarations & translations (`InspectPermissions`)
-   - Page JSON syntax, drawer/modal rules (including mandatory `/admin/assets/<module>/pages/...` URLs), `ListPage` guards (`activeRow` with `rowActions`, no duplicate `all` view or `keyword` search filter), `SettingsPage` / `SettingsForm` guards (`settings_page_wrapper`, `settings_form_id`), state bindings, API links, and i18n keys (`InspectPages`)
-   - Live `@duxweb/lumi-check` Catalog validation on all `pages/*.json` and `settings/*.json` (honors `AULA_LUMI_CHECK` env var, `lumi-check` on PATH, local `dux-js/packages/check/dist/cli.js`, or `npx --yes @duxweb/lumi-check`).
-2. **Go Toolchain Checks**:
+1. Ensure `admin/pages_test.go` runs `aulatest.CheckModule(t, "..", assets, locales, aulatest.Options{Module: ..., Kit: kit})` (checks structure, permissions, page JSON contracts, `lumi-check` Catalog schema, and i18n keys).
+2. Run:
    ```sh
-   gofmt -l .                      # Must be empty
-   go test -race -count=1 ./...    # Must pass 100%
-   go vet ./...                    # Must pass 100%
+   gofmt -l . && go vet ./... && go test -race -count=1 ./...
    ```
-3. **JS Page Syntax** (when touching `pages/*.js`): `node --check pages/<file>.js`.
+3. For any modified JS page: `node --check pages/<file>.js`.

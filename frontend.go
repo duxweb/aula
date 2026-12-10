@@ -87,6 +87,7 @@ func (app *App) Frontend(config FrontendConfig) *App {
 	app.kit.frontendExtensions.mu.Lock()
 	app.kit.frontendExtensions.baseURL = config.BaseURL
 	app.kit.frontendExtensions.mu.Unlock()
+	app.kit.setFrontendBasePrefix(config.BaseURL)
 	group := app.kit.routes.Group("/admin").SkipDoc()
 	group.Get("/config.json", func(ctx *route.Context) error {
 		ctx.Response().Header().Set("Cache-Control", "no-store")

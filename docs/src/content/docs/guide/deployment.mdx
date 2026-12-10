@@ -44,17 +44,18 @@ kit.Web().Get("/{$}", func(ctx *route.Context) error {
 
 ### Default Middleware & Negotiation
 
-`app.AccessLog(bool)`, `app.RequestID(bool)`, and `app.AutoSync(bool)` are `*aula.App` (`aula.New()`) builder methods (`AccessLog` and `RequestID` are enabled by default):
+`app.AccessLog(bool)`, `app.AccessLogSkipPaths(...string)`, `app.RequestID(bool)`, and `app.AutoSync(bool)` are `*aula.App` (`aula.New()`) builder methods (`AccessLog` and `RequestID` are enabled by default; `GET`/`HEAD` requests to `/admin/lumi/`, `/admin/assets/`, `/admin/i18n/`, `/admin/uploads/`, `/public/`, `/assets/`, `/static/`, `/uploads/`, `/favicon.ico`, `/favicon.svg`, and `/robots.txt` are skipped from access logs automatically):
 
 ```go
 app := aula.New().
 	AccessLog(true).
+	AccessLogSkipPaths("/health", "/media/*").
 	RequestID(true).
 	AutoSync(true).
 	HTTPServer(":8080")
 ```
 
-When wiring `aula.Provider(...)` directly into a Runa host (such as `aula-starter`), configure schema sync via `aula.WithAutoSync(bool)` or `aula.SetupConfig{DisableAutoSync: true}`, and manage HTTP access log / request ID middleware on Runa's HTTP provider.
+When wiring `aula.Provider(...)` directly into a Runa host (such as `aula-starter`), configure schema sync via `aula.WithAutoSync(bool)` or `aula.SetupConfig{DisableAutoSync: true}`, and customize HTTP access logs via `aula.WithAccessLog(bool)` and `aula.WithAccessLogSkipPaths(...string)`.
 
 Runa's `ctx.Negotiate` respects HTTP `Accept` headers (with `Vary: Accept`): the welcome page serves HTML to browsers and JSON to `Accept: application/json`, error responses adapt to `Accept` (default JSON), and explicit `ctx.JSON(...)` always returns JSON.
 

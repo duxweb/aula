@@ -140,6 +140,9 @@ func (kit *Kit) RegisterTool(definition any, meta ...ToolMeta) error {
 	if item.Name != "" {
 		kit.toolMeta.set(item)
 	}
+	if kit.assets != nil {
+		kit.assets.InvalidateLocales()
+	}
 	return nil
 }
 
@@ -149,6 +152,9 @@ func (kit *Kit) SetToolMeta(meta ToolMeta) {
 		meta.Group = kit.module
 	}
 	kit.toolMeta.set(meta)
+	if kit.assets != nil {
+		kit.assets.InvalidateLocales()
+	}
 }
 
 // ToolMeta returns the resolved metadata for a tool, defaulting to admin audience and prefix group.

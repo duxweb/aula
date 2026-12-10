@@ -389,3 +389,83 @@ func TestEmitOnCommitPublishesOnlyAfterCommit(t *testing.T) {
 		t.Fatalf("received events = %v", received)
 	}
 }
+
+func TestOpenAPIRouteGroupTagsSecurityAndIsolation(t *testing.T) {
+	app := aula.New().OpenAPI().APIOpenAPI()
+	app.Module(&testModule{name: "orders", register: func(_ context.Context, kit *aula.Kit) error {
+		kit.Admin().Get("/orders/summary", func(ctx *route.Context) error {
+			return ctx.JSON(map[string]any{"ok": true})
+		}).Name("orders.summary").Summary("Order summary")
+		kit.API().Get("/orders/public", func(ctx *route.Context) error {
+			return ctx.JSON(map[string]any{"ok": true})
+		}).Name("orders.api.public").Summary("Public orders")
+		aula.SkipAPIAuth(kit.API().Post("/orders/webhook", func(ctx *route.Context) error {
+			return ctx.JSON(map[string]any{"ok": true})
+		}).Name("orders.api.webhook").Summary("Order webhook"))
+		kit.Web().Get("/orders/landing", func(ctx *route.Context) error {
+			return ctx.JSON(map[string]any{"ok": true})
+		}).Name("orders.web.landing").Summary("Order landing page")
+		return nil
+	}})
+	if err := app.Freeze(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	fetchDoc := func(path string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		app.Kit().RouteRegistry().Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, body = %s", path, rec.Code, rec.Body.String())
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("GET %s unmarshal error: %v", path, err)
+		}
+		return doc
+	}
+
+	adminDoc := fetchDoc("/api/admin/openapi.json")
+	adminPaths := adminDoc["paths"].(map[string]any)
+	if _, ok := adminPaths["/api/orders/public"]; ok {
+		t.Fatal("API route leaked into admin OpenAPI doc")
+	}
+	if _, ok := adminPaths["/orders/landing"]; ok {
+		t.Fatal("Web route leaked into admin OpenAPI doc")
+	}
+	adminOrderOp := adminPaths["/api/admin/orders/summary"].(map[string]any)["get"].(map[string]any)
+	if tags, ok := adminOrderOp["tags"].([]any); !ok || len(tags) != 1 || tags[0] != "orders" {
+		t.Fatalf("admin module tags = %#v, want [orders]", adminOrderOp["tags"])
+	}
+	if sec, ok := adminOrderOp["security"].([]any); !ok || len(sec) == 0 {
+		t.Fatalf("admin module security = %#v, want adminBearer", adminOrderOp["security"])
+	}
+	adminSchemes := adminDoc["components"].(map[string]any)["securitySchemes"].(map[string]any)
+	if _, ok := adminSchemes["adminBearer"]; !ok {
+		t.Fatalf("admin securitySchemes = %#v, want adminBearer", adminSchemes)
+	}
+
+	apiDoc := fetchDoc("/api/openapi.json")
+	apiPaths := apiDoc["paths"].(map[string]any)
+	if _, ok := apiPaths["/api/admin/orders/summary"]; ok {
+		t.Fatal("Admin route leaked into API OpenAPI doc")
+	}
+	if _, ok := apiPaths["/orders/landing"]; ok {
+		t.Fatal("Web route leaked into API OpenAPI doc")
+	}
+	apiPubOp := apiPaths["/api/orders/public"].(map[string]any)["get"].(map[string]any)
+	if tags, ok := apiPubOp["tags"].([]any); !ok || len(tags) != 1 || tags[0] != "orders" {
+		t.Fatalf("api module tags = %#v, want [orders]", apiPubOp["tags"])
+	}
+	if sec, ok := apiPubOp["security"].([]any); !ok || len(sec) == 0 {
+		t.Fatalf("api module security = %#v, want appKey", apiPubOp["security"])
+	}
+	apiWebhookOp := apiPaths["/api/orders/webhook"].(map[string]any)["post"].(map[string]any)
+	if sec, ok := apiWebhookOp["security"]; ok && sec != nil {
+		t.Fatalf("SkipAPIAuth route security = %#v, want empty", sec)
+	}
+	apiSchemes := apiDoc["components"].(map[string]any)["securitySchemes"].(map[string]any)
+	if _, ok := apiSchemes["appKey"]; !ok {
+		t.Fatalf("api securitySchemes = %#v, want appKey", apiSchemes)
+	}
+}
