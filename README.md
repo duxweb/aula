@@ -1,5 +1,18 @@
 <p align="center">
-  <img src="assets/readme/hero.svg" alt="Aula — AI-Driven Go Admin Framework built on Runa, Oro, and Lumi" width="100%" />
+  <a href="https://duxweb.github.io/aula/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-brand.svg" />
+      <img src="assets/brand/logo-brand.svg" alt="Aula" width="72" height="72" />
+    </picture>
+  </a>
+</p>
+
+<h1 align="center">Aula</h1>
+
+<p align="center">
+  <strong>AI-Driven Single-Binary Go Admin Framework</strong><br />
+  Built on <strong>Runa</strong> (Microkernel), <strong>Oro</strong> (Generic ORM), and <strong>Lumi</strong> (Zero-Build JSON UI)
 </p>
 
 <p align="center">

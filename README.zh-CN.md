@@ -1,5 +1,18 @@
 <p align="center">
-  <img src="assets/readme/hero-zh.svg" alt="Aula — AI 驱动的 Go 后台开发框架，基于 Runa、Oro 与 Lumi" width="100%" />
+  <a href="https://duxweb.github.io/aula/zh-cn/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-brand.svg" />
+      <img src="assets/brand/logo-brand.svg" alt="Aula" width="72" height="72" />
+    </picture>
+  </a>
+</p>
+
+<h1 align="center">Aula</h1>
+
+<p align="center">
+  <strong>AI 驱动的单二进制 Go 后台开发框架</strong><br />
+  基于 <strong>Runa</strong>（微内核）、<strong>Oro</strong>（泛型 ORM）与 <strong>Lumi</strong>（免编译 JSON UI）构建
 </p>
 
 <p align="center">
