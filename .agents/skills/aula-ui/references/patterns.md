@@ -147,7 +147,7 @@ Open read-only record details via `openDrawer` (`mode: "drawer"`, `size: "md"`).
 
 - **Safelist (`public-utilities.css`)**: `{0,1,2,3,4,5,6,8,10,12}` spacing (`gap-*`, `p-*`), `flex`, `grid`, `grid-cols-{1..6}`, `border`, `border-{t,b,l,r}`, `rounded-panel`, `bg-background`, `bg-subtle`, `bg-card`, `text-sm`, `text-caption`, `text-foreground`, `text-muted-foreground`, and soft tints `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`.
 - **Forbidden utilities**: fractional spacing (`px-3.5`, `gap-1.5`), `divide-*`, `border-border/60`, arbitrary brackets (`max-h-[60vh]`), `.text-body` — use scoped CSS with `--lumi-*` variables instead.
-- **JS runtime namespace split**: `LumiSegmented`, `LumiListPage`, `LumiFormPage`, `LumiSchemaFields`, `LumiSettingsForm`, `LumiEmptyState` live on **`runtime.admin`** (NOT `runtime.ui` — accessing `ui.LumiSegmented` crashes with React error #130). In JS drawers/modals, `admin.LumiSegmented` sets `fullWidth`.
+- **JS runtime namespace split & prop gotchas**: `LumiSegmented`, `LumiListPage`, `LumiFormPage`, `LumiSchemaFields`, `LumiSettingsForm`, `LumiEmptyState` live on **`runtime.admin`** (NOT `runtime.ui` — accessing `ui.LumiSegmented` crashes with React error #130). In JS drawers/modals, `admin.LumiSegmented` sets `fullWidth`. **`ui.LumiTag` renders `props.label` (NOT React `children`)** — passing text as children (`h(ui.LumiTag, { tone }, text)`) produces an empty colored pill; always write `h(ui.LumiTag, { tone, label: text })`.
 
 ## 8. Custom Components & Frontend Customization
 
@@ -247,3 +247,19 @@ export const catalog = defineCatalog(schema, {
   actions: adminCatalogDefinitions.actions,
 });
 ```
+
+## 9. Analytics & Monitoring Dashboard Blueprint
+
+Use this 3-band structure for all business analytics and real-time operational monitoring pages (such as compute/revenue overviews and relay/traffic dashboards):
+
+1. **Header Toolbar (Zero Manual Refresh Buttons)**:
+   - Place `admin.LumiSegmented` for time presets (e.g. `Today / 7d / 30d / Month / Custom` for business analytics; `1h / Today / 7d / 30d / Custom` defaulting to `1h` for real-time monitoring), conditionally followed by `ui.LumiDateRangePicker` when `range === 'custom'`, optional `clearable: true` dimension `ui.LumiSelect` filter(s), and an `outline` `download`-icon CSV `Export` button (`runtime.lumi.useExport`).
+   - **Never add a manual Refresh button.** Reload reactively when range/filters change, and run silent background polling (`30s` for real-time monitoring, `60s` for business analytics) that skips hidden tabs (`document.visibilityState === 'hidden'`), triggers a silent refresh on `visibilitychange`, and preserves existing data on transient background errors without flashing `LumiLoadingState`.
+2. **Band 1 — 5-Card KPI Strip**:
+   - Responsive grid: `repeat(5, minmax(0, 1fr))` (`<1320px` → 3 cols, `<840px` → 2 cols, `<560px` → 1 col) of `admin.LumiMetricCard` (`scale: 'md'`) with inline sparklines (`area`/`bar`/`line`/`dots`).
+   - Include a dedicated **success rate** KPI or subtitle metric, and strictly separate **paid/revenue** metrics from **free/bonus/promotional** grants and consumption (never inflate paid revenue with gifted credits).
+3. **Band 2 — Primary Trend + Composition / Ledger (`2fr : 1fr`)**:
+   - Left (`2fr`): `admin.LumiDashboardCard` with `admin.LumiSegmented` mode switcher (e.g. `Revenue & Margin` vs `Credit Sources`, or `Requests / Success Rate / Latency / Tokens`) and `ui.LumiChart`.
+   - Right (`1fr`): `ui.LumiChart` (`type: 'donut'`) + `admin.LumiProportionList` (`showShare: true`, `sort: 'desc'`), plus an optional borderless `bg-subtle` (`--lumi-radius-panel`) secondary ledger block (e.g. bonus credit accounting) using `ui.LumiTag({ tone, label })` for compact status/rate badges.
+4. **Band 3 — Breakdown Table + Top Ranking (`1.45fr : 1fr`)**:
+   - When pairing a 6–7 column analytical breakdown table (category margins, provider health matrix) with an `admin.LumiProportionList` ranking card (Top Models / Top Members / Top Errors), use a weighted grid `minmax(0, 1.45fr) minmax(0, 1fr)` (collapsing to `1fr` at `<980px`) and `var(--lumi-space-2)` horizontal table cell padding with `font-variant-numeric: tabular-nums` so numeric columns and trailing `ui.LumiTag({ tone, label })` pills never clip.

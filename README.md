@@ -26,6 +26,31 @@
 
 ---
 
+## Interface Preview
+
+<p align="center">
+  <img src="assets/readme/preview-dashboard-en.png" alt="Aula Admin — Zero-Build Dark Dashboard in macOS Browser" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/readme/preview-ai-agent-en.png" alt="Aula Built-in RBAC AI Agent Workspace" width="100%" />
+      <p align="center"><sub><strong>Built-in RBAC AI Agent</strong> — Row quick-quote, scoped tools &amp; approvals</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/readme/preview-light-en.png" alt="Aula Monochrome Light Theme" width="100%" />
+      <p align="center"><sub><strong>Monochrome Light &amp; Dark Themes</strong> — 143 typed zero-build components</sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  Try the interactive admin directly in your browser: <a href="https://duxweb.github.io/lumi/demo/"><strong>Live Demo →</strong></a>
+</p>
+
+---
+
 ## Why Aula
 
 *Aula* (Latin for the hall where affairs are governed) is an **AI-Driven Go Admin Framework** shipped as a **single binary**:
@@ -33,7 +58,7 @@
 1. **Out-of-the-Box Full Stack** — Combines a standardized admin workspace with the high-performance **[Runa](https://github.com/duxweb/runa)** Go micro-kernel, **[Oro](https://github.com/duxweb/oro)** generic ORM, and embedded zero-build **[Lumi](https://github.com/duxweb/lumi)** React admin (`4.8 MB`) in one deployable binary.
 2. **Modern AI Agent Workspace** — An AI Agent is deeply integrated inside the admin interface with RBAC-scoped MCP tools, a live UI bridge, and approval workflows — so querying, filtering, editing, and daily admin operations can all be delegated to AI safely.
 3. **Automated Route-to-Docs & ACLs** — Define Go routes once (`kit.Admin()` / `kit.API()`) to automatically generate OpenAPI 3.1 specs & interactive docs (`/api/admin/docs`, `/api/docs`), admin RBAC permission trees, and visual public API route-tree authorization (`kit.APIRoutes()`).
-4. **Zero-Build JSON Pages** — Author pages declaratively against Lumi's standardized schema (**141 native components & 24 actions**) with zero frontend build steps, eliminating AI UI drift and slashing development token cost; drop down to custom JS whenever needed.
+4. **Zero-Build JSON Pages** — Author pages declaratively against Lumi's standardized schema (**143 native components & 24 actions**) with zero frontend build steps, eliminating AI UI drift and slashing development token cost; drop down to custom JS whenever needed.
 5. **Modular & Pluggable Architecture** — Organize features into dependency-ordered Go modules with recursive menus, explicit RBAC, i18n, module assets, unified multi-domain stats (`kit.Stats()`), and Ed25519-signed out-of-process gRPC plugins.
 6. **AI Develops Features for You (`npx skills add duxweb/aula`)** — Install the official 5-skill full-stack chain so Claude Code, Cursor, Codex, and Antigravity build Oro models, Aula APIs, and `lumi-check`-validated JSON pages accurately on the first pass.
 
@@ -104,7 +129,7 @@ Validate Lumi JSON pages and manifests from the CLI:
 npx -y @duxweb/lumi-check <page.json> --kind spec --json
 ```
 
-See the [AI-Assisted Dev Guide](https://duxweb.github.io/aula/advanced/ai-dev/) for the full 141-component catalog and development workflow.
+See the [AI-Assisted Dev Guide](https://duxweb.github.io/aula/advanced/ai-dev/) for the full 143-component catalog and development workflow.
 
 ---
 

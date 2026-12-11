@@ -340,8 +340,8 @@ func reportValue(value any, kind string) any {
 }
 
 func reportBucket(driver, col, bucket string) (string, error) {
-	switch driver {
-	case "sqlite":
+	switch oro.NormalizeDialectName(driver) {
+	case oro.DialectSQLite:
 		// Modernc may serialize a UTC timestamp with its Go zone suffix.
 		value := "substr(" + col + ", 1, 19)"
 		if bucket == "week" {
@@ -349,13 +349,13 @@ func reportBucket(driver, col, bucket string) (string, error) {
 		}
 		format := map[string]string{"month": "%Y-%m-01", "day": "%Y-%m-%d", "hour": "%Y-%m-%d %H:00"}[bucket]
 		return "strftime('" + format + "', " + value + ")", nil
-	case "pgsql":
+	case oro.DialectPgSQL:
 		format := "YYYY-MM-DD"
 		if bucket == "hour" {
 			format += " HH24:MI"
 		}
 		return "to_char(date_trunc('" + bucket + "', " + col + "), '" + format + "')", nil
-	case "mysql":
+	case oro.DialectMySQL:
 		if bucket == "week" {
 			return "DATE_FORMAT(DATE_SUB(DATE(" + col + "), INTERVAL WEEKDAY(" + col + ") DAY), '%Y-%m-%d')", nil
 		}

@@ -203,3 +203,69 @@ func TestAdminAPIToolsDiscoveryAndExecution(t *testing.T) {
 		t.Fatalf("unexpected DELETE output: %s", string(delRaw))
 	}
 }
+
+func TestAdminAPIToolsHardening(t *testing.T) {
+	ctx := context.Background()
+	app := aula.New()
+	defer app.Runa().Shutdown(ctx)
+	kit := app.Kit()
+
+	kit.Auth().Permission(auth.PermissionFunc(func(_ any, info *auth.Info, _ string) error {
+		if info == nil {
+			return auth.ErrNoCredentials{}
+		}
+		return nil
+	}))
+
+	var seenLang string
+	kit.Admin().Get("/demo/lang", func(ctx *route.Context) error {
+		seenLang = ctx.Lang()
+		return ctx.JSON(map[string]any{"lang": ctx.Lang()})
+	}).Name("demo.lang.show").SkipPermission()
+	kit.Admin().Get("/demo/public-health", func(ctx *route.Context) error {
+		return ctx.JSON(map[string]any{"ok": true})
+	}).Name("demo.public.health").SkipAuth()
+	kit.Admin().Get("/demo/cms/{model}", func(ctx *route.Context) error {
+		return ctx.JSON(map[string]any{"model": ctx.Param[string]("model")})
+	}).Name("demo.cms.list").Fallback().SkipPermission()
+
+	if err := app.Freeze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	listTool, _ := kit.Tools().Get("admin.api.list")
+	getTool, _ := kit.Tools().Get("admin.api.get")
+	writeTool, _ := kit.Tools().Get("admin.api.write")
+
+	superCtx := auth.WithInfo(ctx, &auth.Info{Data: map[string]any{"role": "super"}})
+	superCtx = aula.WithLocale(superCtx, "zh-CN")
+
+	// 1. /api/admin/login and /api/admin/logout are blocked.
+	if _, err := writeTool.Invoke(superCtx, json.RawMessage(`{"method":"POST","path":"/api/admin/login","body":{}}`)); err == nil {
+		t.Fatal("expected /api/admin/login to be blocked")
+	}
+	if _, err := writeTool.Invoke(superCtx, json.RawMessage(`{"method":"POST","path":"/api/admin/logout","body":{}}`)); err == nil {
+		t.Fatal("expected /api/admin/logout to be blocked")
+	}
+
+	// 2. SkipAuth routes under /api/admin/ cannot be invoked via dispatchAdminAPI.
+	if _, err := getTool.Invoke(superCtx, json.RawMessage(`{"path":"/api/admin/demo/public-health"}`)); err == nil {
+		t.Fatal("expected SkipAuth route to be blocked")
+	}
+
+	// 3. Fallback routes under /api/admin/ are discoverable by admin.api.list.
+	rawList, err := listTool.Invoke(superCtx, json.RawMessage(`{"prefix":"/api/admin/demo/cms"}`))
+	if err != nil {
+		t.Fatalf("admin.api.list fallback failed: %v", err)
+	}
+	if !strings.Contains(string(rawList), "/api/admin/demo/cms/{model}") {
+		t.Fatalf("expected fallback route in admin.api.list, got %s", string(rawList))
+	}
+
+	// 4. LocaleFromContext is forwarded via X-Lang into in-process dispatch.
+	if _, err := getTool.Invoke(superCtx, json.RawMessage(`{"path":"/api/admin/demo/lang"}`)); err != nil {
+		t.Fatalf("admin.api.get lang failed: %v", err)
+	}
+	if seenLang == "" {
+		t.Fatalf("expected non-empty negotiated lang, got empty")
+	}
+}

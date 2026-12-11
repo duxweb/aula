@@ -27,8 +27,15 @@
   <rect x="52" y="48" width="276" height="34" rx="17" fill="#1E1B4B" stroke="#4F46E5" stroke-width="1.5"/>
   <text x="190" y="71" text-anchor="middle" fill="#A5B4FC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="600" letter-spacing="1">GO APPLICATION PLATFORM</text>
 
-  <text x="52" y="156" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="72" font-weight="800" letter-spacing="-1.5">Aula</text>
-  <rect x="52" y="172" width="128" height="5" rx="2.5" fill="url(#aulaAccent)"/>
+  <g transform="translate(52 98)">
+    <rect width="60" height="60" rx="14" fill="#181A22" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <g transform="translate(9 9) scale(0.65625)">
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M32 8 C19.8 8 12 16.2 12 28.5 V54 H23.5 V29.5 C23.5 23.6 26.8 19.6 32 19.6 C37.2 19.6 40.5 23.6 40.5 29.5 V54 H52 V28.5 C52 16.2 44.2 8 32 8 Z" fill="#FFFFFF"/>
+      <path d="M23.5 36.5 L40.5 31.5 V41.2 L23.5 46.2 Z" fill="#60A5FA"/>
+    </g>
+  </g>
+  <text x="128" y="152" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="72" font-weight="800" letter-spacing="-1.5">Aula</text>
+  <rect x="52" y="174" width="128" height="5" rx="2.5" fill="url(#aulaAccent)"/>
 
   <text x="52" y="218" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="500">Single-binary modular admin system built on</text>
   <text x="52" y="250" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="500">Runa, Oro, and prebuilt Lumi JSON UI.</text>
@@ -36,16 +43,16 @@
   <!-- Verified proof pills -->
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
     <rect x="52" y="294" width="184" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
-    <text x="70" y="324" fill="#34D399" font-size="24" font-weight="700">47.6k RPS</text>
-    <text x="70" y="349" fill="#94A3B8" font-size="18">DB Read (P99 1.78ms)</text>
+    <text x="70" y="324" fill="#34D399" font-size="24" font-weight="700">54.4k RPS</text>
+    <text x="70" y="349" fill="#94A3B8" font-size="16">DB Read (P99 1.61ms)</text>
 
     <rect x="250" y="294" width="164" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
-    <text x="268" y="324" fill="#818CF8" font-size="24" font-weight="700">48.8 MB</text>
-    <text x="268" y="349" fill="#94A3B8" font-size="18">Total RSS</text>
+    <text x="268" y="324" fill="#818CF8" font-size="24" font-weight="700">47.2 MB</text>
+    <text x="268" y="349" fill="#94A3B8" font-size="16">Total RSS</text>
 
     <rect x="428" y="294" width="176" height="68" rx="12" fill="#111C38" stroke="#334155" stroke-width="1.5"/>
     <text x="446" y="324" fill="#F8FAFC" font-size="24" font-weight="700">1 Binary</text>
-    <text x="446" y="349" fill="#94A3B8" font-size="18">Zero Node Build</text>
+    <text x="446" y="349" fill="#94A3B8" font-size="16">Zero Node Build</text>
   </g>
 
   <!-- Right column: stacked single-binary architecture -->
@@ -60,7 +67,7 @@
   <!-- Layer 2: Business Modules & Plugins -->
   <rect x="700" y="174" width="424" height="62" rx="10" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
   <text x="720" y="204" fill="#ECFDF5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">Modules &amp; Signed Process Plugins</text>
-  <text x="720" y="227" fill="#6EE7B7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">System, Install, AI, Knowledge, Data, Extensions</text>
+  <text x="720" y="227" fill="#6EE7B7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16">System, Install, AI, Knowledge, Data, Extensions</text>
 
   <!-- Layer 3: Runa + Oro -->
   <rect x="700" y="252" width="204" height="104" rx="10" fill="#172554" stroke="#3B82F6" stroke-width="1.5"/>

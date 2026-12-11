@@ -14,6 +14,7 @@ import (
 	"github.com/duxweb/runa/auth"
 	"github.com/duxweb/runa/core"
 	runalog "github.com/duxweb/runa/log"
+	"github.com/duxweb/runa/route"
 	"github.com/duxweb/runa/runtime"
 )
 
@@ -132,6 +133,101 @@ func BenchmarkAdminReadCycle(b *testing.B) {
 			if response.Code != http.StatusOK {
 				b.Fatal(response.Code)
 			}
+		}
+	}
+}
+
+func BenchmarkI18nMatchAcceptLanguage(b *testing.B) {
+	b.Setenv("AULA_DEV", "false")
+	app := aula.New()
+	if err := app.Kit().AssetRegistry().Register("sample", fstest.MapFS{
+		"locales/en-US.json": {Data: []byte(`{"sample.hello":"Hello {name}"}`)},
+		"locales/zh-CN.json": {Data: []byte(`{"sample.hello":"你好 {name}"}`)},
+	}); err != nil {
+		b.Fatal(err)
+	}
+	kit := app.Kit()
+	header := "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
+	if got := kit.Locale(header); got != "zh-CN" {
+		b.Fatalf("got %q", got)
+	}
+	for b.Loop() {
+		if got := kit.Locale(header); got != "zh-CN" {
+			b.Fatal(got)
+		}
+	}
+}
+
+func BenchmarkI18nTranslate(b *testing.B) {
+	b.Setenv("AULA_DEV", "false")
+	app := aula.New()
+	if err := app.Kit().AssetRegistry().Register("sample", fstest.MapFS{
+		"locales/en-US.json": {Data: []byte(`{"sample.plain":"Account disabled","sample.one":"Invalid {field}","sample.two":"{field} must be >= {min}"}`)},
+		"locales/zh-CN.json": {Data: []byte(`{"sample.plain":"账号已禁用","sample.one":"无效的{field}","sample.two":"{field}不能小于{min}"}`)},
+	}); err != nil {
+		b.Fatal(err)
+	}
+	kit := app.Kit()
+	ctx := aula.WithLocale(context.Background(), "zh-CN")
+
+	b.Run("no_params", func(b *testing.B) {
+		for b.Loop() {
+			if got := kit.T(ctx, "sample.plain"); got == "" {
+				b.Fatal("empty")
+			}
+		}
+	})
+	b.Run("one_param", func(b *testing.B) {
+		p := core.Map{"field": "email"}
+		for b.Loop() {
+			if got := kit.T(ctx, "sample.one", p); got == "" {
+				b.Fatal("empty")
+			}
+		}
+	})
+	b.Run("two_params", func(b *testing.B) {
+		p := core.Map{"field": "age", "min": 18}
+		for b.Loop() {
+			if got := kit.T(ctx, "sample.two", p); got == "" {
+				b.Fatal("empty")
+			}
+		}
+	})
+}
+
+func BenchmarkI18nRouteRequest(b *testing.B) {
+	b.Setenv("AULA_DEV", "false")
+	app := aula.New()
+	if err := app.Kit().AssetRegistry().Register("sample", fstest.MapFS{
+		"locales/en-US.json": {Data: []byte(`{"sample.err.invalid":"Invalid {field}"}`)},
+		"locales/zh-CN.json": {Data: []byte(`{"sample.err.invalid":"无效的{field}"}`)},
+	}); err != nil {
+		b.Fatal(err)
+	}
+	app.Kit().RouteRegistry().Get("/bench-i18n", func(ctx *route.Context) error {
+		return ctx.JSON(map[string]string{
+			"msg": app.Kit().T(ctx.Context(), "sample.err.invalid", core.Map{"field": "email"}),
+		})
+	}).Name("sample.bench.i18n")
+	if err := app.Freeze(context.Background()); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
+	runtime.MustInvoke[*runalog.Registry](app.Runa()).Set(runalog.HTTP, runalog.Discard())
+	handler := app.Kit().RouteRegistry().Handler()
+	req := httptest.NewRequest(http.MethodGet, "/bench-i18n", nil)
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+	req.Header.Set("Cookie", "session=s_0123456789abcdef; theme=dark; sidebar=expanded")
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, req)
+	if first.Code != http.StatusOK {
+		b.Fatalf("status=%d", first.Code)
+	}
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			b.Fatal(w.Code)
 		}
 	}
 }

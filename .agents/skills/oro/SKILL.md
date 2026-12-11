@@ -16,17 +16,24 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
   - `db.Table("users")` — untyped table queries using **DB column names**.
   - `db.Raw(sql, args...)` — raw SQL queries.
 - **Explicit updates**: Always pass `oro.Map{"Name": "Ada", "Active": false}`. Oro never guesses whether a struct zero value should be updated.
-- **Relations & Default Ordering**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Always preload via `.With("Member", "Plan")` on list endpoints to avoid N+1 queries (never return bare foreign-key IDs without display fields). Default list ordering to `OrderBy("ID", oro.Desc)` for standard business records, and `OrderBy("Sort", oro.Asc).OrderBy("ID", oro.Asc)` (or `ID ASC`) for categories, menus, and ordered collections.
-- **Safe composable conditions**: Build filters with `oro.Field("Status").Eq("active")`, `oro.Time("CreatedAt")`, and `oro.JSON("Meta")`. Operators are allowlist-validated (`IsSafeConditionOperator` / `IsSafeColumnOperator`) — never interpolate raw operators or column names from user input.
+- **Relations & Default Ordering**: Declare relations as methods returning `oro.Relation` (`HasOne`, `HasMany`, `BelongsTo`, `ManyToMany`), never embedded struct fields. Always preload via `.With("Member", "Plan")` on list endpoints to avoid N+1 queries (never return bare foreign-key IDs without display fields). Default list ordering to `.OrderByDesc("ID")` for standard business records, and `.OrderBy("Sort", "ID")` (or `.OrderBy("ID")`) for categories, menus, and ordered collections (`oro.Asc`/`oro.Desc` constants do not exist).
+- **Root-cause over caller patches**: Always prefer Oro's cross-dialect query primitives over caller-side dialect branches; when a general ORM primitive is missing, extend Oro cleanly instead of scattering workarounds across modules.
+- **Safe composable conditions**: Build filters with `oro.Field("Status").Eq("active")`, `oro.Time("CreatedAt")`, and `oro.JSON("Meta")`. For cross-dialect case-insensitive search, use **`oro.Field("Name").ContainsFold(kw)`** / `StartsWithFold` / `EndsWithFold` / `ILike` / `NotILike` (automatically compiles to `ILIKE` on PostgreSQL and `LIKE` on SQLite/MySQL with wildcard escaping — NEVER hand-roll `likeOp()` dialect helpers in callers). Operators are allowlist-validated (`IsSafeConditionOperator` / `IsSafeColumnOperator`) — never interpolate raw operators or column names from user input.
 - **UTC time & half-open ranges**: All timestamps are stored in UTC and read in `Config.Location` (default UTC). Calendar helpers compile to half-open `>= start AND < end` predicates (index-friendly; never wrap indexed columns in DB date functions).
+- **Canonical dialect branching (`Dialect.Name()`)**: Only for genuine raw SQL (analytical time-bucketing, JSON `SELECT` projection, DDL upgrades, or standalone CLI driver selection). Oro's canonical dialect names are `oro.DialectSQLite` (`"sqlite"`), `oro.DialectMySQL` (`"mysql"`), and `oro.DialectPgSQL` (`"pgsql"`, **never** `"postgres"`). Always switch on `oro.NormalizeDialectName(d.Name())` using `oro.DialectSQLite` / `oro.DialectMySQL` / `oro.DialectPgSQL`, or use `oro.IsSQLite` / `oro.IsMySQL` / `oro.IsPostgres` — never compare raw `d.Name() == "postgres"`.
 
 ## 2. High-Performance & Production Patterns
 
-- **Pagination**:
-  - `SimplePaginate(ctx, page, perPage)` — skips `COUNT(*)` (`LIMIT+1` probe) for high-throughput lists.
-  - `CursorPaginate(ctx, cursor, size)` — keyset pagination (O(1) deep paging) with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns.
+- **Pagination, Analytics Aggregation & Large-Column Projection**:
+  - **SQL-only pagination (`pageSize <= 100`)**: NEVER load unbounded tables with `.Get()` and slice in Go memory. Always paginate in SQL via `Count` + `Limit`/`Offset` (always cap `pageSize <= 100` on public and admin endpoints), `SimplePaginate(ctx, page, perPage)` (skips `COUNT(*)` via `LIMIT+1` probe), or `CursorPaginate(ctx, cursor, size)` (O(1) keyset pagination with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns).
+  - **Exclude heavy blobs on lists**: Never select large `Text()`/JSON columns (prompts, instructions, markdown, release notes, raw bodies) in list queries — use `.Select(...)` to project only list columns, or mark them `.Hidden()` in `Define(...)` and fetch via `.SelectHidden(...)` only on detail/edit queries.
+  - **SQL aggregates & bounded scheduled jobs**: Push dashboard/analytics counts and sums to SQL `COUNT`/`SUM`/`GROUP BY` (or stream minimal columns via `.Select(...).ChunkSeq(ctx, 1000)`). Scheduled jobs MUST filter due timestamps in SQL `WHERE` before `ChunkSeq` — never load all `"active"` rows into memory.
 - **Streaming (`iter.Seq2`, Go 1.23+ / 1.27+)**:
   - `ChunkSeq(ctx, size)` / `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batchSize)` — stream large tables with bounded memory and early `break` cancellation.
+- **Atomic Counters, Batch Writes & Destructive Read Guards**:
+  - Use **`oro.Increment(1)`** for counters (never non-atomic read-modify-write like `row.Views + 1`).
+  - Use transactions + **`CreateMany`** for batch inserts (never `Create` in a loop).
+  - Never ignore `err` (`_`) on reads preceding a destructive replace, rechunk, or delete — abort on error.
 - **Context-Propagated Transactions & Nested Savepoints**:
   - `db.TransactionContext(ctx, func(txCtx context.Context) error { ... })` attaches the transaction via `oro.WithTx` / `oro.TxFromContext`.
   - Nested `TransactionContext` calls automatically use SQL `SAVEPOINT`s; runtime-isolated and fail-closed against cross-DB reuse.

@@ -263,3 +263,72 @@ func TestLocaleDocumentTracksRegistrationAndDevelopmentEdits(t *testing.T) {
 		t.Fatalf("document after unregister %q", next)
 	}
 }
+
+func TestMatchLocaleStrict(t *testing.T) {
+	r := NewRegistry()
+	if err := r.Register("sample", fstest.MapFS{
+		"locales/en-US.json": {Data: []byte(`{"a":"A"}`)},
+		"locales/zh-CN.json": {Data: []byte(`{"a":"甲"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"zh-CN", "zh-CN", true},
+		{"zh_CN", "zh-CN", true},
+		{"zh-Hans,en;q=0.8", "zh-CN", true},
+		{"en-GB", "en-US", true},
+		{"fr-FR", "", false},
+		{"not-a-locale!!!", "", false},
+		{"", "", false},
+	} {
+		got, ok := r.MatchLocaleStrict(tc.in)
+		if got != tc.want || ok != tc.wantOK {
+			t.Fatalf("MatchLocaleStrict(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestUnknownLocalesDoNotLeakCache(t *testing.T) {
+	t.Setenv("AULA_DEV", "false")
+	r := NewRegistry()
+	if err := r.Register("sample", fstest.MapFS{
+		"locales/en-US.json": {Data: []byte(`{"a":"A"}`)},
+		"locales/zh-CN.json": {Data: []byte(`{"a":"甲"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Query 1,000 random valid-format unknown locales and Accept-Language headers.
+	for i := range 1000 {
+		unknown := "x" + string(rune('a'+i%26)) + "-Y" + string(rune('A'+(i/26)%26)) + string(rune('0'+i%10))
+		if _, ok := r.Translate(unknown, "a"); ok {
+			t.Fatalf("unexpected hit for unknown locale %q", unknown)
+		}
+		_, _ = r.Messages(unknown)
+		_, _ = r.MatchLocaleStrict(unknown + ",q=0.5")
+	}
+
+	r.mu.RLock()
+	baseLen := len(r.base)
+	mergedLen := len(r.merged)
+	matchCacheLen := len(r.matchCache)
+	r.mu.RUnlock()
+
+	if baseLen > 2 || mergedLen > 2 {
+		t.Fatalf("cache leaked unknown locales: base=%d merged=%d", baseLen, mergedLen)
+	}
+	if matchCacheLen > maxMatchCacheEntries {
+		t.Fatalf("matchCache exceeded bound: got %d want <= %d", matchCacheLen, maxMatchCacheEntries)
+	}
+
+	// Verify SetLanguages invalidates matchCache cleanly.
+	r.SetLanguages(Languages{Added: []string{"fr-FR"}})
+	if got, ok := r.MatchLocaleStrict("fr-FR,fr;q=0.9"); !ok || got != "fr-FR" {
+		t.Fatalf("expected fr-FR after SetLanguages invalidation, got (%q, %v)", got, ok)
+	}
+}

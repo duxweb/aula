@@ -76,6 +76,11 @@ kit.Tasks() *task.Registry
 kit.Queues() *queue.Registry        // kit.AddQueue(...), kit.AddQueueWorker(...)
 kit.Schedules() *schedule.Registry  // kit.AddScheduledTask(...), kit.UpsertScheduledJob(...)
 kit.Tools() *tool.Registry          // expose domain tools to AI Agent
+aula.AdminAPIRequireApproval        // route .Meta(aula.AdminAPIRequireApproval, true) for high-impact writes
+aula.RedactedSentinel               // "[REDACTED]" marker for AI-boundary secret redaction
+aula.RedactSensitiveJSON(raw []byte) []byte
+aula.StripRedactedSentinel(body any) any
+aula.MergePreservingRedactedConfig(existingJSON, incomingJSON string) (string, error)
 kit.AddAssistantMention(mention aula.AssistantMention) error
 kit.AddDashboardWidget(id, permission string, build func(context.Context, int) (*aula.DashboardWidget, error)) error
 kit.DeclareDataScope(resource string, fields aula.DataScopeFields) error
@@ -90,7 +95,18 @@ kit.AddDynamicPages(name string, build func(context.Context) ([]aula.DynamicPage
 kit.Locales() []string
 kit.LocaleLabel(locale string) string
 kit.Locale(acceptLanguage string) string
-kit.Translator(ctx context.Context) func(key, fallback string) string
+kit.DefaultLocale() string
+kit.SetDefaultLocale(locale string)
+kit.AddLangSource(sources ...route.LangSource)
+kit.OnLoadLanguages(loader func(context.Context) error)
+kit.T(ctx context.Context, key string, params ...core.Map) string
+kit.Translate(locale, key string, params ...core.Map) string
+kit.Translator(ctx *route.Context) func(key, fallback string) string
+aula.WithLocale(ctx context.Context, locale string) context.Context
+aula.LocaleFromContext(ctx context.Context) string
+// Route-level auto-i18n (?lang -> X-Lang -> AddLangSource -> lang cookie -> Accept-Language -> DefaultLocale):
+// ctx.Lang(), ctx.T("module.key", core.Map{...}), ctx.Error(http.StatusUnauthorized, "module.err.invalidCredentials")
+kit.AuditI18n(ctx context.Context, opts aula.I18nAuditOptions) (aula.I18nAuditReport, error) // CLI: go run . i18n:audit
 ```
 
 ## 3. Registered / Subscribed Options Pattern (Static/Plugin Lists)
@@ -101,7 +117,7 @@ type OptionItem struct {
 	Label string `json:"label"`
 }
 
-tr := kit.Translator(ctx.Context())
+tr := kit.Translator(ctx)
 items := make([]OptionItem, 0, len(registered))
 for _, item := range registered {
 	items = append(items, OptionItem{

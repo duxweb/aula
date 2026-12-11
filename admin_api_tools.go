@@ -170,6 +170,8 @@ var blockedAdminAPIPaths = []string{
 	"/api/admin/ai/chat",
 	"/api/admin/events",
 	"/api/admin/realtime",
+	"/api/admin/login",
+	"/api/admin/logout",
 	"/api/admin/auth/login",
 	"/api/admin/auth/logout",
 }
@@ -420,7 +422,8 @@ func (kit *Kit) dispatchAdminAPI(ctx context.Context, method, rawPath string, qu
 
 	var bodyReader *bytes.Reader
 	if body != nil {
-		encoded, err := json.Marshal(body)
+		sanitized := StripRedactedSentinel(body)
+		encoded, err := json.Marshal(sanitized)
 		if err != nil {
 			return AdminAPIResponse{}, fmt.Errorf("admin api: encode request body: %w", err)
 		}
@@ -436,11 +439,21 @@ func (kit *Kit) dispatchAdminAPI(ctx context.Context, method, rawPath string, qu
 	if err != nil {
 		return AdminAPIResponse{}, fmt.Errorf("admin api: build request: %w", err)
 	}
+	if skipAuthMux := kit.capabilityIndex().skipAuthMux; skipAuthMux != nil {
+		if h, pattern := skipAuthMux.Handler(req); pattern != "" {
+			if blocked, _ := h.(adminRouteApproval); bool(blocked) {
+				return AdminAPIResponse{}, fmt.Errorf("admin api: endpoint %q cannot be invoked by the agent", cleanPath)
+			}
+		}
+	}
 	// Supply the server-side fields used for the in-process HTTP dispatch.
 	req.RequestURI = req.URL.RequestURI()
 	req.Host = "example.com"
 	req.RemoteAddr = "192.0.2.1:1234"
 	req.Header.Set("Accept", "application/json")
+	if loc := LocaleFromContext(ctx); loc != "" {
+		req.Header.Set("X-Lang", loc)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -461,7 +474,8 @@ func (kit *Kit) dispatchAdminAPI(ctx context.Context, method, rawPath string, qu
 	var parsedBody any
 	if len(trimmed) > 0 {
 		if !rec.truncated && json.Valid(trimmed) {
-			parsedBody = json.RawMessage(append([]byte(nil), trimmed...))
+			redacted := RedactSensitiveJSON(trimmed)
+			parsedBody = json.RawMessage(append([]byte(nil), redacted...))
 		} else {
 			parsedBody = string(trimmed)
 		}

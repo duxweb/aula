@@ -1,11 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4338ca"/>
-      <stop offset="0.55" stop-color="#4f46e5"/>
-      <stop offset="1" stop-color="#818cf8"/>
+    <linearGradient id="aula-bg" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E2028"/>
+      <stop offset="1" stop-color="#0E1015"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="15" fill="url(#g)"/>
-  <path d="M29.4 16h5.2L47 48h-7.2l-2.6-7.2H26.8L24.2 48H17L29.4 16Zm5.6 18.8L32 25.9l-3 8.9h6Z" fill="#fff"/>
+  <rect width="64" height="64" rx="15" fill="url(#aula-bg)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <g transform="translate(9.6 9.6) scale(0.7)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M32 8 C19.8 8 12 16.2 12 28.5 V54 H23.5 V29.5 C23.5 23.6 26.8 19.6 32 19.6 C37.2 19.6 40.5 23.6 40.5 29.5 V54 H52 V28.5 C52 16.2 44.2 8 32 8 Z" fill="#FFFFFF"/>
+    <path d="M23.5 36.5 L40.5 31.5 V41.2 L23.5 46.2 Z" fill="#FFFFFF"/>
+  </g>
 </svg>

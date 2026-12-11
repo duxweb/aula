@@ -34,6 +34,8 @@ Before writing helper code or guessing method signatures, read **`references/api
   - `Context.JSON` and `Context.XML` buffer payloads before writing status headers so marshal errors never leave partial responses.
   - Use `Context.Negotiate("text/html", "application/json")` for content negotiation and `.Fallback()` for exact-root fallback routes that yield to module routes.
   - `Registry.Version()` exposes a monotonic revision counter for route-cache invalidation.
+  - **`body:"json"` dynamic map pitfall**: `struct { Values map[string]any \`body:"json"\` }` generates a nested `properties.json` OpenAPI schema while binding the top-level JSON object — unwrap `{"json": ...}` if present or document flat JSON in `.Summary(...)` so OpenAPI/AI callers never silently drop fields.
+  - **In-process `ServeHTTP` dispatch**: When dispatching synthetic in-process requests that reuse `*auth.Info` from context, forward `X-Lang` and explicitly block `SkipAuth` and auth login/logout endpoints.
 - **Crypt (`crypt`)**:
   - Install `crypt.Provider()` to inject `*crypt.Cipher` (reads `app.secret` & `app.previous_secrets` from `config/app.toml`, or `APP_SECRET` / `RUNA_SECRET`) and register `crypt:key` (`--show`, `--force`) and `crypt:rotate` (`--keep N`) CLI commands.
   - Use `cipher.Derive("purpose")` for domain-isolated encryption and `cipher.DeriveKey("jwt")` for `auth.JWTAuth` / `auth.JWTSign`.

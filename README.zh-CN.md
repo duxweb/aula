@@ -26,6 +26,31 @@
 
 ---
 
+## 界面预览
+
+<p align="center">
+  <img src="assets/readme/preview-dashboard-zh.png" alt="Aula 管理后台 — 暗色零构建仪表盘浏览器预览" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/readme/preview-ai-agent-zh.png" alt="Aula 内置 RBAC AI Agent 助手工作台" width="100%" />
+      <p align="center"><sub><strong>后台原生 AI 助手</strong> — 表格行级一键引用、RBAC 权限管控与高危审批流</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/readme/preview-light-zh.png" alt="Aula 克制亮色主题仪表盘" width="100%" />
+      <p align="center"><sub><strong>亮暗双色极简主题</strong> — 内嵌 143 个强契约免编译组件</sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  无需部署，直接在浏览器体验真实后台：<a href="https://duxweb.github.io/lumi/demo/"><strong>在线交互演示 →</strong></a>
+</p>
+
+---
+
 ## 核心优势
 
 *Aula* 源自拉丁语「议事之厅」，是一套 **AI 驱动的 Go 后台开发框架**，以**单二进制**即可完整交付：
@@ -33,9 +58,9 @@
 1. **开箱即用 · 全栈整合** — 集成标准化管理后台与高性能 **[Runa](https://github.com/duxweb/runa)** Go 微内核、**[Oro](https://github.com/duxweb/oro)** 泛型 ORM 以及免编译 **[Lumi](https://github.com/duxweb/lumi)** React 管理端（`4.8 MB`），无需前端构建链即可直接运行。
 2. **现代化 AI Agent 后台** — AI Agent 深度融合在管理后台中，内置受 RBAC 权限管控的 MCP 工具目录、UI 桥接与敏感操作审批流——后台的查询、筛选、表单与运维**全部都可以让 AI 帮你安全操作**。
 3. **路由即文档 · 全自动化** — 写好 Go 路由（`kit.Admin()` / `kit.API()`）即自动生成管理端与对外 API 两套 OpenAPI 3.1 交互文档（`/api/admin/docs`、`/api/docs`），并自动驱动后台 RBAC 权限树与对外 API 路由授权树（`kit.APIRoutes()`）。
-4. **JSON 写页面 · 无需编译** — 基于 Lumi **141 个原生组件与 24 个动作引擎**的标准化 Schema 声明式编排页面，免前端编译构建，AI 生成界面统一不漂移并大幅节省开发 Token；复杂交互可按需扩展自定义 JS。
+4. **JSON 写页面 · 无需编译** — 基于 Lumi **143 个原生组件与 24 个动作引擎**的标准化 Schema 声明式编排页面，免前端编译构建，AI 生成界面统一不漂移并大幅节省开发 Token；复杂交互可按需扩展自定义 JS。
 5. **高内聚模块化架构** — 按依赖拓扑排序的 Go 业务模块体系，自包含路由、菜单、RBAC 权限、多语言、静态资源、通用多域统计（`kit.Stats()`）与 Ed25519 签名进程插件。
-6. **AI 帮你开发 · 官方 Skills 全链路** — 一键安装 `npx skills add duxweb/aula`，把全栈开发规范、141 个组件目录与 `lumi-check` 校验直接装进 AI 编程助手，让 AI 从建表、写接口到画 JSON 页面一次写对。
+6. **AI 帮你开发 · 官方 Skills 全链路** — 一键安装 `npx skills add duxweb/aula`，把全栈开发规范、143 个组件目录与 `lumi-check` 校验直接装进 AI 编程助手，让 AI 从建表、写接口到画 JSON 页面一次写对。
 
 ---
 

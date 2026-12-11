@@ -90,6 +90,7 @@ type Kit struct {
 	lockerCustom       bool
 	skipAccessLog      bool
 	accessLog          *accessLogFilter
+	i18n               *i18nConfig
 	skipRequestID      bool
 }
 
@@ -235,6 +236,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		realtime:           newRealtimeHub(),
 		frontendExtensions: &frontendExtensions{transforms: map[string]PageTransform{}},
 		accessLog:          &accessLogFilter{},
+		i18n:               newI18nConfig(),
 	}
 	kit.stats = newStats(kit)
 	kit.assets.SetLocaleAugmenter(func(locale string, texts map[string]string) {
@@ -276,6 +278,7 @@ func newKit() *Kit {
 	registry := auth.New()
 	routes.Service(registry)
 	kit := newKitShell(routes, registry, event.New(), cache.New(), storage.New(storage.Root("storage")), lock.New(), nil, config.New("", nil))
+	kit.configureRouteI18n(routes)
 	routes.Use(
 		requestid.New(requestid.Config{Next: func(*route.Context) bool { return kit.skipRequestID }}),
 		httplogger.New(httplogger.Config{Next: kit.shouldSkipAccessLog}),
@@ -705,6 +708,7 @@ type capabilityIndex struct {
 	adminAPIs        []compiledAdminAPIRoute
 	approvalMux      *http.ServeMux
 	approvalFallback *http.ServeMux
+	skipAuthMux      *http.ServeMux
 }
 
 type capabilityCache struct {
@@ -731,6 +735,7 @@ func (kit *Kit) capabilityIndex() *capabilityIndex {
 			permissioned:     map[string]bool{},
 			approvalMux:      http.NewServeMux(),
 			approvalFallback: http.NewServeMux(),
+			skipAuthMux:      http.NewServeMux(),
 		}
 	}
 	version := kit.routes.Version()
@@ -780,9 +785,10 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 		}
 	}
 
-	mux, fallback := http.NewServeMux(), http.NewServeMux()
+	mux, fallback, skipAuth := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
 	seenMux := make(map[string]struct{}, len(routes))
 	seenFallback := make(map[string]struct{}, 8)
+	seenSkipAuth := make(map[string]struct{}, 8)
 	adminAPIs := make([]compiledAdminAPIRoute, 0, len(routes))
 
 	for _, r := range routes {
@@ -793,14 +799,18 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 		if r.Method != "ANY" {
 			pattern = r.Method + " " + r.Path
 		}
+		if adminRouteSkipAuth(r) {
+			if _, dup := seenSkipAuth[pattern]; !dup {
+				seenSkipAuth[pattern] = struct{}{}
+				safeMuxHandle(skipAuth, pattern, adminRouteApproval(true))
+			}
+		}
 		if r.FallbackRoute {
 			if _, dup := seenFallback[pattern]; !dup {
 				seenFallback[pattern] = struct{}{}
 				safeMuxHandle(fallback, pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
 			}
-			continue
-		}
-		if _, dup := seenMux[pattern]; !dup {
+		} else if _, dup := seenMux[pattern]; !dup {
 			seenMux[pattern] = struct{}{}
 			safeMuxHandle(mux, pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
 		}
@@ -850,5 +860,6 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 		adminAPIs:        adminAPIs,
 		approvalMux:      mux,
 		approvalFallback: fallback,
+		skipAuthMux:      skipAuth,
 	}
 }

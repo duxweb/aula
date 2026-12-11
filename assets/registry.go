@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"golang.org/x/text/language"
 )
 
 // FallbackLocale is the language every key is written in. Other locales fall
@@ -47,6 +49,18 @@ type languages struct {
 	names     map[string]string
 }
 
+const (
+	// maxMatchCacheEntries caps the per-generation Accept-Language lookup cache
+	// so adversarial/random headers can never cause unbounded memory growth.
+	maxMatchCacheEntries = 256
+	maxMatchCacheKeyLen  = 128
+)
+
+type matchCacheEntry struct {
+	locale string
+	ok     bool
+}
+
 // Registry stores read-only module asset filesystems.
 type Registry struct {
 	mu      sync.RWMutex
@@ -61,6 +75,12 @@ type Registry struct {
 	languages     languages
 	augmentLocale func(locale string, texts map[string]string)
 	generation    uint64
+	matcherGen    uint64
+	matcherNames  []string
+	matcherSet    map[string]struct{}
+	matcher       language.Matcher
+	matchCacheGen uint64
+	matchCache    map[string]matchCacheEntry
 }
 
 // NewRegistry creates an empty asset registry.
@@ -358,6 +378,19 @@ func (registry *Registry) LocaleDocument(locale string) (*bytes.Reader, string, 
 	return bytes.NewReader(table.body), table.tag, nil
 }
 
+// isKnownLocale reports whether locale is the fallback, shipped by a module,
+// or configured by host languages (added or overridden). Unknown locales must
+// never be inserted into base/merged caches to prevent unbounded memory growth.
+func (registry *Registry) isKnownLocale(locale string) bool {
+	if locale == FallbackLocale || registry.BuiltinLocale(locale) {
+		return true
+	}
+	registry.mu.RLock()
+	known := registry.languages.added[locale] || len(registry.languages.overrides[locale]) != 0
+	registry.mu.RUnlock()
+	return known
+}
+
 // messagesFor returns the shared, read-only table for a locale with the
 // overrides applied.
 func (registry *Registry) messagesFor(locale string) (*localeTable, error) {
@@ -381,7 +414,7 @@ func (registry *Registry) messagesFor(locale string) (*localeTable, error) {
 		maps.Copy(result, overrides)
 	}
 	table := &localeTable{texts: result}
-	if cacheable {
+	if cacheable && (len(result) > 0 || registry.isKnownLocale(locale)) {
 		registry.mu.Lock()
 		// Modules or overrides that changed meanwhile make this table stale.
 		if registry.generation == generation {
@@ -438,7 +471,7 @@ func (registry *Registry) moduleMessagesFor(locale string) (map[string]string, e
 			result[key] = value
 		}
 	}
-	if cacheable {
+	if cacheable && (len(result) > 0 || registry.BuiltinLocale(locale)) {
 		registry.mu.Lock()
 		// A module registered or removed meanwhile makes this table stale.
 		if registry.generation == generation {
@@ -464,6 +497,164 @@ func (registry *Registry) ExtensionURLs(prefix string) []string {
 		urls = append(urls, strings.TrimRight(prefix, "/")+"/"+module+"/ext/index.js")
 	}
 	return urls
+}
+
+// MatchLocaleStrict matches a raw locale or Accept-Language header against enabled locales
+// using a generation-cached language.Matcher and a bounded header lookup cache.
+// Unlike MatchLocale, it returns ("", false) when no enabled locale actually matches
+// (confidence == language.No), so multi-source language resolution can fall through without truncation.
+func (registry *Registry) MatchLocaleStrict(acceptLanguage string) (string, bool) {
+	raw := strings.TrimSpace(acceptLanguage)
+	if raw == "" {
+		return "", false
+	}
+	cacheable := os.Getenv("AULA_DEV") != "true"
+	names, set, matcher, gen := registry.localeMatcher(cacheable)
+	if _, exact := set[raw]; exact {
+		return raw, true
+	}
+	if cacheable && len(raw) <= maxMatchCacheKeyLen {
+		registry.mu.RLock()
+		if registry.matchCacheGen == gen && registry.matchCache != nil {
+			if entry, hit := registry.matchCache[raw]; hit {
+				registry.mu.RUnlock()
+				return entry.locale, entry.ok
+			}
+		}
+		registry.mu.RUnlock()
+	}
+
+	normalized := raw
+	if strings.Contains(raw, "_") {
+		normalized = strings.ReplaceAll(raw, "_", "-")
+		if _, exact := set[normalized]; exact {
+			registry.storeMatchCache(cacheable, gen, raw, normalized, true)
+			return normalized, true
+		}
+	}
+	tags, _, err := language.ParseAcceptLanguage(normalized)
+	if err != nil || len(tags) == 0 {
+		registry.storeMatchCache(cacheable, gen, raw, "", false)
+		return "", false
+	}
+	_, index, conf := matcher.Match(tags...)
+	if conf != language.No && index >= 0 && index < len(names) {
+		matched := names[index]
+		registry.storeMatchCache(cacheable, gen, raw, matched, true)
+		return matched, true
+	}
+	registry.storeMatchCache(cacheable, gen, raw, "", false)
+	return "", false
+}
+
+func (registry *Registry) storeMatchCache(cacheable bool, gen uint64, raw, locale string, ok bool) {
+	if !cacheable || len(raw) > maxMatchCacheKeyLen {
+		return
+	}
+	registry.mu.Lock()
+	if registry.generation == gen {
+		if registry.matchCacheGen != gen || registry.matchCache == nil {
+			registry.matchCacheGen = gen
+			registry.matchCache = make(map[string]matchCacheEntry, 16)
+		}
+		if len(registry.matchCache) < maxMatchCacheEntries {
+			registry.matchCache[raw] = matchCacheEntry{locale: locale, ok: ok}
+		}
+	}
+	registry.mu.Unlock()
+}
+
+// MatchLocale matches a raw locale or Accept-Language header against enabled locales,
+// falling back to FallbackLocale when nothing matches.
+func (registry *Registry) MatchLocale(acceptLanguage string) string {
+	if matched, ok := registry.MatchLocaleStrict(acceptLanguage); ok {
+		return matched
+	}
+	return FallbackLocale
+}
+
+func (registry *Registry) localeMatcher(cacheable bool) ([]string, map[string]struct{}, language.Matcher, uint64) {
+	registry.mu.RLock()
+	if cacheable && registry.matcher != nil && registry.matcherGen == registry.generation {
+		names, set, m, gen := registry.matcherNames, registry.matcherSet, registry.matcher, registry.matcherGen
+		registry.mu.RUnlock()
+		return names, set, m, gen
+	}
+	gen := registry.generation
+	registry.mu.RUnlock()
+
+	enabled := registry.Locales()
+	names := make([]string, 0, len(enabled)+1)
+	tags := make([]language.Tag, 0, len(enabled)+1)
+	set := make(map[string]struct{}, len(enabled)+1)
+	names = append(names, FallbackLocale)
+	tags = append(tags, language.AmericanEnglish)
+	set[FallbackLocale] = struct{}{}
+	for _, locale := range enabled {
+		if locale == FallbackLocale {
+			continue
+		}
+		names = append(names, locale)
+		tags = append(tags, language.Make(locale))
+		set[locale] = struct{}{}
+	}
+	m := language.NewMatcher(tags)
+
+	if cacheable {
+		registry.mu.Lock()
+		if registry.generation == gen {
+			registry.matcherGen = gen
+			registry.matcherNames = names
+			registry.matcherSet = set
+			registry.matcher = m
+		}
+		registry.mu.Unlock()
+	}
+	return names, set, m, gen
+}
+
+// ModuleLocaleFiles reads all embedded locales/*.json tables belonging to one module.
+func (registry *Registry) ModuleLocaleFiles(module string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	filesystem, err := registry.FS(module)
+	if err != nil {
+		return out
+	}
+	entries, err := fs.ReadDir(filesystem, "locales")
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		locale := strings.TrimSuffix(name, ".json")
+		if !validLocale(locale) {
+			continue
+		}
+		data, err := fs.ReadFile(filesystem, path.Join("locales", name))
+		if err != nil {
+			continue
+		}
+		table := map[string]string{}
+		if err := json.Unmarshal(data, &table); err != nil {
+			continue
+		}
+		out[locale] = table
+	}
+	return out
+}
+
+// OverrideKeys returns a copy of host-configured translation overrides for locale.
+func (registry *Registry) OverrideKeys(locale string) map[string]string {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	src := registry.languages.overrides[locale]
+	if len(src) == 0 {
+		return nil
+	}
+	return maps.Clone(src)
 }
 
 func validModule(module string) bool {

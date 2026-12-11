@@ -260,6 +260,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	if !app.kit.routesConfigured {
 		app.kit.routesConfigured = true
 		routes.Error(route.NegotiatedErrorRenderer{Default: "application/json"})
+		app.kit.configureRouteI18n(routes)
 		routes.Use(
 			requestid.New(requestid.Config{Next: func(*route.Context) bool { return app.kit.skipRequestID }}),
 			httplogger.New(httplogger.Config{Next: app.kit.shouldSkipAccessLog}),
@@ -353,7 +354,7 @@ func (p *aulaProvider) Register(ctx runaprovider.Context) error {
 		runaApp.Service(&kitService{kit: kit, app: app})
 		runaApp.Host(newQueueHost(kit))
 		runaApp.Host(schedule.NewUnit(kit.schedules, kit.tasks))
-		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit})
+		runaApp.Command(syncCommand{app: app}, eventListCommand{kit: kit}, i18nAuditCommand{kit: kit})
 	}
 	return nil
 }
