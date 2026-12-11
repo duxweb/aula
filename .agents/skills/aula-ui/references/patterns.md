@@ -148,3 +148,102 @@ Open read-only record details via `openDrawer` (`mode: "drawer"`, `size: "md"`).
 - **Safelist (`public-utilities.css`)**: `{0,1,2,3,4,5,6,8,10,12}` spacing (`gap-*`, `p-*`), `flex`, `grid`, `grid-cols-{1..6}`, `border`, `border-{t,b,l,r}`, `rounded-panel`, `bg-background`, `bg-subtle`, `bg-card`, `text-sm`, `text-caption`, `text-foreground`, `text-muted-foreground`, and soft tints `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`.
 - **Forbidden utilities**: fractional spacing (`px-3.5`, `gap-1.5`), `divide-*`, `border-border/60`, arbitrary brackets (`max-h-[60vh]`), `.text-body` — use scoped CSS with `--lumi-*` variables instead.
 - **JS runtime namespace split**: `LumiSegmented`, `LumiListPage`, `LumiFormPage`, `LumiSchemaFields`, `LumiSettingsForm`, `LumiEmptyState` live on **`runtime.admin`** (NOT `runtime.ui` — accessing `ui.LumiSegmented` crashes with React error #130). In JS drawers/modals, `admin.LumiSegmented` sets `fullWidth`.
+
+## 8. Custom Components & Frontend Customization
+
+Choose the lightest option — never clone or rebuild the Lumi base (`dux-js`) just to add custom widgets, editors, or page tweaks:
+
+| Mode | File Location / Config | Base Rebuild / Go Edits | Best For |
+| :--- | :--- | :--- | :--- |
+| **1. Host drop-in (`aula-starter`)** | `<project-root>/public/admin/ext/index.js` (+ optional `index.css`, alongside `main.go` & `config/`; or `FrontendConfig.Modules` / `Styles`, or `//go:embed all:public` in `FrontendConfig.Public`) | **Zero** base rebuild, **zero** edits to `main.go` / `modules.gen.go`; live on reload | App-specific widgets, custom editors, charts, npm UI libs |
+| **2. Host single-page override** | `<project-root>/public/admin/assets/<module>/pages/<file>.json` | **Zero** base rebuild, **zero** module source edits | Tweaking one page of an installed module |
+| **3. Reusable Go module ext** | `<module>/ext/index.js` via `//go:embed all:pages all:locales all:ext` + `kit.Assets(assetsFS)` | **Zero** base rebuild; auto-loaded at `/admin/assets/<module>/ext/index.js` | Distributable modules shipping custom components/drawers |
+| **4. Full self-compiled base** | `FrontendConfig.Base` / `AULA_FRONTEND_DIR` / `AULA_FRONTEND_URL` CDN (Vite `base: './'`, rooted at `lumi-admin.js` + `lumi-admin.css`) | Full base replacement (no fallback) | Deep shell, login layout, or Tailwind overhaul only |
+
+### Registering Components, Actions & Drawers (`ext/index.js`)
+
+Default-export `(runtime, { config, http }) => AdminExtension` using `runtime = { React, jsx, lumi, ui, admin, jsonRender, z }` (`window.LumiAdmin.runtime`). For two-way bound form controls / editors, use `useBoundProp` + `useFieldValidation` from `runtime.jsonRender` (identical to Lumi's built-in `RichText` / `CodeEditor`):
+
+```js
+export default (runtime, { http }) => {
+  const { React, z, ui, jsonRender } = runtime;
+  const { useBoundProp, useFieldValidation } = jsonRender;
+
+  return {
+    components: {
+      MarkdownEditor: {
+        description: "Custom Markdown editor",
+        props: z.object({ value: z.string().optional(), placeholder: z.string().optional(), disabled: z.boolean().optional() }),
+        events: ["change"],
+        render: ({ props, bindings, emit }) => {
+          const [value, setValue] = useBoundProp(props.value, bindings?.value);
+          const validation = useFieldValidation(bindings?.value ?? "");
+          const uploadImage = (file) => { const fd = new FormData(); fd.append("file", file); return http.post("/system/files/upload", fd); };
+          return React.createElement(MyEditorWidget, {
+            value: value ?? "", placeholder: props.placeholder, disabled: props.disabled, invalid: !validation.isValid, onUpload: uploadImage,
+            onChange: (next) => { setValue(next); emit("change"); },
+          });
+        },
+      },
+    },
+    actions: { pingHost: { params: z.object({ id: z.number() }) } },
+    handlers: { pingHost: ({ id }) => http.post(`/items/${id}/ping`) },
+    drawers: { "custom.preview": ({ params }) => React.createElement(ui.LumiCard, null, `Preview #${params?.id}`) },
+  };
+};
+```
+
+Use inside any `pages/*-form.json` (wrapped in `FormField` for `$bindState` + `submitForm`):
+
+```json
+"contentField": { "type": "FormField", "props": { "name": "content", "label": { "$t": "posts.content" }, "required": true }, "children": ["contentEditor"] },
+"contentEditor": { "type": "MarkdownEditor", "props": { "value": { "$bindState": "/form/values/content" } }, "children": [] }
+```
+
+### Pre-Compiling JSX/TSX or npm Component Bundles (Single-React Rule)
+
+When compiling a standalone extension bundle (e.g. Monaco/CodeMirror/Milkdown) into `public/admin/ext/index.js` (+ optional `index.css`), **never bundle a second `react`** — alias `react` and `react/jsx-runtime` to `window.LumiAdmin.runtime`:
+
+```js
+// web-ext/vite.config.mjs (outputs public/admin/ext/index.js + index.css)
+import { defineConfig } from "vite";
+
+const lumiRuntimeExternals = {
+  name: "lumi-runtime-externals",
+  resolveId: (id) => (id === "react" || id === "react/jsx-runtime" ? `\0lumi:${id}` : undefined),
+  load: (id) =>
+    id === "\0lumi:react"
+      ? "const R = window.LumiAdmin.runtime.React; export default R; export const { Children, Component, Fragment, PureComponent, StrictMode, Suspense, cloneElement, createContext, createElement, createRef, forwardRef, isValidElement, lazy, memo, startTransition, useActionState, useCallback, useContext, useDebugValue, useDeferredValue, useEffect, useId, useImperativeHandle, useInsertionEffect, useLayoutEffect, useMemo, useOptimistic, useReducer, useRef, useState, useSyncExternalStore, useTransition } = R;"
+      : id === "\0lumi:react/jsx-runtime"
+        ? "export const { jsx, jsxs, Fragment } = window.LumiAdmin.runtime.jsx;"
+        : undefined,
+};
+
+export default defineConfig({
+  plugins: [lumiRuntimeExternals],
+  define: { "process.env.NODE_ENV": '"production"' },
+  build: {
+    outDir: "../public/admin/ext",
+    emptyOutDir: true,
+    lib: { entry: "src/index.tsx", formats: ["es"], fileName: () => "index.js", cssFileName: "index" },
+    rollupOptions: {
+      output: { assetFileNames: (a) => (a.name?.endsWith(".css") ? "index.css" : "assets/[name]-[hash][extname]") },
+    },
+  },
+});
+```
+
+### Validation (`aulatest` & `lumi-check`)
+
+Declare module named drawers in `aulatest.Options{NamedDrawers: map[string]string{"custom.preview": "ext/index.js"}}`. When a Go module's `pages/*.json` uses custom extension components, pass `aulatest.Options{Catalog: "../ext/catalog.mjs"}` (forwarded as `--catalog` to `lumi-check`):
+
+```js
+import { adminCatalogDefinitions } from "@duxweb/lumi-admin/catalog";
+import { defineCatalog } from "@json-render/core";
+import { schema } from "@json-render/react/schema";
+import { z } from "zod";
+export const catalog = defineCatalog(schema, {
+  components: { ...adminCatalogDefinitions.components, MarkdownEditor: { props: z.object({ value: z.string().optional(), placeholder: z.string().optional() }), slots: [], events: ["change"] } },
+  actions: adminCatalogDefinitions.actions,
+});
+```

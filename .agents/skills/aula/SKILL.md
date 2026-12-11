@@ -28,7 +28,7 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
 ```text
 <module>/
 ├── module.go                  # Module struct + Register(ctx, kit) / Boot(ctx, kit) wiring ONLY
-├── assets.go                  # //go:embed all:pages all:locales (and optional settings/views)
+├── assets.go                  # //go:embed all:pages all:locales (and optional settings/ext/views)
 ├── admin/                     # Admin HTTP controllers + tests
 │   ├── <resource>.go          # One file per resource (list/show/create/update/delete/options)
 │   └── pages_test.go          # Mandatory aulatest.CheckModule contract test
@@ -47,6 +47,7 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
 │   ├── <resource>-<act>.json  # Action drawer/modal (e.g. members-adjust.json)
 │   └── <custom>.js            # JS escape hatch ONLY when JSON cannot express it
 ├── settings/<section>.json    # Optional settings fragments
+├── ext/index.js               # Optional JS extension (custom Lumi components/actions/drawers)
 └── locales/                   # en-US.json & zh-CN.json (100% key parity)
 ```
 
@@ -82,7 +83,8 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
   - Periodic jobs: `kit.AddScheduledTask(...)` (in `Register`) + `kit.UpsertScheduledJob(..., PreserveSchedule: true)` (in `Boot`). Async queues: `kit.AddQueueWorker(...)` + `kit.AddQueue(...)`. Do NOT register custom `kit.Host(...)` ticker loops.
   - Analytics: `kit.Stats()` with orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device`).
   - AI Agent tools: expose safe domain actions via `kit.Tools()` and context providers via `kit.AddAssistantMention(...)`.
-  - Access log static skip: Aula skips `GET`/`HEAD` on `/admin/lumi/`, `/admin/assets/`, `/admin/i18n/`, `/admin/uploads/`, `/public/`, `/assets/`, `/static/`, `/uploads/`, `/favicon.*`, `/robots.txt` automatically; add custom paths at app entry via `aula.WithAccessLogSkipPaths(...)` / `app.AccessLogSkipPaths(...)` or inside modules via `kit.AccessLogSkipPaths(...)`.
+  - Access log static skip: Aula skips `GET`/`HEAD` on `/admin/lumi/`, `/admin/assets/`, `/admin/ext/`, `/admin/i18n/`, `/admin/uploads/`, `/public/`, `/assets/`, `/static/`, `/uploads/`, `/favicon.*`, `/robots.txt` automatically; add custom paths at app entry via `aula.WithAccessLogSkipPaths(...)` / `app.AccessLogSkipPaths(...)` or inside modules via `kit.AccessLogSkipPaths(...)`.
+- **Frontend Customization & Custom Components**: Auto-discovered host drop-in at `<project-root>/public/admin/ext/index.{js,css}` (zero `modules.gen.go` edits; or `FrontendConfig.Modules` / `Styles` / `//go:embed` in `FrontendConfig.Public`), host per-page override at `public/admin/assets/<module>/pages/<file>.json`, module-embedded `<module>/ext/index.js` via `kit.Assets` (validate custom components via `aulatest.Options{Catalog: "..."}`), or full self-compiled base via `FrontendConfig.Base` / `AULA_FRONTEND_DIR` / `AULA_FRONTEND_URL`. See **`aula-ui`** (`references/patterns.md` §8) for JS/Vite recipes.
 - **Unified i18n, Global English-First Code & Docs/Skills Sync**:
   - **Global English-first code standard**: All Go/JS source code, comments, built-in AI system prompts, assistant presets, tool names/descriptions, error messages, and test names/fixtures MUST be written in English. Non-English UI strings belong strictly in locale files (`locales/<locale>.json`, e.g. `locales/zh-CN.json`) or localized docs (`*.zh-CN.md`, `docs/.../zh-cn/`).
   - Register assets via `kit.Assets(assetsFS)`, maintain 100% `en-US.json` / `zh-CN.json` parity, read locales via `kit.Locales()` / `kit.Translator(ctx)`. AI tool display names in the admin chat timeline resolve via `lumi.agent.tool.<toolName>` (and auto-synthesize from `ToolMeta.LabelKey` / `ToolMeta.Label` in `/admin/i18n/<locale>`). Keep `README*.md`, `docs/`, and `.agents/skills/` in sync when public contracts change.

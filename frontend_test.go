@@ -642,3 +642,101 @@ func TestCapabilityIndexInvalidatesOnDynamicRouteRegistration(t *testing.T) {
 		t.Fatal("expected approval=true after dynamic route registration")
 	}
 }
+
+func TestFrontendHostExtensionsAutoDiscoveryAndConfig(t *testing.T) {
+	t.Run("auto-discovers public ext and deduplicates configured modules and styles", func(t *testing.T) {
+		extJS := "export default () => ({ components: {} });"
+		extCSS := ".custom-widget { color: red; }"
+		app := aula.New().Frontend(aula.FrontendConfig{
+			ID:    "test",
+			Title: "Test Admin",
+			Public: fstest.MapFS{
+				"admin/ext/index.js":  {Data: []byte(extJS)},
+				"admin/ext/index.css": {Data: []byte(extCSS)},
+			},
+			Modules: []string{" /admin/ext/index.js ", "/admin/ext/charts.js", "", "/admin/ext/charts.js"},
+			Styles:  []string{"/admin/ext/index.css", "/admin/ext/charts.css", " ", "/admin/ext/charts.css"},
+		})
+		if err := app.Freeze(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		handler := app.Kit().RouteRegistry().Handler()
+
+		// /admin/config.json includes auto-discovered and explicit modules in order without duplicates.
+		cfgRes := httptest.NewRecorder()
+		handler.ServeHTTP(cfgRes, httptest.NewRequest(http.MethodGet, "/admin/config.json", nil))
+		if cfgRes.Code != http.StatusOK {
+			t.Fatalf("config.json status = %d: %s", cfgRes.Code, cfgRes.Body.String())
+		}
+		var cfg struct {
+			Modules []string `json:"modules"`
+		}
+		if err := json.Unmarshal(cfgRes.Body.Bytes(), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		wantModules := []string{"/admin/ext/index.js", "/admin/ext/charts.js"}
+		if !reflect.DeepEqual(cfg.Modules, wantModules) {
+			t.Fatalf("config.modules = %#v, want %#v", cfg.Modules, wantModules)
+		}
+
+		// Admin SPA HTML links lumi-admin.css followed by auto-discovered and explicit styles without duplicates.
+		htmlRes := httptest.NewRecorder()
+		handler.ServeHTTP(htmlRes, httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil))
+		if htmlRes.Code != http.StatusOK {
+			t.Fatalf("dashboard HTML status = %d", htmlRes.Code)
+		}
+		htmlBody := htmlRes.Body.String()
+		wantLinks := `<link rel="stylesheet" href="/admin/lumi/lumi-admin.css"><link rel="stylesheet" href="/admin/ext/index.css"><link rel="stylesheet" href="/admin/ext/charts.css">`
+		if !strings.Contains(htmlBody, wantLinks) {
+			t.Fatalf("unexpected stylesheet links in HTML: %s", htmlBody)
+		}
+
+		// Public host extension files are directly served at /admin/ext/*.
+		jsRes := httptest.NewRecorder()
+		handler.ServeHTTP(jsRes, httptest.NewRequest(http.MethodGet, "/admin/ext/index.js", nil))
+		if jsRes.Code != http.StatusOK || jsRes.Body.String() != extJS {
+			t.Fatalf("GET /admin/ext/index.js: status=%d body=%q", jsRes.Code, jsRes.Body.String())
+		}
+		cssRes := httptest.NewRecorder()
+		handler.ServeHTTP(cssRes, httptest.NewRequest(http.MethodGet, "/admin/ext/index.css", nil))
+		if cssRes.Code != http.StatusOK || cssRes.Body.String() != extCSS {
+			t.Fatalf("GET /admin/ext/index.css: status=%d body=%q", cssRes.Code, cssRes.Body.String())
+		}
+	})
+
+	t.Run("omits host extension entries when files are absent", func(t *testing.T) {
+		app := aula.New().Frontend(aula.FrontendConfig{
+			ID:     "test",
+			Title:  "Test Admin",
+			Public: fstest.MapFS{},
+		})
+		if err := app.Freeze(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		handler := app.Kit().RouteRegistry().Handler()
+
+		cfgRes := httptest.NewRecorder()
+		handler.ServeHTTP(cfgRes, httptest.NewRequest(http.MethodGet, "/admin/config.json", nil))
+		if cfgRes.Code != http.StatusOK {
+			t.Fatalf("config.json status = %d", cfgRes.Code)
+		}
+		var cfg struct {
+			Modules []string `json:"modules"`
+		}
+		if err := json.Unmarshal(cfgRes.Body.Bytes(), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Modules) != 0 {
+			t.Fatalf("expected empty modules when no ext files exist, got %#v", cfg.Modules)
+		}
+
+		htmlRes := httptest.NewRecorder()
+		handler.ServeHTTP(htmlRes, httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil))
+		if htmlRes.Code != http.StatusOK {
+			t.Fatalf("dashboard HTML status = %d", htmlRes.Code)
+		}
+		if strings.Contains(htmlRes.Body.String(), "/admin/ext/") {
+			t.Fatalf("unexpected /admin/ext/ link in HTML when absent: %s", htmlRes.Body.String())
+		}
+	})
+}

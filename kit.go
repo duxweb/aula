@@ -102,6 +102,7 @@ type accessLogFilter struct {
 var defaultAccessLogSkipPrefixes = []string{
 	"/admin/lumi/",
 	"/admin/assets/",
+	"/admin/ext/",
 	"/admin/i18n/",
 	"/admin/uploads/",
 	"/public/",

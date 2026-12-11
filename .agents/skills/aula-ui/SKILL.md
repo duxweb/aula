@@ -11,6 +11,7 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 
 - **Never Reinvent**: Always use Lumi's 143 built-in Catalog components and 24 actions first (inspect via `npx -y @duxweb/lumi-check describe <Component>`).
 - **Authoring order**: Pure JSON Spec (`pages/*.json`) → JS module page (`pages/*.js`, only when custom orchestration cannot be expressed in JSON) → custom React component last.
+- **Custom components & frontend customization (zero base rebuild)**: Never clone/rebuild `dux-js` just to add components. Drop plain ESM JS or a pre-compiled single-React ESM bundle into `<project-root>/public/admin/ext/index.js` (+ optional `index.css`, auto-discovered in `aula-starter` with zero Go edits) or `<module>/ext/index.js` (`kit.Assets`), using `runtime.jsonRender.useBoundProp` for two-way bound editors/inputs. Use `public/admin/assets/<module>/pages/<file>.json` for single-page overrides, and `FrontendConfig.Base` / `AULA_FRONTEND_DIR` only when self-building the full base. Full 4-way matrix & recipes: **`references/patterns.md` §8**.
 - **Page file naming**:
   - `pages/<resource>.json` — primary `ListPage` / `DashboardPage` / `SettingsPage`
   - `pages/<resource>-form.json` — create/edit `FormPage` (opened via `openDrawer` modal/drawer)

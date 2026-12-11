@@ -44,7 +44,7 @@ func catalogCommand() ([]string, bool) {
 	return []string{"npx", "--yes", "@duxweb/lumi-check"}, true
 }
 
-func runCatalogCheck(command []string, directory, name string, data []byte) []Issue {
+func runCatalogCheck(command []string, directory, name string, data []byte, catalogPath string) []Issue {
 	safeName := strings.ReplaceAll(name, "/", "__")
 	filename := filepath.Join(directory, safeName)
 	if err := os.WriteFile(filename, data, 0o600); err != nil {
@@ -52,6 +52,9 @@ func runCatalogCheck(command []string, directory, name string, data []byte) []Is
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	args := append(append([]string(nil), command[1:]...), filename, "--kind", "spec", "--json")
+	if trimmed := strings.TrimSpace(catalogPath); trimmed != "" {
+		args = append(args, "--catalog", trimmed)
+	}
 	output, err := exec.CommandContext(ctx, command[0], args...).CombinedOutput()
 	cancel()
 	if err == nil {
@@ -70,12 +73,16 @@ func runCatalogCheck(command []string, directory, name string, data []byte) []Is
 	return []Issue{{Code: "catalog_tool", File: name, Message: fmt.Sprintf("lumi-check: %v: %s", err, strings.TrimSpace(string(output)))}}
 }
 
-func catalogIssues(t testing.TB, filesystem fs.FS) []Issue {
+func catalogIssues(t testing.TB, filesystem fs.FS, catalogPaths ...string) []Issue {
 	t.Helper()
 	command, available := catalogCommand()
 	if !available {
 		t.Log("Catalog checks skipped: Node.js is unavailable; static module and page checks still ran")
 		return nil
+	}
+	catalogPath := ""
+	if len(catalogPaths) > 0 {
+		catalogPath = strings.TrimSpace(catalogPaths[0])
 	}
 	var issues []Issue
 	directory := t.TempDir()
@@ -87,7 +94,7 @@ func catalogIssues(t testing.TB, filesystem fs.FS) []Issue {
 		if err != nil {
 			return err
 		}
-		issues = append(issues, runCatalogCheck(command, directory, name, data)...)
+		issues = append(issues, runCatalogCheck(command, directory, name, data, catalogPath)...)
 		return nil
 	})
 	if err != nil {
@@ -121,7 +128,7 @@ func catalogIssues(t testing.TB, filesystem fs.FS) []Issue {
 			if err != nil {
 				continue
 			}
-			issues = append(issues, runCatalogCheck(command, directory, name, wrapped)...)
+			issues = append(issues, runCatalogCheck(command, directory, name, wrapped, catalogPath)...)
 		}
 	}
 	return issues

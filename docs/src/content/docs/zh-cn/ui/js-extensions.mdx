@@ -168,6 +168,47 @@ Starter 项目也支持通过环境变量配置：
 
 自定义构建目录根路径必须包含 `lumi-admin.js` 与 `lumi-admin.css`（打包时需使用相对路径 `./`，确保分包与字体在任意前缀下正常加载）。Aula 会在启动时校验两个入口文件；自定义 `Base` 会完整替换内置构建，不会回退到内置文件。
 
+### 宿主侧扩展自定义组件（`aula-starter`，免重编译基座）
+
+在 `aula-starter` 项目中，如果只想新增自定义 Lumi `components`、`actions`、`handlers` 或 `drawers`，**无需拉取/重编译 Lumi 基座，也无需修改 `modules.gen.go` 或任何已导入模块**，直接将扩展产物放入 `public/admin/ext/` 即可：
+
+```text
+public/admin/ext/index.js   # 自动注入 /admin/config.json 的 "modules"
+public/admin/ext/index.css  # 可选；自动挂载到管理端 HTML 的 <link>
+```
+
+既可以直接写免构建的原生 ESM JS，也可以把自己的 JSX/TSX 或第三方 npm 组件单独预编译为 ESM 产物后放入该目录。预编译 React 组件时**切勿再打包第二份 `react`**——请将 `react` 映射到 `window.LumiAdmin.runtime.React`、`react/jsx-runtime` 映射到 `window.LumiAdmin.runtime.jsx`，确保 Hooks 与基座共享同一 React 实例。如需追加更多扩展脚本或样式 URL，可在 `frontend.go` 中配置 `FrontendConfig.Modules` 与 `FrontendConfig.Styles`。
+
+如果是表单输入或自定义编辑器组件（如 Markdown / Monaco 编辑器），使用 `runtime.jsonRender.useBoundProp` 接通 `$bindState` 双向绑定：
+
+```js
+// public/admin/ext/index.js
+export default (runtime, { http }) => {
+  const { React, z, jsonRender } = runtime;
+  const { useBoundProp, useFieldValidation } = jsonRender;
+  return {
+    components: {
+      MarkdownEditor: {
+        props: z.object({ value: z.string().optional(), placeholder: z.string().optional() }),
+        events: ["change"],
+        render: ({ props, bindings, emit }) => {
+          const [value, setValue] = useBoundProp(props.value, bindings?.value);
+          const validation = useFieldValidation(bindings?.value ?? "");
+          return React.createElement(MyEditorWidget, {
+            value: value ?? "",
+            placeholder: props.placeholder,
+            invalid: !validation.isValid,
+            onChange: (next) => { setValue(next); emit("change"); },
+          });
+        },
+      },
+    },
+  };
+};
+```
+
+随后在任意 `pages/*-form.json` 中用 `FormField` 包裹 `"type": "MarkdownEditor"` 并绑定 `"value": { "$bindState": "/form/values/content" }` 即可生效。若在 Go 模块内使用自定义组件并通过 `aulatest.CheckModule` 校验，可传入 `aulatest.Options{Catalog: "../ext/catalog.mjs"}` 将自定义 Catalog 透传给 `lumi-check`。
+
 ### 覆盖单个模块页面文件
 
 模块通过 `kit.Assets(assets)` 已自带 `pages/`、`locales/`、`settings/` 与 `ext/` 资源，`public/admin/` 并非必需。如果只需要在宿主侧微调某个模块的 JSON 或 JS 文件，无需重新编译模块或前端基座，可将文件放入可选的 starter `public/` 目录（通过 `FrontendConfig.Public` 传入）：
@@ -186,7 +227,9 @@ Aula 会优先从 `FrontendConfig.Public` 读取，未命中时再回退到模�
 | `kit.AppConfig` | `(contributor AppConfigContributor)` | 按权限向 `/admin/manifest.json` 合并 `app` 配置 |
 | `FrontendConfig.Base` | `fs.FS` | 自定义 Lumi 构建文件系统，根目录须含 `lumi-admin.js` 与 `lumi-admin.css` |
 | `FrontendConfig.BaseURL` | `string` | 本地前缀（不可与 `/api/admin`、`/admin/assets`、`/admin/i18n`、`/admin/uploads`、`/admin/config.json`、`/admin/manifest.json` 重叠）或 HTTP(S) CDN URL |
-| `FrontendConfig.Public` | `fs.FS` | 运行时单文件覆盖目录（`admin/assets/<module>/...`） |
+| `FrontendConfig.Modules` | `[]string` | 追加到 `/admin/config.json` `modules` 的额外 ESM 扩展 URL（在模块 `ext/index.js` 与 `public/admin/ext/index.js` 之后自动去重） |
+| `FrontendConfig.Styles` | `[]string` | 追加到管理端 HTML 壳中的额外样式表 URL（位于 `lumi-admin.css` 与 `public/admin/ext/index.css` 之后） |
+| `FrontendConfig.Public` | `fs.FS` | 宿主侧 `admin/` 目录（支持 `admin/ext/index.js`、`admin/ext/index.css` 自动发现与 `admin/assets/<module>/...` 单文件覆盖） |
 
 ### 常见陷阱与校验
 

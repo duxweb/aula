@@ -168,6 +168,47 @@ Starter projects also support environment variables:
 
 Your custom build directory must contain `lumi-admin.js` and `lumi-admin.css` at its root (compiled with relative base `./` so chunks and fonts resolve under any prefix). Aula validates both entry files at startup; a custom `Base` replaces the embedded build completely with no fallback.
 
+### Host-Level Custom Components (`aula-starter`, Zero Base Rebuild)
+
+To add custom Lumi `components`, `actions`, `handlers`, or `drawers` in an `aula-starter` project **without cloning/rebuilding Lumi and without modifying `modules.gen.go` or imported modules**, drop your extension directly into `public/admin/ext/`:
+
+```text
+public/admin/ext/index.js   # auto-added to /admin/config.json "modules"
+public/admin/ext/index.css  # optional; auto-linked in the Admin HTML shell
+```
+
+Both zero-build plain ESM JS and pre-compiled ESM component bundles (from JSX/TSX or third-party npm packages) work here. When pre-compiling a React component bundle, **never bundle a second copy of `react`** — map `react` → `window.LumiAdmin.runtime.React` and `react/jsx-runtime` → `window.LumiAdmin.runtime.jsx` so hooks share the base's React instance. To register additional extension URLs or stylesheets explicitly, set `FrontendConfig.Modules` and `FrontendConfig.Styles` in `frontend.go`.
+
+For two-way bound form controls or custom editors (e.g. Markdown / Monaco), bind `$bindState` via `runtime.jsonRender.useBoundProp`:
+
+```js
+// public/admin/ext/index.js
+export default (runtime, { http }) => {
+  const { React, z, jsonRender } = runtime;
+  const { useBoundProp, useFieldValidation } = jsonRender;
+  return {
+    components: {
+      MarkdownEditor: {
+        props: z.object({ value: z.string().optional(), placeholder: z.string().optional() }),
+        events: ["change"],
+        render: ({ props, bindings, emit }) => {
+          const [value, setValue] = useBoundProp(props.value, bindings?.value);
+          const validation = useFieldValidation(bindings?.value ?? "");
+          return React.createElement(MyEditorWidget, {
+            value: value ?? "",
+            placeholder: props.placeholder,
+            invalid: !validation.isValid,
+            onChange: (next) => { setValue(next); emit("change"); },
+          });
+        },
+      },
+    },
+  };
+};
+```
+
+Wrap `"type": "MarkdownEditor"` inside a standard `FormField` with `"value": { "$bindState": "/form/values/content" }` in `pages/*-form.json`. For Go modules validated by `aulatest.CheckModule`, pass `aulatest.Options{Catalog: "../ext/catalog.mjs"}` so `lumi-check` recognizes your custom extension components.
+
 ### Overriding Individual Module Files
 
 Modules embed their own `pages/`, `locales/`, `settings/`, and `ext/` assets via `kit.Assets(assets)`, so `public/admin/` is never required. To override a single module JSON or JS file at the host level without rebuilding the module or frontend base, place the file in your starter's optional `public/` directory (passed via `FrontendConfig.Public`):
@@ -186,7 +227,9 @@ Aula checks `FrontendConfig.Public` before falling back to the module's embedded
 | `kit.AppConfig` | `(contributor AppConfigContributor)` | Merges permission-aware options into `/admin/manifest.json` |
 | `FrontendConfig.Base` | `fs.FS` | Custom Lumi build rooted at `lumi-admin.js` and `lumi-admin.css` |
 | `FrontendConfig.BaseURL` | `string` | Local prefix (must not overlap `/api/admin`, `/admin/assets`, `/admin/i18n`, `/admin/uploads`, `/admin/config.json`, `/admin/manifest.json`) or HTTP(S) CDN URL |
-| `FrontendConfig.Public` | `fs.FS` | Per-file runtime overrides under `admin/assets/<module>/...` |
+| `FrontendConfig.Modules` | `[]string` | Extra ES module extension URLs appended to `/admin/config.json` `modules` (deduplicated after module `ext/index.js` and `public/admin/ext/index.js`) |
+| `FrontendConfig.Styles` | `[]string` | Extra stylesheet URLs linked in the Admin HTML shell after `lumi-admin.css` and `public/admin/ext/index.css` |
+| `FrontendConfig.Public` | `fs.FS` | Host-side files under `admin/` (`admin/ext/index.js`, `admin/ext/index.css`, and `admin/assets/<module>/...` overrides) |
 
 ### Common Pitfalls and Verification
 

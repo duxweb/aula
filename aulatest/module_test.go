@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -123,6 +124,39 @@ func TestCatalogRejectsUnknownComponents(t *testing.T) {
 	filesystem := pageFixture(t, func(d map[string]any) { pageRoot(d)["type"] = "UnknownComponent" })
 	if issues := catalogIssues(t, filesystem); !hasIssue(issues, "catalog_validation") {
 		t.Fatalf("invalid Catalog component passed: %#v", issues)
+	}
+}
+
+func TestCatalogForwardsCustomCatalogOption(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	dir := t.TempDir()
+	customCatalog := filepath.Join(dir, "catalog.mjs")
+	script := filepath.Join(dir, "fake-lumi-check.mjs")
+	source := `
+const idx = process.argv.indexOf("--catalog");
+const expected = process.env.TEST_EXPECTED_CATALOG;
+if (idx !== -1 && process.argv[idx + 1] === expected) {
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify({ issues: [{ path: "/elements/editor", message: "missing custom catalog" }] }));
+process.exit(1);
+`
+	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AULA_LUMI_CHECK", script)
+	t.Setenv("TEST_EXPECTED_CATALOG", customCatalog)
+
+	filesystem := pageFixture(t, func(d map[string]any) {
+		object(d["elements"])["editor"] = map[string]any{"type": "MarkdownEditor", "props": map[string]any{}, "children": []any{}}
+	})
+	if issues := catalogIssues(t, filesystem, customCatalog); len(issues) != 0 {
+		t.Fatalf("expected custom catalog to pass, got %#v", issues)
+	}
+	if issues := catalogIssues(t, filesystem); !hasIssue(issues, "catalog_validation") {
+		t.Fatalf("expected missing custom catalog to report validation issue, got %#v", issues)
 	}
 }
 

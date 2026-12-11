@@ -11,6 +11,7 @@ Lumi renders plain JSON `json-render` Specs against a typed Catalog (zod props, 
 
 - **Never Reinvent**: Use Lumi's 143 built-in Catalog components and 24 actions directly — never hand-roll custom JS/React widgets, filter bars, dialogs, or ad-hoc `fetch` wrappers.
 - **Authoring order**: Pure JSON Specs (`pages/*.json`) → JS module page (`pages/*.js`, only for custom interactive orchestration JSON cannot express) → custom React Catalog/Registry component last (only when neither the 143 built-in components nor a JS page fits).
+- **Extending the prebuilt base (zero Lumi rebuild)**: Load a plain or pre-compiled ESM module via `config.modules` (or `window.LumiAdminSetup` / `LumiAdmin.use(...)`) default-exporting `(runtime, { config, http }) => AdminExtension` (`components`, `actions`, `handlers`, `drawers`, `routes`, `assistant`). Consume `runtime = { React, jsx, lumi, ui, admin, jsonRender, z }` (`window.LumiAdmin.runtime`) — never bundle a second React; bind two-way form controls/editors via `runtime.jsonRender.useBoundProp(props.value, bindings?.value)` + `useFieldValidation`.
 - **Inspect exact props before writing** (never guess `checked` vs `value`, `description` vs `help`, etc.):
 
 ```sh

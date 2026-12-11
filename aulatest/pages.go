@@ -23,7 +23,7 @@ func CheckPages(t testing.TB, filesystem fs.FS, locales []string, options ...Opt
 	for _, issue := range InspectPages(filesystem, locales, settings) {
 		t.Error(issue.String())
 	}
-	for _, issue := range catalogIssues(t, filesystem) {
+	for _, issue := range catalogIssues(t, filesystem, settings.Catalog) {
 		t.Error(issue.String())
 	}
 }

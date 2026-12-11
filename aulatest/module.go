@@ -28,12 +28,14 @@ func (issue Issue) String() string {
 	return fmt.Sprintf("%s%s: %s [%s]", issue.File, issue.Path, issue.Message, issue.Code)
 }
 
-// Options connects page checks to registered APIs, independent routes and named drawers.
+// Options connects page checks to registered APIs, independent routes, named drawers and custom catalogs.
 type Options struct {
 	Module string
 	Kit    *aula.Kit
 	// NamedDrawers maps static drawer names to JavaScript implementation paths in assets.
 	NamedDrawers map[string]string
+	// Catalog is an optional path to a custom lumi-check catalog module (forwarded via --catalog).
+	Catalog string
 }
 
 // CheckModule validates source structure, permission text, preset menus, page

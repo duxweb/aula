@@ -59,10 +59,21 @@ type FrontendConfig struct {
 	// there; an absolute HTTP(S) URL loads an externally hosted build instead.
 	// It defaults to /admin/lumi and is independent of the /admin page routes.
 	BaseURL string
-	Auth    map[string]any
-	I18n    map[string]any
-	Theme   any
-	App     map[string]any
+
+	// Modules lists extra ES module extension URLs (for example "/admin/ext/custom.js"
+	// or a CDN URL) appended to /admin/config.json's "modules" list after module
+	// extensions and any auto-discovered public/admin/ext/index.js.
+	Modules []string
+
+	// Styles lists extra stylesheet URLs (for example "/admin/ext/custom.css")
+	// linked into the Admin HTML shell after lumi-admin.css and any auto-discovered
+	// public/admin/ext/index.css.
+	Styles []string
+
+	Auth  map[string]any
+	I18n  map[string]any
+	Theme any
+	App   map[string]any
 }
 
 // Frontend mounts config, manifest, module assets, and SPA routes under /admin.
@@ -274,7 +285,7 @@ func (app *App) Frontend(config FrontendConfig) *App {
 		}
 		ctx.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 		ctx.Response().Header().Set("Cache-Control", "no-cache")
-		return app.kit.RenderLumiShell(ctx.Response(), config.Title, "/admin/config.json")
+		return app.kit.renderLumiShell(ctx.Response(), config.Title, "/admin/config.json", app.frontendStyles())
 	})
 	return app
 }
@@ -293,7 +304,7 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 		"auth":    authConfig,
 		"access":  map[string]string{"separator": "."},
 		"panels":  map[string]any{"manifest": "/admin/manifest.json", "manifestAuth": "protected"},
-		"modules": app.kit.assets.ExtensionURLs("/admin/assets"),
+		"modules": app.frontendModules(),
 	}
 	ready := true
 	if app.kit.setup != nil {
@@ -817,19 +828,91 @@ func serveAsset(ctx *route.Context, filesystem fs.FS, name string) bool {
 	return true
 }
 
+func fsHasFile(filesystem fs.FS, name string) bool {
+	if filesystem == nil || !fs.ValidPath(name) || name == "." {
+		return false
+	}
+	info, err := fs.Stat(filesystem, name)
+	return err == nil && !info.IsDir()
+}
+
+func appendUniqueTrimmed(base []string, extra ...string) []string {
+	result := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	for _, raw := range base {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		result = append(result, item)
+	}
+	for _, raw := range extra {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
+func (app *App) frontendModules() []string {
+	modules := app.kit.assets.ExtensionURLs("/admin/assets")
+	if app.frontend == nil {
+		return modules
+	}
+	if fsHasFile(app.frontend.Public, "admin/ext/index.js") {
+		modules = appendUniqueTrimmed(modules, "/admin/ext/index.js")
+	}
+	return appendUniqueTrimmed(modules, app.frontend.Modules...)
+}
+
+func (app *App) frontendStyles() []string {
+	if app.frontend == nil {
+		return nil
+	}
+	var styles []string
+	if fsHasFile(app.frontend.Public, "admin/ext/index.css") {
+		styles = appendUniqueTrimmed(styles, "/admin/ext/index.css")
+	}
+	return appendUniqueTrimmed(styles, app.frontend.Styles...)
+}
+
 var adminTemplate = template.Must(template.New("admin").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}}</title><link rel="stylesheet" href="{{.BaseURL}}/lumi-admin.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}}</title><link rel="stylesheet" href="{{.BaseURL}}/lumi-admin.css">{{range .Styles}}<link rel="stylesheet" href="{{.}}">{{end}}</head>
 <body><div id="app"></div><script type="module" src="{{.BaseURL}}/lumi-admin.js" data-config="{{.ConfigURL}}"></script></body>
 </html>`))
 
 // RenderLumiShell serves a Lumi application using the configured asset build and a module's configuration.
 func (kit *Kit) RenderLumiShell(w io.Writer, title, configURL string) error {
+	return kit.renderLumiShell(w, title, configURL, nil)
+}
+
+func (kit *Kit) renderLumiShell(w io.Writer, title, configURL string, styles []string) error {
 	kit.frontendExtensions.mu.RLock()
 	base := kit.frontendExtensions.baseURL
 	kit.frontendExtensions.mu.RUnlock()
 	if base == "" {
 		base = "/admin/lumi"
 	}
-	return adminTemplate.Execute(w, map[string]string{"Title": title, "BaseURL": base, "ConfigURL": configURL})
+	return adminTemplate.Execute(w, struct {
+		Title     string
+		BaseURL   string
+		ConfigURL string
+		Styles    []string
+	}{
+		Title:     title,
+		BaseURL:   base,
+		ConfigURL: configURL,
+		Styles:    styles,
+	})
 }
