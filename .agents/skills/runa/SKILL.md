@@ -31,6 +31,7 @@ Before writing helper code or guessing method signatures, read **`references/api
 ## 2. Routing, Responses, Crypt & Lifecycle
 
 - **HTTP Router (`route`)**:
+  - **Prefer typed handlers & declarative validation**: Use **`route.Get`/`Post`/`Put`/`Patch`/`Delete[In, Out](group, path, handler)`** (and `aula.Typed*` on admin resources) — they automatically call `ctx.Input[In]()` (binding `param`/`query`/`header`/`json`/`file`/`default` tags, flattening anonymous embedded structs), invoke `Validate(v *validate.Validator)` to emit standard HTTP 422 field errors, and derive complete OpenAPI 3.1 schemas. Avoid manual `ctx.Bind` + hand-written `if` validation boilerplate.
   - `Context.JSON` and `Context.XML` buffer payloads before writing status headers so marshal errors never leave partial responses.
   - Use `Context.Negotiate("text/html", "application/json")` for content negotiation and `.Fallback()` for exact-root fallback routes that yield to module routes.
   - `Registry.Version()` exposes a monotonic revision counter for route-cache invalidation.

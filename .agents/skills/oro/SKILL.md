@@ -25,7 +25,7 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
 ## 2. High-Performance & Production Patterns
 
 - **Pagination, Analytics Aggregation & Large-Column Projection**:
-  - **SQL-only pagination (`pageSize <= 100`)**: NEVER load unbounded tables with `.Get()` and slice in Go memory. Always paginate in SQL via `Count` + `Limit`/`Offset` (always cap `pageSize <= 100` on public and admin endpoints), `SimplePaginate(ctx, page, perPage)` (skips `COUNT(*)` via `LIMIT+1` probe), or `CursorPaginate(ctx, cursor, size)` (O(1) keyset pagination with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns).
+  - **SQL-only pagination (`pageSize <= 100`, everywhere)**: NEVER load unbounded tables with `.Get()` and slice in Go memory—this applies to HTTP list endpoints, `crud/orostore`, AND internal/contract RPC list helpers. Always filter (`oro.Field(...).ContainsFold(kw)`), count, and paginate in SQL via `Count` + `Limit`/`Offset` (always cap `pageSize <= 100`), `SimplePaginate(ctx, page, perPage)` (skips `COUNT(*)` via `LIMIT+1` probe), or `CursorPaginate(ctx, cursor, size)` (O(1) keyset pagination with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns).
   - **Exclude heavy blobs on lists**: Never select large `Text()`/JSON columns (prompts, instructions, markdown, release notes, raw bodies) in list queries — use `.Select(...)` to project only list columns, or mark them `.Hidden()` in `Define(...)` and fetch via `.SelectHidden(...)` only on detail/edit queries.
   - **SQL aggregates & bounded scheduled jobs**: Push dashboard/analytics counts and sums to SQL `COUNT`/`SUM`/`GROUP BY` (or stream minimal columns via `.Select(...).ChunkSeq(ctx, 1000)`). Scheduled jobs MUST filter due timestamps in SQL `WHERE` before `ChunkSeq` — never load all `"active"` rows into memory.
 - **Streaming (`iter.Seq2`, Go 1.23+ / 1.27+)**:
@@ -39,7 +39,10 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
   - Nested `TransactionContext` calls automatically use SQL `SAVEPOINT`s; runtime-isolated and fail-closed against cross-DB reuse.
 - **Field Encryption (`extensions/encrypted`)**:
   - Configure `encrypted.KeyRing` (supports multi-key rotation) + AES-256-GCM with `table:column` AAD via `ModelTransformExtension` so sensitive columns are encrypted transparently on write and decrypted on read.
-- **Scoping**: Soft-delete, tenant, and extension read scopes are applied once at `finalizeReadSpec` / `modelQuerySpec`; never duplicate scope predicates manually across call sites.
+- **Scoping & 3-Tier Soft-Delete Discipline**: Soft-delete, tenant, and extension read scopes are applied once at `finalizeReadSpec` / `modelQuerySpec`; never duplicate scope predicates manually across call sites.
+  - **Tier A (Subjects & Financial/Audit Core)**: Account subjects (e.g. `MemberUser`) embed `softdelete.SoftDeleteFields` (`WithDeleted()` / `OnlyDeleted()` / `Restore` / `ForceDelete`), anonymize unique identifiers (`username`/`email`/`phone`) on deletion so they can be re-registered, and are NEVER physically deleted once referenced by financial history; financial ledgers/orders/usage records are NEVER cascade-deleted — resolve historical subject names via `.WithDeleted()` (falling back gracefully to `"Deleted User #ID"`).
+  - **Tier B (Private Credentials & Social State)**: Sessions, OAuth bindings, API keys, likes/collects/follows are revoked or deleted on `EventAccountDeleted` to protect privacy and release unique constraints.
+  - **Tier C (Referenced Config/Plans/Channels)**: Refuse physical delete (`409 Conflict`) or disable/soft-delete while referenced by active records.
 
 ## 3. Verification Gate
 
