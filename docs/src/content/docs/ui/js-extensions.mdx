@@ -233,7 +233,7 @@ Aula checks `FrontendConfig.Public` before falling back to the module's embedded
 
 ### Common Pitfalls and Verification
 
-- **Never use `.text-body` in JS pages**: It compiles to `color: var(--background)` (invisible on page surfaces). Use `text-sm text-foreground` and `text-caption text-muted-foreground`.
+- **Typography & never use `.text-body` in JS pages**: `.text-body` compiles to `color: var(--background)` (invisible on surfaces). Use at least 14px (`var(--lumi-fs-body)` / `text-sm text-foreground` and `text-sm text-muted-foreground`) for all content and descriptions (reserve 12px `text-caption` strictly for badges/compact counts), and keep UI text at `font-normal` (no bold outside article content and KPI figures).
 - **Stay within Lumi's Tailwind safelist**: Only utilities compiled in `public-utilities.css` exist (`gap-{0..6,8,10,12}`, `p-{0..6,8,10,12}`, `rounded-panel`, `bg-subtle`, `bg-card`, `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`). Never use arbitrary brackets like `max-h-[60vh]` or fractional spacing like `px-3.5`.
 - **Do not combine `Base` with an external HTTP(S) `BaseURL`**: Aula rejects this at startup.
 - **Verify JS syntax and module contracts**:

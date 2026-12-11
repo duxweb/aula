@@ -233,7 +233,7 @@ Aula 会优先从 `FrontendConfig.Public` 读取，未命中时再回退到模�
 
 ### 常见陷阱与校验
 
-- **禁止在 JS 页面中使用 `.text-body`**：该类编译为 `color: var(--background)`（在明暗主题下均与背景同色不可见），请改用 `text-sm text-foreground` 与 `text-caption text-muted-foreground`。
+- **字号字重规范与禁止 `.text-body`**：`.text-body` 编译为 `color: var(--background)`（在明暗主题下均不可见）。所有正文与描述类文字最小统一使用 14px（`var(--lumi-fs-body)` / `text-sm text-foreground` 与 `text-sm text-muted-foreground`），12px（`text-caption`）仅限角标/徽章等微元信息；除文章正文与统计数据外，管理端 UI 禁止使用加粗文字。
 - **仅使用 Lumi 公开 Tailwind 白名单工具类**：仅 `public-utilities.css` 中的类可用（`gap-{0..6,8,10,12}`、`p-{0..6,8,10,12}`、`rounded-panel`、`bg-subtle`、`bg-card`、`{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`），禁止使用 `max-h-[60vh]` 等任意值或 `px-3.5` 等小数间距。
 - **不可同时配置 `Base` 与外部 HTTP(S) `BaseURL`**：Aula 会在启动阶段直接报错拦截。
 - **校验 JS 语法与模块契约**：
