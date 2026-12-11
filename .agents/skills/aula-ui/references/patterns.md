@@ -12,11 +12,12 @@ Reference recipes for `aula-ui`. Always validate final JSON files with `npx -y @
     "resource": "items",
     "activeRow": { "$bindState": "/list/row" },
     "columns": [
-      { "field": "id", "label": "ID", "width": 80, "sortable": true },
+      { "field": "id", "label": "#", "width": "72px", "sortable": true },
       { "field": "name", "label": { "$t": "items.name" }, "kind": "entity", "imageField": "cover", "imageFit": "cover", "imageRatio": "square", "descriptionField": "summary", "truncate": true },
       { "field": "owner_name", "label": { "$t": "items.owner" }, "kind": "entity", "avatar": true, "imageField": "owner_avatar", "descriptionField": "owner_sub" },
       { "field": "code", "label": { "$t": "items.code" }, "kind": "code", "copyable": true },
-      { "field": "status", "label": { "$t": "items.status" }, "kind": "badge", "valueMap": { "active": "Active" }, "toneMap": { "active": "success" } }
+      { "field": "status", "label": { "$t": "items.status" }, "kind": "badge", "valueMap": { "active": "Active" }, "toneMap": { "active": "success" } },
+      { "field": "created_at", "label": { "$t": "items.createdAt" }, "kind": "datetime", "width": "170px", "sortable": true }
     ]
   },
   "slots": {
@@ -74,7 +75,58 @@ Where `member-summary` is a `DescriptionList` (read-only current total/period/to
 - **Backend-schema driver config** → `SchemaFields` (`source: { resource, keyField, fieldsField, descriptionField, dependsOn }`, `match: { "$state": "/values/driver" }`, `value: { "$bindState": "/values/config" }`, `valueFormat: "object"`).
 - **NEVER** use raw JSON `CodeEditor` or `Textarea` for flat/parallel field settings.
 
-## 5. Unified Semantic Icon Mapping & Bundled Icons
+## 5. Standardized Detail Drawer (`Alert` + `StatStrip` + Grouped `DescriptionList`)
+
+Open read-only record details via `openDrawer` (`mode: "drawer"`, `size: "md"`). `DetailPage` automatically lifts `title` into `LumiDrawer`'s sticky header (same row as `×`) with an internally scrollable body — structure content top-to-bottom as **summary card strip + grouped row lists**:
+
+```json
+{
+  "root": "detailQuery",
+  "elements": {
+    "detailQuery": {
+      "type": "Query",
+      "props": { "resource": "orders", "operation": "one", "id": { "$state": "/drawer/id" }, "resultPath": "/detail" },
+      "children": ["detail"]
+    },
+    "detail": {
+      "type": "DetailPage",
+      "props": { "title": { "$t": "orders.detailTitle" }, "fields": [] },
+      "children": ["body"]
+    },
+    "body": {
+      "type": "Stack",
+      "props": { "direction": "vertical", "gap": "md" },
+      "children": ["errorAlert", "metrics", "basicHeading", "basicList"]
+    },
+    "errorAlert": {
+      "type": "Alert",
+      "visible": { "$state": "/detail/data/has_error", "eq": true },
+      "props": { "tone": "danger", "title": { "$t": "orders.error" }, "message": { "$state": "/detail/data/error_detail_text" } },
+      "children": []
+    },
+    "metrics": {
+      "type": "StatStrip",
+      "props": { "items": [{ "key": "status", "label": { "$t": "orders.status" }, "value": { "$state": "/detail/data/status_label" } }] },
+      "children": []
+    },
+    "basicHeading": { "type": "Heading", "props": { "text": { "$t": "orders.sectionBasic" }, "level": "h4" }, "children": [] },
+    "basicList": {
+      "type": "DescriptionList",
+      "props": {
+        "layout": "rows",
+        "bordered": true,
+        "items": [
+          { "label": { "$t": "orders.no" }, "value": { "$state": "/detail/data/order_no" } },
+          { "label": { "$t": "orders.note" }, "value": { "$state": "/detail/data/note" }, "span": "full" }
+        ]
+      },
+      "children": []
+    }
+  }
+}
+```
+
+## 6. Unified Semantic Icon Mapping & Bundled Icons
 
 | Action | Chinese / English | Icon Name |
 | :--- | :--- | :--- |
@@ -91,7 +143,7 @@ Where `member-summary` is a `DescriptionList` (read-only current total/period/to
 
 - **Verified bundled icon names** (never guess `-01` suffixes): `credit-card`, `shield`, `bell`, `users`, `cpu`, `git-branch`, `server-stack-01`, `message-01` (NOT `credit-card-01`, `shield-01`, `bell-01`, `users-01`, `cpu-charge`, `server-01`, `route`).
 
-## 6. Public Tailwind Safelist & JS Runtime Split
+## 7. Public Tailwind Safelist & JS Runtime Split
 
 - **Safelist (`public-utilities.css`)**: `{0,1,2,3,4,5,6,8,10,12}` spacing (`gap-*`, `p-*`), `flex`, `grid`, `grid-cols-{1..6}`, `border`, `border-{t,b,l,r}`, `rounded-panel`, `bg-background`, `bg-subtle`, `bg-card`, `text-sm`, `text-caption`, `text-foreground`, `text-muted-foreground`, and soft tints `{bg,border}-{brand,primary,muted,success,warning,danger,error,info}/{10,15,20,50}`.
 - **Forbidden utilities**: fractional spacing (`px-3.5`, `gap-1.5`), `divide-*`, `border-border/60`, arbitrary brackets (`max-h-[60vh]`), `.text-body` — use scoped CSS with `--lumi-*` variables instead.

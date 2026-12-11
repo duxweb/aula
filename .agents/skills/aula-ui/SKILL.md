@@ -29,9 +29,10 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 | Create/Edit ≤ 5 short fields | `openDrawer` (`mode: "modal"`) + `FormPage` |
 | Create/Edit > 5 fields or any textarea | `openDrawer` (`mode: "drawer"`, stable `id`) + `FormPage` |
 | Long-form content (articles, products) | Dedicated route (`Resource.Route`) + `FormPage` |
-| System / module settings | `SettingsPage` (`sections`, `layout: "rows"`, `showHeader: false`) wrapping `SettingsForm` (MUST set `id` for `GET/PUT /{resource}/{id}`) |
+| System / module settings | Author as a `settings/<module>.json` `SettingsForm` fragment (explicit `id` for `GET/PUT /{resource}/{id}`) hosted inside the unified **System Settings** page — **NEVER** create a standalone `pages/settings.json` `FormPage` + sidebar menu for single-form settings |
 | 2D permission / routing / toggle matrix | `ChoiceMatrix` (`rowsSource` × `columnsSource`, `slots.rowStatus`, `slots.rowActions` + `activeRow`) inside `FormPage` or `SettingsForm` |
-| Read-only record detail / KPI dashboard / AI | `DetailPage` (`DescriptionList`) / `DashboardPage` (`MetricCard`, `Chart`) / `AgentWorkspace` |
+| Read-only record detail (drawer) | `openDrawer` (`mode: "drawer"`, `size: "md"`) + `Query` (`operation: "one"`) → `DetailPage` (`fields: []`, auto-lifts title to sticky drawer header with `×` + scrollable body) composing **summary card strip + grouped row lists**: optional error/status `Alert` → KPI `StatStrip` (3–4 metrics) → grouped `Heading` (`h4`) + `DescriptionList` (`layout: "rows"`, `bordered: true`, `span: "full"` for long values). Format timestamps locally (`YYYY-MM-DD HH:mm:ss`), never raw UTC ISO or cramped multi-column field grids |
+| KPI dashboard / AI workspace | `DashboardPage` (`MetricCard`, `Chart`) / `AgentWorkspace` |
 
 ### B. Form Inputs & Action Drawers (Strict No-Downgrade Rules)
 
@@ -49,17 +50,23 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 
 ### C. List Table Column Scenarios
 
-- **Leading `id` column & default sort**: Place `id` as the **first column** of standard list tables. Default to **`id DESC`** for records/logs/orders/users, and **ascending** (`sort ASC, id ASC` or `id ASC`) for categories, menus, departments, dictionaries, and ordered lists.
+- **Leading `id` column (`#`) & default sort**: Ask the user whether an `id` column is needed when designing a new admin list page (unless already specified). Whenever a list includes an `id` column, ALWAYS place `id` as the **first column** with header label `"#"` (compact width e.g. `"72px"`, `"sortable": true`). Default to **`id DESC`** for records/logs/orders/users, and **ascending** (`sort ASC, id ASC` or `id ASC`) for categories, menus, departments, dictionaries, and ordered lists.
+- **Proactive sortable columns**: For naturally sortable fields—timestamps (`created_at`, `updated_at`, `paid_at`, `expires_at`), numeric amounts/prices/credits/tokens/durations, counts, `id`, and `sort` order—proactively set `"sortable": true` on the column AND honor the matching `?sort=<field>` / `?sort=-<field>` query parameter on the backend list endpoint.
 - **Relational columns**: NEVER display raw `*_id`. Preload relations on the backend (Oro `HasOne`/`BelongsTo` + `.With(...)` or batched lookup) and render `kind: "entity"` (`avatar: true`, `imageField`, `descriptionField` for people; `descriptionField` + optional `imageField`/`iconField`+`colorField` for entities). Unbound rows MUST return `""` (never `"-"`) so `LumiTable` renders `—` without a generated avatar.
 - **Media + text columns** (templates, products, articles): ALWAYS use `kind: "entity"` + `imageField` (+ `descriptionField`, `imageFit: "cover" | "contain"` defaulting to `"cover"` center-crop fill, `imageRatio: "square" | "landscape" | "portrait"`). Missing/broken images automatically render a uniform placeholder frame so every row aligns — NEVER hand-roll custom `<img>` cells or omit the media box.
 - **Copyable keys / tokens / order numbers**: Use `kind: "code"` with `copyable: true` (and optional `copyField` when displayed text is masked/shortened).
 - **Status / enums**: Use `kind: "badge"` with `valueMap` + `toneMap`.
+- **Paired / multi-metric columns** (e.g. input/output/cache tokens, duration + TTFT): Merge related metrics into one `kind: "metrics"` column (`metrics` array with `row: 1 | 2`, `icon`, `tone`, `colorValue`, `hideEmpty`, plus optional `metricPopover` for hover/click breakdown) instead of splitting into multiple sparse columns, and show the full itemized breakdown inside the detail drawer.
+- **Adaptive human-readable units (duration, byte size, large counts)**: NEVER display raw large milliseconds (`22496`), raw bytes (`5242880`), or raw large token limits. Auto-scale durations (`ms` → `s` → `m s` → `h m`, e.g. `320 ms`, `22.5s`, `2m 6s`), file/payload sizes (`B` → `KB` → `MB` → `GB`), and large capacities (`128K`, `1M`); omit fixed units like `(ms)` or `(KB)` from headers and keep the raw numeric field in the payload for sorting while displaying the right-aligned formatted `*_label`.
 
 ## 3. ListPage, Overlays & Form Chrome Rules
 
 - **`ListPage` built-ins**: Already renders `"All"` tab and keyword search — NEVER duplicate `"name": "all"` in `views` or `"widget": "search"` for `keyword` in `filterFields` (enforced by `aulatest`).
 - **`ListPage` summary**: Put KPI / `StatStrip` summaries inside `slots.summary` (never wrap `ListPage` inside `Page` with stats above the title).
-- **Header `slots.actions` buttons**: MUST combine a bundled `icon` + concise text (2 Chinese chars / 1–2 English words, e.g. `添加`/`plus`, `导出`/`download`, `导入`/`upload`, `同步`/`refresh-cw`). Keep verbose titles on the drawer/modal `title`.
+- **Unified Action / Toolbar / Footer Buttons**:
+  - **Concise labels + bundled icon**: Keep button text short and scannable (typically 2 Chinese chars / 1–2 English words, e.g. `添加`/`plus`, `获取`/`download`, `同步`/`refresh`, `导入`/`upload`, `导出`/`download`, `应用`, `保存`, `取消`); NEVER use verbose phrases like `同步官方价` or `解析并应用价格` (put detailed copy in drawer titles or field help).
+  - **Uniform button size**: All text action buttons in headers, section toolbars, and drawer/modal footers MUST use Lumi's uniform default `md` size (do not mix `sm` and `md` or shrink toolbar buttons); reserve `size="sm"` + `shape="square"` + `appearance="ghost"` strictly for icon-only table row actions.
+  - **Hierarchy via inverted primary button only**: Use `appearance="solid"` (inverted button) exclusively for the single primary action per bar/footer, and `appearance="outline"` uniformly for every sibling secondary button — NEVER mix `ghost`/`soft` text buttons alongside `outline`/`solid` buttons in the same toolbar or footer.
 - **Icon-only `rowActions`**: Bind `"activeRow": { "$bindState": "/list/row" }` on `ListPage` (enforced by `aulatest`). Pass `label` + bundled `icon` (never plain text buttons; never mix status badges into the `actions` column). See **`references/patterns.md`** for unified semantic icon mapping.
 - **Form controls inside overlays**: Always default `md` size and `100%` width — never `size="sm"`.
 - **Explicit `clearable: true`**: Lumi pickers default `clearable` to `false`; EVERY **optional** `Select`, `MultiSelect`, `AutoComplete`, `TreeSelect`, `Cascader`, `Date*Picker`, `IconPicker`, and `ColorPicker` MUST set `"clearable": true`.

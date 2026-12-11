@@ -77,6 +77,7 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
 - **Oro Models, Plaintext Keys & `kit.Crypt()`**:
   - Embed `oro.Model`, define schema in `Define(s *oro.SchemaBuilder)`, mark password hashes `.Hidden()`.
   - **NO unsolicited key encryption**: Except user login passwords (bcrypt/argon2), NEVER encrypt or one-way-hash API keys, channel secrets, or tokens unless explicitly requested — keep them plaintext in DB behind RBAC. When encryption/HMAC/JWT key derivation is explicitly needed, use `kit.Crypt()` (never custom `.key` files).
+- **Unified Module Settings (`kit.AddSettingsSection`)**: NEVER register standalone `kit.Pages()` routes or sidebar `kit.Menus()` for single-form module settings. Embed `all:settings` in `assets.go`, register `settings/<module>.json` into System Settings via `kit.AddSettingsSection(aula.SettingsSection{...})`, and expose `GET`/`PUT /{module}/settings/{id}`.
 - **Unified Schedules, Queues, Stats, Tools & Access Logs**:
   - Periodic jobs: `kit.AddScheduledTask(...)` (in `Register`) + `kit.UpsertScheduledJob(..., PreserveSchedule: true)` (in `Boot`). Async queues: `kit.AddQueueWorker(...)` + `kit.AddQueue(...)`. Do NOT register custom `kit.Host(...)` ticker loops.
   - Analytics: `kit.Stats()` with orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device`).
