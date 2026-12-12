@@ -2,7 +2,9 @@
 # Guest entry point of run-apple.sh. No host credentials or writable host mounts.
 set -euo pipefail
 [[ $UID != 0 && $(ls /sys/class/net) == lo && -x /check/server && -x /check/loadgen ]]
-[[ $(cat /sys/fs/cgroup/cpu.max) == "100000 100000" ]]
+read -r quota period < /sys/fs/cgroup/cpu.max
+[[ ${BENCH_CPUS:-1} =~ ^[1-9][0-9]*$ && $quota =~ ^[0-9]+$ && $period =~ ^[1-9][0-9]*$ ]]
+(( quota == ${BENCH_CPUS:-1} * period ))
 echo "Linux $(uname -r) $(uname -m), UID=$UID, CPU quota $(cat /sys/fs/cgroup/cpu.max)"
 mysqld --version
 cd /tmp
@@ -30,7 +32,7 @@ for i in {1..150}; do
 done
 "${sql[@]}" -e 'CREATE DATABASE lab'
 export BENCH_DSN='root@unix(/tmp/mysql.sock)/lab?parseTime=true&clientFoundRows=true'
-export BENCH_DRIVER=mysql BENCH_SEED=2000 BENCH_PORT=18100 GOMAXPROCS=1
+export BENCH_DRIVER=mysql BENCH_SEED=2000 BENCH_PORT=18100 GOMAXPROCS=${BENCH_CPUS:-1}
 url=http://127.0.0.1:$BENCH_PORT
 /check/server >/dev/null &
 server=$!

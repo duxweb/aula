@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/duxweb/runa/auth"
 	"github.com/duxweb/runa/core"
@@ -50,7 +49,7 @@ func (kit *Kit) WithReportActor(ctx context.Context, id uint64) (context.Context
 
 // ReportActor resolves the authenticated administrator in an HTTP or tool context.
 func (kit *Kit) ReportActor(ctx context.Context) (ReportActor, error) {
-	info, err := kit.reportIdentity(ctx)
+	info, err := kit.adminIdentity(ctx)
 	if err != nil {
 		return ReportActor{}, err
 	}
@@ -63,50 +62,12 @@ func (kit *Kit) ReportActor(ctx context.Context) (ReportActor, error) {
 
 // ReportAllowed checks a dataset or report permission in the current administrator context.
 func (kit *Kit) ReportAllowed(ctx context.Context, permission string) bool {
-	info, err := kit.reportIdentity(ctx)
-	if err != nil {
-		return false
-	}
-	if permission == "" {
-		return true
-	}
-	if caller, ok := CallerFrom(ctx); ok && caller.Kind == CallerAdmin && caller.Permissions != nil {
-		// The tool caller may have been granted fewer permissions than the backing administrator.
-		limited := &auth.Info{Data: core.Map{"id": info.Data["id"], "permissions": caller.Permissions}}
-		if auth.DefaultPermissionChecker().Check(ctx, limited, permission) != nil {
-			return false
-		}
-	}
-	return kit.Auth().Checker().Check(ctx, info, permission) == nil
-}
-
-func (kit *Kit) reportIdentity(ctx context.Context) (*auth.Info, error) {
-	info := auth.InfoFromContext(ctx)
-	if caller, ok := CallerFrom(ctx); ok {
-		id, _ := strconv.ParseUint(caller.UID, 10, 64)
-		if caller.Kind != CallerAdmin || id == 0 {
-			return nil, reportAuthenticationRequired()
-		}
-		if info == nil {
-			authorized, err := kit.WithReportActor(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			info = auth.InfoFromContext(authorized)
-		}
-		if core.Cast[uint64](info.Data["id"]) != id {
-			return nil, reportAuthenticationRequired()
-		}
-	}
-	if info == nil || core.Cast[uint64](info.Data["id"]) == 0 {
-		return nil, reportAuthenticationRequired()
-	}
-	return info, nil
+	return kit.AdminAllowed(ctx, permission)
 }
 
 // ReportContext supplies the real administrator identity to downstream DataScope and event handlers.
 func (kit *Kit) ReportContext(ctx context.Context) (context.Context, error) {
-	info, err := kit.reportIdentity(ctx)
+	info, err := kit.adminIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}

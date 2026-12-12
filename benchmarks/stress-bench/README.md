@@ -148,6 +148,8 @@ Record the connection limit, sample interval, host load and initial and final ro
 
 ### Apple silicon
 
-Start the [Apple container service](https://github.com/apple/container) and run `./run-apple.sh` on the Mac. Go and Python 3 are required. The first run pulls a pinned Linux ARM64 MySQL 8.4.13 image. The non-root guest receives a one-CPU quota, 1,152 MiB of memory, a read-only mount with two test binaries and the guest script, and only loopback networking. MySQL uses a temporary Unix socket and accepts no network connections. No application settings or database credentials are needed.
+Start the [Apple container service](https://github.com/apple/container) and run `./run-apple.sh` on the Mac. Go and Python 3 are required. The first run pulls a pinned Linux ARM64 MySQL 8.4.13 image. The non-root guest defaults to one CPU and receives 1,152 MiB of memory, a read-only mount with two test binaries and the guest script, and only loopback networking. MySQL uses a temporary Unix socket and accepts no network connections. No application settings or database credentials are needed.
+
+Set `BENCH_CPUS=4 ./run-apple.sh` to give the guest four CPUs. The guest checks its CPU quota and applies the same limit to each Go process. The report records the CPU and connection limits. For comparisons, change one setting at a time.
 
 The test uses two database connections, 128 clients, a five-second ramp and a one-minute mixed load. Set `SOAK_DURATION=60m` for a longer run or adjust `BENCH_MAX_OPEN_CONNS` explicitly. Each run creates a unique subdirectory of `BENCH_RESULTS` (default `results`) with the guest log and a JSON report. The test compares successful creates with independent SQL counts, unique codes and dashboard totals, and checks that the pool drains. The temporary database is discarded when the guest exits. This workload measures contention under a resource limit. Run the separate fresh-connection ladder for listener capacity.

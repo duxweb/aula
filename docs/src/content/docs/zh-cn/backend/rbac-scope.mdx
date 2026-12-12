@@ -36,6 +36,10 @@ func exportOrders(kit *aula.Kit) route.Handler {
 }
 ```
 
+### 校验委托操作
+
+管理员工具或服务接收 Go 的 `context.Context` 时，可用 `kit.AdminAllowed(ctx, "shop.order.edit")` 校验具体操作。调用者必须和管理员身份一致。管理员权限和工具获得的委托范围都要允许该操作。例如，同一个工具支持创建和编辑订单时，修改已有订单前还要校验编辑权限。路由权限和数据行范围仍需分别校验。
+
 ### 页面与菜单权限继承
 
 通过 `kit.Pages().Add(...)` 注册的页面路由，若其 `Name` 与某条管理端 API 路由名完全一致（例如 `shop.order.list`），前端 manifest 会自动复用该 API 权限进行显隐过滤；若页面没有对应的同名 API，可显式设置 `PageRoute.Permission`。当某菜单目录下所有子项均被权限过滤后，该目录会自动隐藏。

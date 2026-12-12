@@ -36,6 +36,10 @@ func exportOrders(kit *aula.Kit) route.Handler {
 }
 ```
 
+### Checking a delegated action
+
+Use `kit.AdminAllowed(ctx, "shop.order.edit")` when an administrator tool or a service takes a Go `context.Context`. The caller must match the administrator. Both the administrator's permissions and any narrower tool grant must allow the action. A tool that creates and edits orders must check the edit permission before updating an existing order. Keep the route permission and row-level scope checks in place.
+
 ### Menu & Page Inheritance
 
 Pages registered with `kit.Pages().Add(...)` automatically inherit the permission of any admin API route sharing the same `Name` (for example, page `shop.order.list` is hidden unless the administrator holds `shop.order.list`). If a page has no matching API route, set `PageRoute.Permission` explicitly. When all child items of a menu directory are filtered out, the parent directory hides automatically.

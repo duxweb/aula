@@ -67,6 +67,7 @@ aula.OpenAPIConfig() / aula.APIOpenAPIConfig()
 
 // Runa Infrastructure, Queues, Schedules & AI
 kit.Auth() *auth.Registry
+kit.AdminAllowed(ctx, permission) bool // checks the actor and any delegated tool scope
 kit.Storage() *storage.Registry     // kit.Storage().Of("public")
 kit.Cache() *cache.Registry         // kit.Cache().Of[T]("default")
 kit.Locker() lock.Locker

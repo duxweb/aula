@@ -14,7 +14,6 @@ import (
 
 	wire "github.com/duxweb/aula/plugin"
 	"github.com/duxweb/runa/auth"
-	"github.com/duxweb/runa/core"
 )
 
 // Only live host dispatches can authorize a callback. A handle belongs to one
@@ -134,13 +133,7 @@ func (process *pluginProcess) callbackContext(ctx context.Context, req wire.Requ
 }
 
 func checkPluginPermission(ctx context.Context, kit *Kit, permission string) error {
-	if caller, ok := CallerFrom(ctx); ok && caller.Permissions != nil {
-		limited := &auth.Info{Data: core.Map{"permissions": caller.Permissions}}
-		if err := auth.DefaultPermissionChecker().Check(ctx, limited, permission); err != nil {
-			return err
-		}
-	}
-	return kit.Auth().Checker().Check(ctx, auth.InfoFromContext(ctx), permission)
+	return kit.checkScopedPermission(ctx, auth.InfoFromContext(ctx), permission)
 }
 
 // Authenticated HTTP handlers can also initiate event/tool RPC callbacks. Keep

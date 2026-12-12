@@ -29,12 +29,8 @@ type Caller struct {
 
 func (c Caller) clone() Caller {
 	out := c
-	if len(c.Permissions) > 0 {
-		out.Permissions = slices.Clone(c.Permissions)
-	}
-	if len(c.Extra) > 0 {
-		out.Extra = maps.Clone(c.Extra)
-	}
+	out.Permissions = slices.Clone(c.Permissions)
+	out.Extra = maps.Clone(c.Extra)
 	return out
 }
 

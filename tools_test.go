@@ -39,6 +39,30 @@ func TestCallerContextIsIsolatedAndReadable(t *testing.T) {
 	}
 }
 
+func TestCallerContextIsolatesInitiallyEmptyCollections(t *testing.T) {
+	caller := aula.Caller{Permissions: make([]string, 0, 1), Extra: map[string]any{}}
+	ctx := aula.WithCaller(t.Context(), caller)
+	caller.Extra["dept"] = 7
+	first, ok := aula.CallerFrom(ctx)
+	if !ok || first.Extra == nil || first.Permissions == nil || len(first.Extra) != 0 {
+		t.Fatalf("expected isolated, non-nil empty collections, got %#v", first)
+	}
+	first.Extra["dept"] = 8
+	first.Permissions = append(first.Permissions, "orders.edit")
+	second, _ := aula.CallerFrom(ctx)
+	if len(second.Extra) != 0 || len(second.Permissions) != 0 {
+		t.Fatalf("context was modified through a returned caller: %#v", second)
+	}
+	caller.Permissions = append(caller.Permissions, "orders.read")
+	if first.Permissions[0] != "orders.edit" {
+		t.Fatal("caller permission slices share backing storage")
+	}
+	empty, _ := aula.CallerFrom(aula.WithCaller(t.Context(), aula.Caller{}))
+	if empty.Permissions != nil || empty.Extra != nil {
+		t.Fatal("absent permissions and metadata must remain nil")
+	}
+}
+
 func TestRegisterToolAndToolMetaAudience(t *testing.T) {
 	app := aula.New()
 	kit := app.Kit()
