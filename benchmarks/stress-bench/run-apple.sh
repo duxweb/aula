@@ -60,7 +60,7 @@ print(stats["total_attempts"], "attempts,", stats["total_err"], "errors")
 if int(sys.argv[2]) or stats["total_err"] or stats["sample_errors"] or not stats["total_req"]:
     sys.exit("Workload failed. Inspect the saved diagnostics.")
 samples = stats["soak_samples"] + [stats["cooldown"]]
-if not stats["soak_samples"] or stats["cooldown"]["db_in_use"] or any(s["db_open"] > int(sys.argv[3]) for s in samples):
+if not stats["soak_samples"] or stats["cooldown"]["db_in_use"] or stats["cooldown"]["db_queue_waiting"] or any(s["db_open"] > int(sys.argv[3]) for s in samples):
     sys.exit("Database pool or sampling check failed")
 posts = next(r["requests"] for r in stats["endpoints"] if r["endpoint"] == "POST /api/admin/items")
 rows = list(map(int, log.split("\nROWS ", 1)[1].splitlines()[0].split()))

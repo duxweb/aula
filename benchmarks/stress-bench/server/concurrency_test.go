@@ -4,15 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/duxweb/aula"
@@ -259,4 +262,48 @@ func TestDatabasePoolLimit(t *testing.T) {
 	if got := pool.Stats().MaxOpenConnections; got != 1 {
 		t.Fatalf("unexpected connection limit %d", got)
 	}
+}
+
+func TestDatabaseQueueOrderAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := newDBQueue(1)
+		if !q.slots.TryAcquire(1) {
+			t.Fatal("could not occupy the test slot")
+		}
+		canceled, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var order []int
+		errQuery := errors.New("query failed")
+		for i := range 4 {
+			ctx := context.Background()
+			if i == 1 {
+				ctx = canceled
+			}
+			go func() {
+				_, err := withDBSlot(ctx, q, func(context.Context) (int, error) {
+					order = append(order, i)
+					if i == 2 {
+						return 0, errQuery
+					}
+					return i, nil
+				})
+				want := []error{nil, context.Canceled, errQuery, nil}
+				if !errors.Is(err, want[i]) {
+					t.Errorf("request %d returned %v", i, err)
+				}
+			}()
+			synctest.Wait()
+		}
+		cancel()
+		synctest.Wait()
+		if q.waiting.Load() != 3 || q.waitCount.Load() != 4 {
+			t.Fatal("canceled waiter did not leave the queue")
+		}
+		q.slots.Release(1)
+		synctest.Wait()
+		if !slices.Equal(order, []int{0, 2, 3}) || q.waiting.Load() != 0 || !q.slots.TryAcquire(1) {
+			t.Fatalf("queue reordered or leaked requests: %v", order)
+		}
+		q.slots.Release(1)
+	})
 }

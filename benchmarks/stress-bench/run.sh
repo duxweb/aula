@@ -114,13 +114,13 @@ def parse_oha(path):
 
 burst_errors = 0
 print("\n### Phase 1: Concurrency Ladder — Authenticated DB Paginated Read (`GET /api/admin/items`)")
-print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Non-2xx | Transport Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |")
+print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Non-2xx | Transport Errors | Goroutines | HeapInuse (MB) | DB Open / Pool Waits / Queue Waits |")
 print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
 for c in (16, 64, 128, 256, 512, 1024):
     rps, p50, p95, p99, http_errors, transport_errors = parse_oha(os.path.join(res, f"ladder_items_c{c}.json"))
     m = json.load(open(os.path.join(res, f"ladder_items_c{c}_metrics.json")))
     burst_errors += http_errors + transport_errors
-    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {http_errors} | {transport_errors} | {int(m['goroutines'])} | {m['heap_inuse_mb']:.1f} | {int(m['db_open'])} / {int(m['db_wait_count'])} |")
+    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {http_errors} | {transport_errors} | {int(m['goroutines'])} | {m['heap_inuse_mb']:.1f} | {int(m['db_open'])} / {int(m['db_wait_count'])} / {int(m['db_queue_wait_count'])} |")
 
 print("\n### Phase 1b: Concurrency Ladder — Authenticated Cached Dashboard (`GET /api/admin/dashboard`)")
 print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Non-2xx | Transport Errors |")
@@ -132,13 +132,13 @@ for c in (16, 64, 128, 256, 512, 1024):
 
 print("\n### Phase 3: Soak Samples")
 soak = json.load(open(os.path.join(res, "soak.json")))
-print("| Elapsed (s) | Goroutines | HeapInuse (MB) | RSS (MB) | DB Open | DB InUse |")
-print("| ---: | ---: | ---: | ---: | ---: | ---: |")
+print("| Elapsed (s) | Goroutines | HeapInuse (MB) | RSS (MB) | DB Open | DB InUse | Queued |")
+print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 for s in soak.get("soak_samples", []):
-    print(f"| {s['elapsed_sec']} | {s['goroutines']} | {s['heap_inuse_mb']:.2f} | {s['rss_mb']:.2f} | {s['db_open']} | {s['db_in_use']} |")
+    print(f"| {s['elapsed_sec']} | {s['goroutines']} | {s['heap_inuse_mb']:.2f} | {s['rss_mb']:.2f} | {s['db_open']} | {s['db_in_use']} | {s['db_queue_waiting']} |")
 cd = soak.get("cooldown")
 if cd:
-    print(f"| +{cd['elapsed_sec']} (cooldown+GC) | {cd['goroutines']} | {cd['heap_inuse_mb']:.2f} | {cd['rss_mb']:.2f} | {cd['db_open']} | {cd['db_in_use']} |")
+    print(f"| +{cd['elapsed_sec']} (cooldown+GC) | {cd['goroutines']} | {cd['heap_inuse_mb']:.2f} | {cd['rss_mb']:.2f} | {cd['db_open']} | {cd['db_in_use']} | {cd['db_queue_waiting']} |")
 
 checks = ["mixed_c128", "mixed_c256", "soak"]
 if os.environ.get("RAMP_WORKERS"):
@@ -152,6 +152,6 @@ if burst_errors:
     print(f"Warning: {burst_errors} burst errors across the connection ladder", file=sys.stderr)
     if os.environ.get("STRICT_BURST") != "0":
         raise SystemExit("Connection burst gate failed")
-if not cd or cd["db_in_use"]:
-    raise SystemExit("Missing cooldown sample or connections still in use")
+if not cd or cd["db_in_use"] or cd["db_queue_waiting"]:
+    raise SystemExit("Missing cooldown sample or database work still pending")
 PY

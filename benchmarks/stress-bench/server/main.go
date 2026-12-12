@@ -61,12 +61,13 @@ type createItemReq struct {
 }
 
 type stressModule struct {
-	db     *oro.DB
-	sqlDB  *sql.DB
-	driver string
-	cache  *aula.Cache[string, dashboardSummary]
-	seq    atomic.Uint64
-	perms  map[string]bool
+	db      *oro.DB
+	sqlDB   *sql.DB
+	queries *dbQueue
+	driver  string
+	cache   *aula.Cache[string, dashboardSummary]
+	seq     atomic.Uint64
+	perms   map[string]bool
 }
 
 func (*stressModule) Name() string { return "stress" }
@@ -104,17 +105,20 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		runtime.ReadMemStats(&ms)
 		dbStats := m.sqlDB.Stats()
 		return c.JSON(map[string]any{
-			"goroutines":    runtime.NumGoroutine(),
-			"heap_alloc_mb": float64(ms.HeapAlloc) / (1024 * 1024),
-			"heap_inuse_mb": float64(ms.HeapInuse) / (1024 * 1024),
-			"sys_mb":        float64(ms.Sys) / (1024 * 1024),
-			"num_gc":        ms.NumGC,
-			"gc_pause_ms":   float64(ms.PauseTotalNs) / 1e6,
-			"db_open":       dbStats.OpenConnections,
-			"db_in_use":     dbStats.InUse,
-			"db_idle":       dbStats.Idle,
-			"db_wait_count": dbStats.WaitCount,
-			"db_wait_ms":    float64(dbStats.WaitDuration.Microseconds()) / 1000.0,
+			"goroutines":          runtime.NumGoroutine(),
+			"heap_alloc_mb":       float64(ms.HeapAlloc) / (1024 * 1024),
+			"heap_inuse_mb":       float64(ms.HeapInuse) / (1024 * 1024),
+			"sys_mb":              float64(ms.Sys) / (1024 * 1024),
+			"num_gc":              ms.NumGC,
+			"gc_pause_ms":         float64(ms.PauseTotalNs) / 1e6,
+			"db_open":             dbStats.OpenConnections,
+			"db_in_use":           dbStats.InUse,
+			"db_idle":             dbStats.Idle,
+			"db_wait_count":       dbStats.WaitCount,
+			"db_wait_ms":          float64(dbStats.WaitDuration.Microseconds()) / 1000.0,
+			"db_queue_waiting":    m.queries.waiting.Load(),
+			"db_queue_wait_count": m.queries.waitCount.Load(),
+			"db_queue_wait_ms":    float64(m.queries.waitNanos.Load()) / 1e6,
 		})
 	})
 
@@ -126,10 +130,11 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		}
 		summary, err := m.cache.GetOrLoad(c.Request().Context(), dashboardKey, func(ctx context.Context) (dashboardSummary, error) {
 			// Read both counts from one snapshot while inserts are running.
-			summary, err := m.db.Table("stress_items").Select(
+			query := m.db.Table("stress_items").Select(
 				oro.Raw("COUNT(*) AS total_items"),
 				oro.Raw("COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_items"),
-			).MapTo[dashboardSummary]().First(ctx)
+			).MapTo[dashboardSummary]()
+			summary, err := withDBSlot(ctx, m.queries, query.First)
 			if err != nil {
 				return dashboardSummary{}, err
 			}
@@ -163,7 +168,9 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		if status != "" {
 			query = query.Where("Status", status)
 		}
-		result, err := query.OrderByDesc("ID").Paginate(pageSize).Page(r.Context(), page)
+		result, err := withDBSlot(r.Context(), m.queries, func(ctx context.Context) (*oro.Page[*StressItem], error) {
+			return query.OrderByDesc("ID").Paginate(pageSize).Page(ctx, page)
+		})
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
 		}
@@ -195,7 +202,9 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 			Price:     req.Price,
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		created, err := m.db.Use[StressItem]().Create(r.Context(), item)
+		created, err := withDBSlot(r.Context(), m.queries, func(ctx context.Context) (*StressItem, error) {
+			return m.db.Use[StressItem]().Create(ctx, item)
+		})
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
 		}
@@ -218,8 +227,8 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		if req.Price < 0 {
 			return c.Status(http.StatusUnprocessableEntity).JSON(map[string]string{"error": "invalid price"})
 		}
-		affected, err := m.db.Use[StressItem]().Where("ID", id).Update(c.Request().Context(), oro.Map{
-			"Price": req.Price,
+		affected, err := withDBSlot(c.Request().Context(), m.queries, func(ctx context.Context) (int64, error) {
+			return m.db.Use[StressItem]().Where("ID", id).Update(ctx, oro.Map{"Price": req.Price})
 		})
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
@@ -318,10 +327,11 @@ func seedItems(ctx context.Context, db *oro.DB, count int) error {
 
 func newStressModule(db *oro.DB, sqlDB *sql.DB, driver string) *stressModule {
 	return &stressModule{
-		db:     db,
-		sqlDB:  sqlDB,
-		driver: driver,
-		cache:  aula.NewCache[string, dashboardSummary](64, 5*time.Second),
+		db:      db,
+		sqlDB:   sqlDB,
+		queries: newDBQueue(sqlDB.Stats().MaxOpenConnections),
+		driver:  driver,
+		cache:   aula.NewCache[string, dashboardSummary](64, 5*time.Second),
 		perms: map[string]bool{
 			"stress.dashboard.view": true,
 			"stress.items.list":     true,

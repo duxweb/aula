@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,13 +42,16 @@ func TestLatencyHistogram(t *testing.T) {
 }
 
 func TestMetricsRejectMissingMeasurements(t *testing.T) {
-	const full = `{"goroutines":8,"heap_inuse_mb":1.25,"db_open":2,"db_in_use":0,"db_wait_count":5}`
+	const full = `{"goroutines":8,"heap_inuse_mb":1.25,"db_open":2,"db_in_use":0,"db_wait_count":5,"db_queue_waiting":0,"db_queue_wait_count":6,"db_queue_wait_ms":12.5}`
 	for _, tc := range []struct {
 		status int
 		body   string
 		valid  bool
 	}{
 		{200, full, true},
+		{200, strings.Replace(full, `"db_queue_waiting":0`, `"db_queue_waiting":7`, 1), false},
+		{200, strings.Replace(full, `"db_queue_wait_ms":12.5`, `"db_queue_wait_ms":-1`, 1), false},
+		{200, strings.Replace(full, `"db_queue_wait_count":6`, `"db_queue_wait_count":null`, 1), false},
 		{200, `{"goroutines":8,"heap_inuse_mb":1.25,"db_open":2,"db_in_use":3,"db_wait_count":5}`, false}, {200, `{"db_in_use":0}`, false}, {200, `null`, false}, {200, "truncated", false}, {503, full, false},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +66,7 @@ func TestMetricsRejectMissingMeasurements(t *testing.T) {
 		if (err == nil) != tc.valid {
 			t.Fatalf("status %d, body %q: %v", tc.status, tc.body, err)
 		}
-		if tc.valid && (sample.DBInUse != 0 || sample.DBWaitCount != 5 || sample.ElapsedSec != 15) {
+		if tc.valid && (sample.DBInUse != 0 || sample.DBWaitCount != 5 || sample.ElapsedSec != 15 || sample.QueueWaiting != 0 || sample.QueueWaitCount != 6 || sample.QueueWaitMs != 12.5) {
 			t.Fatalf("unexpected metrics: %+v", sample)
 		}
 	}

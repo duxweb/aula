@@ -132,6 +132,10 @@ SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
 
 ## Release runs
 
+The benchmark server admits database operations in arrival order up to the configured pool limit. A page holds one permit across its count and row queries. Dashboard cache hits, authentication and request validation do not occupy permits. Client latency includes all waiting. This keeps the original SQL workload and the ten-second client deadline while avoiding repeated competition for a randomly assigned database connection.
+
+Read `db_queue_waiting`, `db_queue_wait_count` and `db_queue_wait_ms` alongside the driver's `db_wait_count`. They report pending operations, cumulative waits and total time spent waiting before the driver. A zero driver wait count alone does not mean that there is spare capacity. Both the queue and the connection pool must drain at cooldown.
+
 Set `BENCH_MAX_OPEN_CONNS` to a positive integer to cap the server pool. It defaults to 8 for SQLite and 64 for MySQL. For a laptop, start with 1 or 2 and set `GOMAXPROCS` for Go processes. The pool limits simultaneous database operations, not the number of HTTP clients or total machine CPU usage. Use at least 1,000 seed rows for the update workload.
 
 Use an isolated server and a new results directory. Set BENCH_RESULTS to retain each run. MySQL must be supplied via BENCH_DSN and may contain benchmark rows afterwards. The runner never creates or drops a MySQL database. The default SQLite directory is temporary.

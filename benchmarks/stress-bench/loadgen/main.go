@@ -120,13 +120,16 @@ type summaryRow struct {
 }
 
 type soakSample struct {
-	ElapsedSec  int     `json:"elapsed_sec"`
-	Goroutines  int     `json:"goroutines"`
-	HeapInuseMB float64 `json:"heap_inuse_mb"`
-	RSSMB       float64 `json:"rss_mb"`
-	DBOpen      int     `json:"db_open"`
-	DBInUse     int     `json:"db_in_use"`
-	DBWaitCount int64   `json:"db_wait_count"`
+	ElapsedSec     int     `json:"elapsed_sec"`
+	Goroutines     int     `json:"goroutines"`
+	HeapInuseMB    float64 `json:"heap_inuse_mb"`
+	RSSMB          float64 `json:"rss_mb"`
+	DBOpen         int     `json:"db_open"`
+	DBInUse        int     `json:"db_in_use"`
+	DBWaitCount    int64   `json:"db_wait_count"`
+	QueueWaiting   int64   `json:"db_queue_waiting"`
+	QueueWaitCount int64   `json:"db_queue_wait_count"`
+	QueueWaitMs    float64 `json:"db_queue_wait_ms"`
 }
 
 func readRSSMB(pid int) float64 {
@@ -170,11 +173,14 @@ func fetchMetrics(client *http.Client, baseURL string, pid, elapsed int, gc bool
 		return nil, fmt.Errorf("metrics returned HTTP %d", resp.StatusCode)
 	}
 	var metrics struct {
-		Goroutines *int     `json:"goroutines"`
-		Heap       *float64 `json:"heap_inuse_mb"`
-		Open       *int     `json:"db_open"`
-		InUse      *int     `json:"db_in_use"`
-		Wait       *int64   `json:"db_wait_count"`
+		Goroutines     *int     `json:"goroutines"`
+		Heap           *float64 `json:"heap_inuse_mb"`
+		Open           *int     `json:"db_open"`
+		InUse          *int     `json:"db_in_use"`
+		Wait           *int64   `json:"db_wait_count"`
+		QueueWaiting   *int64   `json:"db_queue_waiting"`
+		QueueWaitCount *int64   `json:"db_queue_wait_count"`
+		QueueWaitMs    *float64 `json:"db_queue_wait_ms"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&metrics); err != nil {
 		return nil, err
@@ -185,6 +191,12 @@ func fetchMetrics(client *http.Client, baseURL string, pid, elapsed int, gc bool
 	if *metrics.Goroutines < 1 || *metrics.Heap < 0 || *metrics.InUse < 0 || *metrics.InUse > *metrics.Open || *metrics.Wait < 0 {
 		return nil, fmt.Errorf("inconsistent server metrics")
 	}
+	if metrics.QueueWaiting == nil || metrics.QueueWaitCount == nil || metrics.QueueWaitMs == nil {
+		return nil, fmt.Errorf("incomplete database queue metrics")
+	}
+	if *metrics.QueueWaiting < 0 || *metrics.QueueWaitCount < *metrics.QueueWaiting || *metrics.QueueWaitMs < 0 {
+		return nil, fmt.Errorf("inconsistent database queue metrics")
+	}
 	rss := readRSSMB(pid)
 	if pid > 0 && rss <= 0 {
 		return nil, fmt.Errorf("missing RSS for server PID %d", pid)
@@ -193,6 +205,7 @@ func fetchMetrics(client *http.Client, baseURL string, pid, elapsed int, gc bool
 		ElapsedSec: elapsed, Goroutines: *metrics.Goroutines,
 		HeapInuseMB: round2(*metrics.Heap), RSSMB: round2(rss),
 		DBOpen: *metrics.Open, DBInUse: *metrics.InUse, DBWaitCount: *metrics.Wait,
+		QueueWaiting: *metrics.QueueWaiting, QueueWaitCount: *metrics.QueueWaitCount, QueueWaitMs: *metrics.QueueWaitMs,
 	}, nil
 }
 
@@ -396,10 +409,10 @@ func main() {
 			r.Endpoint, r.RPS, r.P50Ms, r.P95Ms, r.P99Ms, r.Errors)
 	}
 	if cooldown != nil {
-		fmt.Printf("Cooldown (+5s GC): goroutines=%d heap_inuse=%.2fMB rss=%.2fMB db_open=%d db_in_use=%d\n",
-			cooldown.Goroutines, cooldown.HeapInuseMB, cooldown.RSSMB, cooldown.DBOpen, cooldown.DBInUse)
+		fmt.Printf("Cooldown (+5s GC): goroutines=%d heap_inuse=%.2fMB rss=%.2fMB db_open=%d db_in_use=%d db_queued=%d\n",
+			cooldown.Goroutines, cooldown.HeapInuseMB, cooldown.RSSMB, cooldown.DBOpen, cooldown.DBInUse, cooldown.QueueWaiting)
 	}
-	if totalReq == 0 || totalErr != 0 || sampleErrors != 0 || (cooldown != nil && cooldown.DBInUse != 0) {
+	if totalReq == 0 || totalErr != 0 || sampleErrors != 0 || (cooldown != nil && (cooldown.DBInUse != 0 || cooldown.QueueWaiting != 0)) {
 		log.Fatal("load check failed: inspect requests, sample errors and database cooldown")
 	}
 }

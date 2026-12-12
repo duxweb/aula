@@ -10,6 +10,7 @@ require (
 	github.com/duxweb/runa/route v0.1.8
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/mattn/go-sqlite3 v1.14.34
+	golang.org/x/sync v0.24.0
 )
 
 require (
@@ -60,7 +61,6 @@ require (
 	github.com/urfave/cli/v3 v3.10.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
