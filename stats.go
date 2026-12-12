@@ -63,7 +63,6 @@ type StatQuery struct {
 	Metric      string
 	Dim         string
 	DimValue    string
-	DimValues   []string
 	Granularity string
 	From        string
 	To          string
@@ -372,6 +371,16 @@ func (k statKey) point() StatPoint {
 
 // Query returns persisted points merged with any unflushed in-memory deltas matching query.
 func (s *Stats) Query(ctx context.Context, query StatQuery) ([]StatPoint, error) {
+	return s.QueryDimensions(ctx, query, nil)
+}
+
+type statDimensionReader interface {
+	QueryStatDimensions(context.Context, StatQuery, []string) ([]StatPoint, error)
+}
+
+// QueryDimensions restricts results to the supplied dimension values before
+// applying Limit. An empty list leaves the dimension unrestricted.
+func (s *Stats) QueryDimensions(ctx context.Context, query StatQuery, values []string) ([]StatPoint, error) {
 	if s == nil || s.gate == nil {
 		return nil, nil
 	}
@@ -383,8 +392,8 @@ func (s *Stats) Query(ctx context.Context, query StatQuery) ([]StatPoint, error)
 		return nil, err
 	}
 	defer s.gate.Release(1)
-	allowed := make(map[string]bool, len(query.DimValues))
-	for _, v := range query.DimValues {
+	allowed := make(map[string]bool, len(values))
+	for _, v := range values {
 		allowed[v] = true
 	}
 	s.mu.Lock()
@@ -409,10 +418,17 @@ func (s *Stats) Query(ctx context.Context, query StatQuery) ([]StatPoint, error)
 	if store != nil {
 		read := query
 		keys, canLookup := store.(statKeyReader)
-		if !canLookup && (len(pending) > 0 || len(allowed) > 0) {
+		dimensions, canFilter := store.(statDimensionReader)
+		if (!canLookup && len(pending) > 0) || (!canFilter && len(allowed) > 0) {
 			read.Limit = 0
 		}
-		stored, err := store.QueryStats(ctx, read)
+		var stored []StatPoint
+		var err error
+		if canFilter && len(allowed) > 0 {
+			stored, err = dimensions.QueryStatDimensions(ctx, read, values)
+		} else {
+			stored, err = store.QueryStats(ctx, read)
+		}
 		if err != nil {
 			return nil, err
 		}

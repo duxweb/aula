@@ -276,3 +276,29 @@ func TestStatsQueryDuringFlush(t *testing.T) {
 		})
 	}
 }
+
+// StatQuery has been usable as a map key since before batch filtering.
+var _ map[aula.StatQuery]struct{}
+
+type limitedStatsStore struct{ *memoryStatsStore }
+
+func (s limitedStatsStore) QueryStats(_ context.Context, q aula.StatQuery) ([]aula.StatPoint, error) {
+	rows := []aula.StatPoint{{DimValue: "a", PV: 5}, {DimValue: "b", PV: 2}}
+	if q.Limit > 0 && q.Limit < len(rows) {
+		rows = rows[:q.Limit]
+	}
+	return rows, nil
+}
+
+func (s limitedStatsStore) QueryStatKeys(context.Context, []aula.StatPoint) ([]aula.StatPoint, error) {
+	return nil, nil
+}
+
+func TestStatsDimensionsBeforeLimitWithLegacyStore(t *testing.T) {
+	stats := aula.New().Kit().Stats()
+	stats.SetStore(limitedStatsStore{newMemoryStatsStore()})
+	rows, err := stats.QueryDimensions(t.Context(), aula.StatQuery{Limit: 1}, []string{"b"})
+	if err != nil || len(rows) != 1 || rows[0].DimValue != "b" {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+}
