@@ -4,8 +4,8 @@ go 1.27.3
 
 require (
 	github.com/duxweb/aula v0.0.0
-	github.com/duxweb/oro v0.1.3
-	github.com/duxweb/runa/route v0.1.4
+	github.com/duxweb/oro v0.1.6
+	github.com/duxweb/runa/route v0.1.7
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/mattn/go-sqlite3 v1.14.34
 )
@@ -14,25 +14,28 @@ require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/duxweb/runa v0.1.4 // indirect
-	github.com/duxweb/runa/ai/tool v0.1.4 // indirect
-	github.com/duxweb/runa/auth v0.1.4 // indirect
-	github.com/duxweb/runa/cache v0.1.4 // indirect
-	github.com/duxweb/runa/core v0.1.4 // indirect
-	github.com/duxweb/runa/crud v0.1.4 // indirect
-	github.com/duxweb/runa/crud/orostore v0.1.4 // indirect
-	github.com/duxweb/runa/event v0.1.4 // indirect
-	github.com/duxweb/runa/lock v0.1.4 // indirect
-	github.com/duxweb/runa/log v0.1.4 // indirect
-	github.com/duxweb/runa/middleware v0.1.4 // indirect
-	github.com/duxweb/runa/openapi v0.1.4 // indirect
-	github.com/duxweb/runa/queue v0.1.4 // indirect
-	github.com/duxweb/runa/resource v0.1.4 // indirect
-	github.com/duxweb/runa/scope v0.1.4 // indirect
-	github.com/duxweb/runa/session v0.1.4 // indirect
-	github.com/duxweb/runa/storage v0.1.4 // indirect
-	github.com/duxweb/runa/task v0.1.4 // indirect
-	github.com/duxweb/runa/validate v0.1.4 // indirect
+	github.com/duxweb/runa v0.1.9 // indirect
+	github.com/duxweb/runa/ai/tool v0.1.5 // indirect
+	github.com/duxweb/runa/auth v0.1.5 // indirect
+	github.com/duxweb/runa/cache v0.1.5 // indirect
+	github.com/duxweb/runa/core v0.1.5 // indirect
+	github.com/duxweb/runa/crud v0.1.5 // indirect
+	github.com/duxweb/runa/crud/orostore v0.1.5 // indirect
+	github.com/duxweb/runa/crypt v0.1.8 // indirect
+	github.com/duxweb/runa/event v0.1.5 // indirect
+	github.com/duxweb/runa/lock v0.1.5 // indirect
+	github.com/duxweb/runa/log v0.1.5 // indirect
+	github.com/duxweb/runa/middleware v0.1.6 // indirect
+	github.com/duxweb/runa/openapi v0.1.8 // indirect
+	github.com/duxweb/runa/queue v0.1.5 // indirect
+	github.com/duxweb/runa/rate v0.1.5 // indirect
+	github.com/duxweb/runa/resource v0.1.5 // indirect
+	github.com/duxweb/runa/schedule v0.1.7 // indirect
+	github.com/duxweb/runa/scope v0.1.5 // indirect
+	github.com/duxweb/runa/session v0.1.5 // indirect
+	github.com/duxweb/runa/storage v0.1.5 // indirect
+	github.com/duxweb/runa/task v0.1.5 // indirect
+	github.com/duxweb/runa/validate v0.1.5 // indirect
 	github.com/fatih/color v1.13.0 // indirect
 	github.com/gofrs/flock v0.12.1 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
@@ -46,19 +49,20 @@ require (
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/lmittmann/tint v1.1.3 // indirect
 	github.com/mattn/go-colorable v0.1.12 // indirect
-	github.com/mattn/go-isatty v0.0.20 // indirect
+	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/oklog/run v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/samber/do/v2 v2.0.0 // indirect
 	github.com/samber/go-type-to-string v1.8.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/urfave/cli/v3 v3.10.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sync v0.23.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
@@ -79,20 +83,18 @@ replace (
 	github.com/duxweb/runa/crud => ../../../runa/crud
 	github.com/duxweb/runa/crud/orostore => ../../../runa/crud/orostore
 	github.com/duxweb/runa/event => ../../../runa/event
-	github.com/duxweb/runa/host => ../../../runa/host
 	github.com/duxweb/runa/lock => ../../../runa/lock
 	github.com/duxweb/runa/log => ../../../runa/log
 	github.com/duxweb/runa/middleware => ../../../runa/middleware
 	github.com/duxweb/runa/openapi => ../../../runa/openapi
-	github.com/duxweb/runa/provider => ../../../runa/provider
 	github.com/duxweb/runa/queue => ../../../runa/queue
+	github.com/duxweb/runa/rate => ../../../runa/rate
 	github.com/duxweb/runa/resource => ../../../runa/resource
 	github.com/duxweb/runa/route => ../../../runa/route
-	github.com/duxweb/runa/runtime => ../../../runa/runtime
+	github.com/duxweb/runa/schedule => ../../../runa/schedule
 	github.com/duxweb/runa/scope => ../../../runa/scope
 	github.com/duxweb/runa/session => ../../../runa/session
 	github.com/duxweb/runa/storage => ../../../runa/storage
 	github.com/duxweb/runa/task => ../../../runa/task
 	github.com/duxweb/runa/validate => ../../../runa/validate
-	github.com/duxweb/runa/ws => ../../../runa/ws
 )

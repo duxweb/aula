@@ -3,40 +3,36 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PORT="${BENCH_PORT:-18380}"
-DRIVER="${BENCH_DRIVER:-mysql}"
-MYSQL_HOST="${MYSQL_HOST:-127.0.0.1}"
-MYSQL_PORT="${MYSQL_PORT:-3306}"
-MYSQL_USER="${MYSQL_USER:-root}"
-MYSQL_PASS="${MYSQL_PASS:-root}"
-MYSQL_DB="${MYSQL_DB:-aula_stress}"
+DRIVER="${BENCH_DRIVER:-sqlite}"
 SOAK_DURATION="${SOAK_DURATION:-60s}"
 LADDER_DURATION="${LADDER_DURATION:-5s}"
-RESULTS="${ROOT}/results"
+RESULTS="${BENCH_RESULTS:-${ROOT}/results}"
 mkdir -p "${ROOT}/bin" "${RESULTS}"
 
 echo "=== Building stress-server & loadgen ==="
-(cd "${ROOT}" && GOWORK=off go mod tidy && GOWORK=off CGO_ENABLED=1 go build -o bin/stress-server ./server && GOWORK=off go build -o bin/loadgen ./loadgen)
+(cd "${ROOT}" && GOWORK=off CGO_ENABLED=1 go build -mod=readonly -o bin/stress-server ./server && GOWORK=off go build -mod=readonly -o bin/loadgen ./loadgen)
 
 cleanup() {
   if [ -n "${SERVER_PID:-}" ]; then
     kill "${SERVER_PID}" 2>/dev/null || true
     wait "${SERVER_PID}" 2>/dev/null || true
   fi
-  if [ "${DRIVER}" = "mysql" ]; then
-    mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" "-p${MYSQL_PASS}" -e "DROP DATABASE IF EXISTS \`${MYSQL_DB}\`;" >/dev/null 2>&1 || true
+  if [[ -n "${scratch:-}" ]]; then
+    rm -rf "$scratch"
   fi
 }
 trap cleanup EXIT
 
-if [ "${DRIVER}" = "mysql" ]; then
-  echo "=== Preparing disposable MySQL database (${MYSQL_DB}) ==="
-  mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" "-p${MYSQL_PASS}" \
-    -e "DROP DATABASE IF EXISTS \`${MYSQL_DB}\`; CREATE DATABASE \`${MYSQL_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >/dev/null 2>&1
-  DSN="${MYSQL_USER}:${MYSQL_PASS}@tcp(${MYSQL_HOST}:${MYSQL_PORT})/${MYSQL_DB}?parseTime=true&multiStatements=true&clientFoundRows=true"
-else
-  DSN="${RESULTS}/stress.db"
-  rm -f "${DSN}" "${DSN}-wal" "${DSN}-shm"
-fi
+case "$DRIVER" in
+  mysql)
+    DSN="${BENCH_DSN:?Use a fresh disposable MySQL database}"
+    ;;
+  sqlite)
+    scratch=$(mktemp -d)
+    DSN="$scratch/stress.db"
+    ;;
+  *) echo "Unsupported driver" >&2; exit 1 ;;
+esac
 
 echo "=== Starting Aula stress-server (${DRIVER}, port ${PORT}) ==="
 BENCH_PORT="${PORT}" BENCH_DRIVER="${DRIVER}" BENCH_DSN="${DSN}" BENCH_SEED=2000 BENCH_MAX_OPEN_CONNS=64 \
@@ -44,11 +40,13 @@ BENCH_PORT="${PORT}" BENCH_DRIVER="${DRIVER}" BENCH_DSN="${DSN}" BENCH_SEED=2000
 SERVER_PID=$!
 
 for _ in $(seq 1 100); do
+  kill -0 "$SERVER_PID"
   if curl -sf "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
     break
   fi
   sleep 0.1
 done
+kill -0 "$SERVER_PID"
 curl -sf "http://127.0.0.1:${PORT}/healthz" >/dev/null
 
 TOKEN="aula-stress-bearer-token-v1"
@@ -127,4 +125,12 @@ for s in soak.get("soak_samples", []):
 cd = soak.get("cooldown")
 if cd:
     print(f"| +{cd['elapsed_sec']} (cooldown+GC) | {cd['goroutines']} | {cd['heap_inuse_mb']:.2f} | {cd['rss_mb']:.2f} | {cd['db_open']} | {cd['db_in_use']} |")
+
+for name in ("mixed_c128", "mixed_c256", "soak"):
+    with open(os.path.join(res, name + ".json")) as f:
+        report = json.load(f)
+    if not report["total_req"] or report["total_err"]:
+        raise SystemExit(f"{name}: empty run or failed requests")
+if not cd or cd["db_in_use"]:
+    raise SystemExit("Missing cooldown sample or connections still in use")
 PY

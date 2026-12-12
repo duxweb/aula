@@ -345,6 +345,59 @@ func (m *Module) Register(_ context.Context, kit *aula.Kit) error {
 
 编辑页（`*-edit.json`）只需在 `FormPage.props` 中传入 `"id": { "$state": "/drawer/id" }`。`FormPage` 会自动请求 `GET /api/admin/<resource>/<id>` 回填 `/values`，并通过内置的 `submitForm` 执行字段校验与防重复提交。
 
+### 新增和编辑页面共用字段
+
+表单根节点、标题、初始值、记录 ID 和保存动作保留在各自页面。将内容相同的节点放进同目录的 `pages/invoice.elements` 文件，内容是以元素 ID 为键的 JSON 对象。
+
+```json
+{
+  "name": {
+    "type": "FormField",
+    "props": { "name": "name", "label": { "$t": "invoices.name" }, "value": { "$bindState": "/values/name" } },
+    "children": []
+  }
+}
+```
+
+两个页面都可以引用这个文件。编辑页面按上一节的示例补充记录 ID。
+
+```json
+{
+  "root": "form",
+  "sharedElements": "invoice.elements",
+  "elements": {
+    "form": {
+      "type": "FormPage",
+      "props": { "resource": "invoices", "valuesPath": "/values" },
+      "children": ["name"]
+    }
+  }
+}
+```
+
+Aula 返回页面前会展开 `sharedElements`。共享节点与页面内的节点不能重名。每页仅支持引用同目录的一个 `.elements` 文件，片段不能嵌套引用其他文件。使用 `go:embed` 嵌入整个 `pages` 目录，或显式包含片段文件。
+
+使用 `aulatest.CheckModule` 或 `aulatest.CheckPages` 验证这类页面。两者都会把展开后的 Spec 交给 `lumi-check`。单独使用 CLI 时，先将 `assets.ReadPage(filesystem, "pages/invoice-create.json")` 返回的内容写入临时 JSON 文件，再校验该文件。原始页面文件不包含共享节点。
+
+### 动态字段与凭据
+
+驱动配置表单可使用 `aula.SchemaFields`。在驱动选项接口中，将 `fields.Localized(kit.Translator(ctx))` 放入对应驱动的 `fields` 属性。条件 `VisibleWhen` 与同表单内的标量值匹配，包含默认值。服务端仍需独立校验权限和提交值。
+
+```go
+fields := aula.SchemaFields{
+    {Key: "endpoint", Type: "string", Label: "Endpoint", LabelKey: "invoices.endpoint"},
+    {Key: "api_key", Type: "password", Label: "API key", LabelKey: "invoices.apiKey",
+        CredentialTargets: []string{"endpoint"}},
+    {Key: "sandbox", Type: "boolean", Label: "Sandbox", Default: false},
+    {Key: "region", Type: "string", Label: "Test region",
+        VisibleWhen: map[string]any{"sandbox": true}},
+}
+```
+
+将 Lumi `SchemaFields.value` 绑定到 `/values/config_raw`，设置 `valueFormat: "json"`。读取时用 `fields.ConfigView(storedJSON)` 构造响应，只返回已声明字段。已保存的密钥以 `[REDACTED]` 标记，控件显示已配置。多行私钥等只写字段可声明 `Sensitive: true`，密码和已识别的敏感键会自动脱敏。
+
+更新时，在事务内加锁读取最新记录，保存 `fields.MergeConfig(storedJSON, input.Config, input.ConfigRaw)` 的结果。非空 JSON 字符串优先于对象。未提交的键、脱敏标记和敏感字段空串保留旧值。提供新值会替换对应字段，显式传入 `null` 会删除字段。新增记录或切换驱动时传入空的旧配置。变更凭据使用的目标地址时，需显式替换或清除已保存的凭据，否则返回 `aula.ErrCredentialTargetChanged`。该辅助方法负责读取脱敏和合并，存储加密需要另行配置。
+
 ## 详情页 Spec
 
 组合 `Query` 与 `DetailPage`（或 `DescriptionList`），可在抽屉或独立路由中展示只读记录详情：

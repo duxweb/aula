@@ -436,7 +436,7 @@ func (builder *ResourceBuilder[Model]) Register() error {
 			ctx.MarkFiltered()
 			conditions := make([]oro.Condition, 0, len(fields))
 			for _, field := range fields {
-				conditions = append(conditions, oro.Field(field).Contains(keyword))
+				conditions = append(conditions, oro.Field(field).ContainsFold(keyword))
 			}
 			search := oro.Or(conditions...)
 			if builder.dataScope != nil {
@@ -449,20 +449,11 @@ func (builder *ResourceBuilder[Model]) Register() error {
 		name, field := item[0], item[1]
 		crudBuilder.ListQuery(func(ctx *crud.Context[Model], query *oro.ModelQuery[Model]) (*oro.ModelQuery[Model], error) {
 			values := ctx.Request().URL.Query()
-			if start, ok := rangeTime(values.Get(name + "[gte]")); ok {
+			filtered, applied := applyDateRange(query, field, values.Get(name+"[gte]"), values.Get(name+"[lte]"))
+			if applied {
 				ctx.MarkFiltered()
-				query = query.Where(oro.Field(field).Gte(start))
 			}
-			if end, ok := rangeTime(values.Get(name + "[lte]")); ok {
-				ctx.MarkFiltered()
-				lteRaw := strings.TrimSpace(values.Get(name + "[lte]"))
-				if !strings.Contains(lteRaw, "T") && !strings.Contains(lteRaw, " ") {
-					query = query.Where(oro.Field(field).Lt(end.AddDate(0, 0, 1)))
-				} else {
-					query = query.Where(oro.Field(field).Lte(end))
-				}
-			}
-			return query, nil
+			return filtered, nil
 		})
 	}
 	if names := builder.names; len(names) > 0 {

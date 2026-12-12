@@ -103,17 +103,17 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		runtime.ReadMemStats(&ms)
 		dbStats := m.sqlDB.Stats()
 		return c.JSON(map[string]any{
-			"goroutines":     runtime.NumGoroutine(),
-			"heap_alloc_mb":  float64(ms.HeapAlloc) / (1024 * 1024),
-			"heap_inuse_mb":  float64(ms.HeapInuse) / (1024 * 1024),
-			"sys_mb":         float64(ms.Sys) / (1024 * 1024),
-			"num_gc":         ms.NumGC,
-			"gc_pause_ms":    float64(ms.PauseTotalNs) / 1e6,
-			"db_open":        dbStats.OpenConnections,
-			"db_in_use":      dbStats.InUse,
-			"db_idle":        dbStats.Idle,
-			"db_wait_count":  dbStats.WaitCount,
-			"db_wait_ms":     float64(dbStats.WaitDuration.Microseconds()) / 1000.0,
+			"goroutines":    runtime.NumGoroutine(),
+			"heap_alloc_mb": float64(ms.HeapAlloc) / (1024 * 1024),
+			"heap_inuse_mb": float64(ms.HeapInuse) / (1024 * 1024),
+			"sys_mb":        float64(ms.Sys) / (1024 * 1024),
+			"num_gc":        ms.NumGC,
+			"gc_pause_ms":   float64(ms.PauseTotalNs) / 1e6,
+			"db_open":       dbStats.OpenConnections,
+			"db_in_use":     dbStats.InUse,
+			"db_idle":       dbStats.Idle,
+			"db_wait_count": dbStats.WaitCount,
+			"db_wait_ms":    float64(dbStats.WaitDuration.Microseconds()) / 1000.0,
 		})
 	})
 
@@ -322,8 +322,11 @@ func seedItems(ctx context.Context, db *oro.DB, count int) error {
 
 func main() {
 	port := envOr("BENCH_PORT", "18380")
-	driver := envOr("BENCH_DRIVER", "mysql")
-	dsn := envOr("BENCH_DSN", "root:root@tcp(127.0.0.1:3306)/aula_stress?parseTime=true&interpolateParams=true&clientFoundRows=true")
+	driver := envOr("BENCH_DRIVER", "sqlite")
+	dsn := os.Getenv("BENCH_DSN")
+	if dsn == "" {
+		log.Fatal("BENCH_DSN must specify a disposable database")
+	}
 	seedCount, _ := strconv.Atoi(envOr("BENCH_SEED", "2000"))
 	maxOpen, _ := strconv.Atoi(envOr("BENCH_MAX_OPEN_CONNS", "64"))
 

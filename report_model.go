@@ -206,7 +206,7 @@ func runModelReport(ctx context.Context, db *oro.DB, dialect oro.Dialect, base *
 			expr := dialect.QuoteIdent(name)
 			if q.TimeBucket != "" && (f.Type == "date" || f.Type == "datetime") {
 				var err error
-				expr, err = reportBucket(dialect.Name(), expr, q.TimeBucket)
+				expr, err = oro.Time(expr).BucketSQL(dialect.Name(), q.TimeBucket, oro.TimeBucketOptions{})
 				if err != nil {
 					return nil, err
 				}
@@ -337,31 +337,4 @@ func reportValue(value any, kind string) any {
 		}
 	}
 	return value
-}
-
-func reportBucket(driver, col, bucket string) (string, error) {
-	switch oro.NormalizeDialectName(driver) {
-	case oro.DialectSQLite:
-		// Modernc may serialize a UTC timestamp with its Go zone suffix.
-		value := "substr(" + col + ", 1, 19)"
-		if bucket == "week" {
-			return "date(" + value + ", '-6 days', 'weekday 1')", nil
-		}
-		format := map[string]string{"month": "%Y-%m-01", "day": "%Y-%m-%d", "hour": "%Y-%m-%d %H:00"}[bucket]
-		return "strftime('" + format + "', " + value + ")", nil
-	case oro.DialectPgSQL:
-		format := "YYYY-MM-DD"
-		if bucket == "hour" {
-			format += " HH24:MI"
-		}
-		return "to_char(date_trunc('" + bucket + "', " + col + "), '" + format + "')", nil
-	case oro.DialectMySQL:
-		if bucket == "week" {
-			return "DATE_FORMAT(DATE_SUB(DATE(" + col + "), INTERVAL WEEKDAY(" + col + ") DAY), '%Y-%m-%d')", nil
-		}
-		format := map[string]string{"month": "%Y-%m-01", "day": "%Y-%m-%d", "hour": "%Y-%m-%d %H:00"}[bucket]
-		return "DATE_FORMAT(" + col + ", '" + format + "')", nil
-	default:
-		return "", fmt.Errorf("unsupported report time bucket dialect %s", driver)
-	}
 }

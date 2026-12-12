@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/duxweb/oro"
 	"github.com/duxweb/runa/event"
 	runalog "github.com/duxweb/runa/log"
 )
@@ -43,6 +44,31 @@ type CommitRegistrar interface {
 type Events struct {
 	registry  *event.Registry
 	transport EventTransport
+}
+
+// DeclareSourceEvents reserves in-process extension points during registration.
+// Declare them in the owning module even when there are no built-in listeners.
+func (kit *Kit) DeclareSourceEvents(names ...string) {
+	for _, name := range names {
+		if name != "" {
+			kit.sourceEvents.Store(name, struct{}{})
+		}
+	}
+}
+
+func (kit *Kit) sourceEvent(name string) bool {
+	if kit.sourceEvents != nil {
+		if _, ok := kit.sourceEvents.Load(name); ok {
+			return true
+		}
+	}
+	return kit.events.HasListenerFlag(name, "aula.source_only")
+}
+
+// OnSource registers a synchronous extension hook for Go callbacks or registries.
+// An error aborts collection so a partially configured driver cannot go live.
+func (events *Events) OnSource[T any](name string, listener event.Listener[T], options ...event.ListenerOption) {
+	events.On(name, listener, append(options[:len(options):len(options)], event.Meta("aula.source_only", true), event.Queue(""), event.Isolate(false))...)
 }
 
 // On registers a typed event listener.
@@ -121,6 +147,26 @@ func (events *Events) EmitRaw(ctx context.Context, name string, payload *json.Ra
 	return events.registry.EmitRaw(ctx, name, payload, options...)
 }
 
+// EmitAfterCommit emits immediately outside a transaction. Inside an Oro
+// transaction it defers delivery until the outer commit. Listener failures
+// after commit are logged and cannot roll back the transaction.
+func (kit *Kit) EmitAfterCommit[T any](ctx context.Context, name string, payload T, options ...event.EmitOption) error {
+	if kit == nil || kit.events == nil {
+		return ErrInvalidKit
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if kit.schema == nil || kit.DB() == nil {
+		return kit.Events().Emit(ctx, name, payload, options...)
+	}
+	err := kit.Events().EmitOnCommitContext(ctx, kit.DB(), name, payload, options...)
+	if errors.Is(err, oro.ErrTransactionRequired) {
+		return kit.Events().Emit(ctx, name, payload, options...)
+	}
+	return err
+}
+
 // EmitOnCommit publishes an event after a transaction commits.
 func (events *Events) EmitOnCommit[T any](tx CommitRegistrar, name string, payload T, options ...event.EmitOption) error {
 	return events.EmitOnCommitContext(context.Background(), tx, name, payload, options...)
@@ -137,14 +183,15 @@ func (events *Events) EmitOnCommitContext[T any](ctx context.Context, tx CommitR
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := tx.OnCommit(func() {
+	emit := func(ctx context.Context) {
 		if err := events.Emit(ctx, name, payload, options...); err != nil {
 			runalog.Channel(nil, runalog.DefaultName).ErrorContext(ctx, "commit event emit failed", "event", name, "err", err)
 		}
-	}); err != nil {
-		return err
 	}
-	return nil
+	if db, ok := tx.(*oro.DB); ok {
+		return db.OnCommitContext(ctx, emit)
+	}
+	return tx.OnCommit(func() { emit(ctx) })
 }
 
 // Info returns event listener snapshots.

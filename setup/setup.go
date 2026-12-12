@@ -84,8 +84,13 @@ func (manager *Manager) State() (State, error) {
 
 // Database reads the configured database connection.
 func (manager *Manager) Database() (DatabaseConfig, error) {
+	return ReadDatabaseConfig(filepath.Join(manager.root, "config", "database.toml"))
+}
+
+// ReadDatabaseConfig decodes the same TOML format for applications and standalone commands.
+func ReadDatabaseConfig(path string) (DatabaseConfig, error) {
 	var config DatabaseConfig
-	_, err := toml.DecodeFile(filepath.Join(manager.root, "config", "database.toml"), &config)
+	_, err := toml.DecodeFile(path, &config)
 	return config, err
 }
 

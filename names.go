@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"reflect"
 	"sync"
+
+	"github.com/duxweb/oro"
 )
 
 // NameLoader returns the names of related records by id, as text.
@@ -17,8 +19,32 @@ type NameLoader func(ctx context.Context) (map[string]string, error)
 // NamesOf[model.Role](kit, "Name"). Suits the small tables a list relates to:
 // roles, departments, models, knowledge bases.
 func NamesOf[Rel any](kit *Kit, nameField string) NameLoader {
+	return relatedNamesOf[Rel](kit, nameField, nil)
+}
+
+// NamesByID loads only the requested related records. An empty page needs no query.
+func NamesByID[Rel any](kit *Kit, nameField string, ids ...uint64) NameLoader {
+	keys := make([]any, 0, len(ids))
+	seen := make(map[uint64]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			keys = append(keys, id)
+			seen[id] = true
+		}
+	}
+	return relatedNamesOf[Rel](kit, nameField, keys)
+}
+
+func relatedNamesOf[Rel any](kit *Kit, nameField string, keys []any) NameLoader {
 	return func(ctx context.Context) (map[string]string, error) {
-		rows, err := kit.DB().Use[Rel]().Get(ctx)
+		q := kit.DB().Use[Rel]().Select("ID", nameField)
+		if keys != nil {
+			if len(keys) == 0 {
+				return map[string]string{}, nil
+			}
+			q = q.Where(oro.Field("ID").In(keys...))
+		}
+		rows, err := q.Get(ctx)
 		if err != nil {
 			return nil, err
 		}

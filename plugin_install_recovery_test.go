@@ -47,45 +47,44 @@ func TestInstallRecoveryWireFixture(t *testing.T) {
 	if mode == "" {
 		t.Skip("subprocess plugin fixture")
 	}
-	goplugin.Serve(&goplugin.ServeConfig{HandshakeConfig: wire.Handshake, GRPCServer: goplugin.DefaultGRPCServer,
-		Plugins: map[string]goplugin.Plugin{"module": &wire.RPCPlugin{NewService: func(*goplugin.GRPCBroker) wire.Service {
-			return wire.ServiceFunc(func(ctx context.Context, r wire.Request) (json.RawMessage, error) {
-				if r.Method != "boot" {
-					return json.RawMessage(`null`), nil
-				}
-				var boot wire.BootConfig
-				if err := json.Unmarshal(r.Data, &boot); err != nil {
-					return nil, err
-				}
-				if !boot.PlanOnly {
-					switch mode {
-					case "fail":
-						return nil, errors.New("candidate boot rejected")
-					case "interrupt":
-						if err := os.WriteFile(filepath.Join(os.Getenv("AULA_UPGRADE_ROOT"), "booting"), nil, 0600); err != nil {
-							return nil, err
-						}
-						select {
-						case <-ctx.Done():
-							return nil, ctx.Err()
-						case <-time.After(8 * time.Second):
-							return nil, errors.New("missed host interruption")
-						}
-					}
-				}
-				reg := wire.Registration{Name: "sample", HTTPToken: "fixture", Network: "tcp", Pages: []PageRoute{{Name: "sample.page", Path: "/sample", Page: mode + ".json"}}}
-				if !boot.PlanOnly {
-					listener, err := net.Listen("tcp", "127.0.0.1:0")
-					if err != nil {
+	wire.Serve(func(*goplugin.GRPCBroker) wire.Service {
+		return wire.ServiceFunc(func(ctx context.Context, r wire.Request) (json.RawMessage, error) {
+			if r.Method != "boot" {
+				return json.RawMessage(`null`), nil
+			}
+			var boot wire.BootConfig
+			if err := json.Unmarshal(r.Data, &boot); err != nil {
+				return nil, err
+			}
+			if !boot.PlanOnly {
+				switch mode {
+				case "fail":
+					return nil, errors.New("candidate boot rejected")
+				case "interrupt":
+					if err := os.WriteFile(filepath.Join(os.Getenv("AULA_UPGRADE_ROOT"), "booting"), nil, 0600); err != nil {
 						return nil, err
 					}
-					reg.Address = listener.Addr().String()
-					reg.Routes = []wire.Route{{Method: http.MethodGet, Path: "/sample/status", Name: "sample.status", SkipAuth: true}}
-					go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, mode) }))
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(8 * time.Second):
+						return nil, errors.New("missed host interruption")
+					}
 				}
-				return json.Marshal(reg)
-			})
-		}}}})
+			}
+			reg := wire.Registration{Name: "sample", HTTPToken: "fixture", Network: "tcp", Pages: []PageRoute{{Name: "sample.page", Path: "/sample", Page: mode + ".json"}}}
+			if !boot.PlanOnly {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return nil, err
+				}
+				reg.Address = listener.Addr().String()
+				reg.Routes = []wire.Route{{Method: http.MethodGet, Path: "/sample/status", Name: "sample.status", SkipAuth: true}}
+				go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, mode) }))
+			}
+			return json.Marshal(reg)
+		})
+	})
 }
 
 func fixtureArchive(t *testing.T, mode, version string) *bytes.Buffer {

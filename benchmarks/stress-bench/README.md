@@ -101,7 +101,7 @@ GOWORK=off go test -race -count=1 ./...
 
 ```bash
 cd benchmarks/stress-bench
-BENCH_DRIVER=mysql ./run.sh        # MySQL 8.4 (default; creates & drops disposable aula_stress DB)
-BENCH_DRIVER=sqlite ./run.sh       # SQLite WAL mode (no MySQL required)
+BENCH_DRIVER=mysql BENCH_DSN="$ORO_MYSQL_DSN" ./run.sh  # Supply an empty disposable database
+BENCH_DRIVER=sqlite ./run.sh       # Default, temporary SQLite WAL database
 SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
 ```

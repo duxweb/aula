@@ -389,3 +389,20 @@ func TestListPageDriftRules(t *testing.T) {
 		}
 	})
 }
+
+func TestCatalogChecksSharedElements(t *testing.T) {
+	if _, ok := catalogCommand(); !ok {
+		t.Skip("node/lumi-check unavailable")
+	}
+	files := fstest.MapFS{
+		"pages/create.json":     {Data: []byte(`{"root":"page","sharedElements":"fields.elements","elements":{"page":{"type":"Stack","props":{},"children":["field"]}}}`)},
+		"pages/fields.elements": {Data: []byte(`{"field":{"type":"Alert","props":{"message":"Ready"}}}`)},
+	}
+	if issues := catalogIssues(t, files); len(issues) != 0 {
+		t.Fatalf("valid shared elements: %v", issues)
+	}
+	files["pages/fields.elements"].Data = []byte(`{"field":{"type":"UnknownSharedComponent","props":{}}}`)
+	if issues := catalogIssues(t, files); !hasIssue(issues, "catalog_validation") {
+		t.Fatalf("missed invalid shared component: %v", issues)
+	}
+}

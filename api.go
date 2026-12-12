@@ -293,18 +293,11 @@ type apiState struct {
 	mu       sync.RWMutex
 	resolver APIAppResolver
 	nonces   map[string]time.Time
-	limits   map[string]*apiWindow
-}
-
-type apiWindow struct {
-	minute int64
-	count  int
 }
 
 func newAPIState() *apiState {
 	return &apiState{
 		nonces: make(map[string]time.Time),
-		limits: make(map[string]*apiWindow),
 	}
 }
 
@@ -318,27 +311,6 @@ func (s *apiState) getResolver() APIAppResolver {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.resolver
-}
-
-func (s *apiState) allowRate(appKey string, rpm int, now time.Time) (allowed bool, remaining int, resetAt int64) {
-	if rpm <= 0 {
-		return true, 0, 0
-	}
-	minute := now.Unix() / 60
-	resetAt = (minute + 1) * 60
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w, ok := s.limits[appKey]
-	if !ok || w.minute != minute {
-		w = &apiWindow{minute: minute, count: 0}
-		s.limits[appKey] = w
-	}
-	if w.count >= rpm {
-		return false, 0, resetAt
-	}
-	w.count++
-	return true, rpm - w.count, resetAt
 }
 
 func (kit *Kit) checkAndStoreNonce(ctx context.Context, appKey, nonce string, now time.Time) bool {
@@ -471,7 +443,11 @@ func (kit *Kit) apiMiddleware() route.Middleware {
 			}
 
 			if app.RateLimitRPM > 0 {
-				allowed, remaining, resetAt := kit.apiState.allowRate(app.AppKey, app.RateLimitRPM, started)
+				decision, err := kit.Rates().AllowMinute(ctx.Context(), "aula.api", app.RateLimitRPM, started, app.AppKey)
+				if err != nil {
+					return ctx.Error(http.StatusServiceUnavailable, "API rate limiter unavailable")
+				}
+				allowed, remaining, resetAt := decision.Allowed, decision.Remaining, decision.ResetAt.Unix()
 				ctx.Set("X-RateLimit-Limit", strconv.Itoa(app.RateLimitRPM))
 				ctx.Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 				ctx.Set("X-RateLimit-Reset", strconv.FormatInt(resetAt, 10))

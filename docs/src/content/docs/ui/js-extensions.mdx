@@ -31,47 +31,45 @@ Aula serves the file at `/admin/assets/<module>/pages/<file>.js`. Because Lumi l
 
 ```js
 export default function (runtime) {
-  const { createElement: h, useCallback, useEffect, useState } = runtime.React
+  const { createElement: h } = runtime.React
   const ui = runtime.ui
   const admin = runtime.admin
 
   return function OverviewPage() {
-    const lumi = runtime.lumi.useLumi()
     const { t } = ui.useUiText()
-    const [data, setData] = useState(null)
-    const [loading, setLoading] = useState(true)
-
-    const load = useCallback(async () => {
-      setLoading(true)
-      try {
-        const res = await lumi.getDataProvider().custom({
-          url: 'system/dashboard',
-          method: 'GET',
-        })
-        setData(res?.data ?? null)
-      } finally {
-        setLoading(false)
-      }
-    }, [lumi])
-
-    useEffect(() => { void load() }, [load])
+    const dashboard = runtime.lumi.useCustom({
+      url: 'system/dashboard',
+      method: 'GET',
+      query: { days: 7 },
+      refetchInterval: 60000,
+    })
+    const data = dashboard.data?.data
+    const title = t('system.dashboard.title', 'Dashboard')
+    if (dashboard.error && !data) {
+      return h(admin.LumiPage, {
+        ariaLabel: title,
+        state: { kind: 'error', title, reason: dashboard.error.message },
+      })
+    }
 
     return h(admin.LumiPage, {
-      ariaLabel: t('system.dashboard.title', 'Dashboard'),
+      ariaLabel: title,
     },
       h(admin.LumiPageHeader, {
-        title: t('system.dashboard.title', 'Dashboard'),
+        title,
       }),
-      loading
-        ? h(ui.LumiSkeleton, { variant: 'text', lines: 4 })
+      dashboard.isLoading
+        ? h(admin.LumiLoadingState, null)
         : h(admin.LumiMetricCard, {
-            label: t('system.dashboard.requests', 'Requests'),
-            value: data?.requests ?? 0,
+            label: t('system.dashboard.metric.sessions', 'Sessions'),
+            value: data?.metrics?.find(item => item.key === 'sessions')?.value ?? 0,
           }),
     )
   }
 }
 ```
+
+Use `refetchInterval` in milliseconds for a visible dashboard. Lumi skips background polling and refetches when the tab becomes visible. Pass filters as `query` so each selection has its own cache key. Set `enabled: false` while a required filter is incomplete. The hook forwards the cancellation signal to the provider.
 
 ### Extension Entrypoint (`ext/index.js`) and Named Drawers
 

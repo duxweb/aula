@@ -73,8 +73,8 @@ kit.Locker() lock.Locker
 kit.Events() *aula.Events
 kit.Stats() *aula.Stats
 kit.Tasks() *task.Registry
-kit.Queues() *queue.Registry        // kit.AddQueue(...), kit.AddQueueWorker(...)
-kit.Schedules() *schedule.Registry  // kit.AddScheduledTask(...), kit.UpsertScheduledJob(...)
+kit.Queues() *queue.Registry        // kit.AddWorkerQueue(queueDef, workerDef)
+kit.Schedules() *schedule.Registry  // kit.AddScheduledTask(spec, handler), kit.EnsureScheduledJob(ctx, spec)
 kit.Tools() *tool.Registry          // expose domain tools to AI Agent
 aula.AdminAPIRequireApproval        // route .Meta(aula.AdminAPIRequireApproval, true) for high-impact writes
 aula.RedactedSentinel               // "[REDACTED]" marker for AI-boundary secret redaction
@@ -197,3 +197,28 @@ func TestModulePages(t *testing.T) {
 	})
 }
 ```
+
+## Reuse checklist
+
+- For ordinary resources use `aula.Resource` or `aula.APIResource`. Select allowed actions explicitly. Use `Actions()` with no arguments to disable default operations when preserving custom handlers. Verify authorization, route names and JSON shape after migration.
+- Bind typed `PageQuery` inputs or parse existing URL values via `aula.PageFromValues(values)`. Use `Checked()` before computing offsets, `QueryOf` for SQL filters and paging, and `aula.MapPage(page, convert)` to preserve metadata and order. `PaginateSlice` is for finite in-memory data. Use `ResolveCalendarWindow` for reporting windows and Oro for grouped SQL.
+- Use `kit.RequestLocale(routeCtx)` for a resolved locale and `kit.Translator(routeCtx)` for labels. Keep query, header and cookie precedence consistent in dictionaries, menus, forms and access-controlled options. Read the public origin with `kit.PublicBaseURL(routeCtx)`. Configure `app.public_base_url` for stable external callbacks. Read the standard plugin verification settings with `aula.PluginConfigFromEnv(root)` and check the error before `aula.WithPlugins`. Use `setup.ReadDatabaseConfig(path)` and `aula.OpenDatabase(ctx, root, config)` in standalone commands.
+- Reuse `kit.Rates().AllowMinute` for dynamic RPM. Give each service a shared Runa gate for in-flight work. Choose a key at the scope of the entitlement. Never share an unrelated workload's quota. Use `aula.NewCache[K,V](maxEntries, ttl).GetOrLoad` on a long-lived bounded cache for coalescing duplicate lookups in one process. Use `kit.Cache()` for managed cache drivers.
+- Use `kit.EmitAfterCommit(ctx, name, payload)` with the active transaction context for notifications. It emits immediately outside a transaction. Keep veto hooks synchronous. For guaranteed delivery persist a message with the write and use an idempotent consumer.
+- Declare `aula.SchemaFields` once per driver. Return `fields.Localized(kit.Translator(ctx))` and `fields.ConfigView(raw)`. Save via `fields.MergeConfig(existing, input, raw)`. Mark secrets with `Sensitive` or password type. Missing values, redaction markers and empty secret strings preserve secrets, explicit null clears them. List destination fields in the secret field’s `CredentialTargets` when changes must require replacing or clearing that credential. Start with an empty configuration on a driver change.
+- Use `aula.FetchBytes(ctx, url, aula.FetchOptions{MaxBytes: limit, Attempts: 3})` for bounded GETs. The default client checks public destinations. An injected client owns that policy. Use `system/files.ResolvePublicS3`, `StreamUpload`, `InlineImage` and `ReadPublic` for official storage. Avoid duplicating system model definitions in application packages.
+
+## Event and worker decisions
+
+| Need | Implementation | Check |
+|---|---|---|
+| Same service across registration and boot | Construct once and pass the instance. For a registered exact type use `svc, ok := kit.RouteRegistry().LookupService[*service.Service]()`. Use `ctx.Service[T](name)` for named request dependencies. | Avoid copying the whole service map or constructing a second cache, worker or listener. Report an unavailable required service at boot. |
+| Synchronous projection or command | Define `aula.RequestOf[Input, Output]("module.operation")` once. Register the owning service method with `aula.Handle`. Check registration and `aula.Request` errors. | Only an optional integration may fall back on `errors.Is(err, aula.ErrNoHandler)`. A failed query must stay distinguishable from a missing module. |
+| Dynamic admin pages | Wire `kit.AddDynamicPages("module.pages", service.PublishedPages)` in `event/`. The service returns pages visible to the current viewer. Keep report and assistant collectors next to this registration. | Preserve stable listener names. Test the manifest for roles with and without access. Use one module-owned list of valid states for editor choices, write validation and report filters. Preserve each view's order and defaults. |
+| Driver or callback registry | The owner calls `kit.DeclareSourceEvents(name)` in Register, even without listeners. Extensions use `kit.Events().OnSource(name, listener)`. Emit with a live registry at Boot. | Keep callbacks in process. Avoid empty listeners, JSON transport and queued callbacks. |
+| Veto or validation | Use `kit.Events().On(name, listener, event.Isolate(false))` before the write and return the emit error. | Default Aula event listeners isolate errors. Test the rejection and storage failure paths. |
+| Post-commit notification | Pass the transaction context to `kit.EmitAfterCommit`. Invalidate composed caches when any input changes. | A rollback emits nothing. Keep critical same-database writes in the transaction. For local extensions that must succeed together, use a separate synchronous source hook with the transaction context and propagate its error. Leave remote calls outside database locks. Use a transactional outbox when delivery must survive a crash. |
+| Slow independent delivery | Register a serializable payload with `kit.Events().On(name, listener, event.ListenerName("module.delivery"), event.Queue(queue.DefaultQueue), event.Isolate(false))`. Configure a dispatcher and worker. | Verify retries and idempotency. Test that upstream failover can proceed before the worker runs. |
+| Concurrent reads | Use `aula.NewLRUCache[K,V](capacity)` for bounded recency eviction, `NewCache` for TTL and `GetOrLoad` for coalescing. | Use the loader context and its own timeout. The last waiter cancels the load. Scope keys by tenant and permission. Avoid transaction-local results in shared caches. |
+
+Before adding a helper, compare at least the callers' nil and zero semantics, ordering, cancellation, transaction boundaries and error handling. Keep application-specific formatting in a narrow shared application package. If a verified public method already fits, update its callers and guidance.

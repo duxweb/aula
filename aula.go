@@ -13,6 +13,7 @@ import (
 	runalog "github.com/duxweb/runa/log"
 	"github.com/duxweb/runa/provider"
 	"github.com/duxweb/runa/queue"
+	"github.com/duxweb/runa/rate"
 	"github.com/duxweb/runa/route"
 	runtime "github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/schedule"
@@ -59,6 +60,7 @@ func New(options ...runtime.Option) *App {
 	provider.ProvideValueOnce(runaApp, kit.tools)
 	provider.ProvideValueOnce(runaApp, kit.storage)
 	provider.ProvideValueOnce(runaApp, kit.cache)
+	provider.ProvideValueOnce(runaApp, kit.rates)
 	provider.ProvideValueOnce(runaApp, kit.tasks)
 	provider.ProvideValueOnce(runaApp, kit.queues)
 	provider.ProvideValueOnce(runaApp, kit.schedules)
@@ -66,6 +68,7 @@ func New(options ...runtime.Option) *App {
 	kit.events = runtime.MustInvoke[*event.Registry](runaApp)
 	kit.tools = runtime.MustInvoke[*tool.Registry](runaApp)
 	kit.storage = runtime.MustInvoke[*storage.Registry](runaApp)
+	kit.rates = runtime.MustInvoke[*rate.Registry](runaApp)
 	kit.cache = runtime.MustInvoke[*cache.Registry](runaApp)
 	kit.tasks = runtime.MustInvoke[*task.Registry](runaApp)
 	kit.queues = runtime.MustInvoke[*queue.Registry](runaApp)
@@ -77,6 +80,7 @@ func New(options ...runtime.Option) *App {
 		auth.Provider(),
 		event.Provider(),
 		cache.Provider(),
+		rate.Provider(),
 		lock.Provider(),
 		storage.Provider(),
 		task.Provider(),
@@ -114,10 +118,10 @@ func (app *App) Module(modules ...Module) *App {
 			continue
 		}
 		if declaration, ok := module.(ModuleDatabaseExtensions); ok {
-			app.kit.events.On(DatabaseExtensionsEvent, func(_ context.Context, item *event.EventOf[*DatabaseExtensions]) error {
+			app.kit.Events().OnSource(DatabaseExtensionsEvent, func(_ context.Context, item *event.EventOf[*DatabaseExtensions]) error {
 				item.Payload.Entries = append(item.Payload.Entries, declaration.DatabaseExtensions()...)
 				return nil
-			}, event.ListenerName(module.Name()+".db.extensions"), event.Meta("aula.source_only", true))
+			}, event.ListenerName(module.Name()+".db.extensions"))
 		}
 		app.runa.Module(&moduleAdapter{module: module, kit: app.kit})
 	}

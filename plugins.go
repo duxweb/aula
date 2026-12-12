@@ -455,10 +455,11 @@ func (manager *pluginManager) register(ctx context.Context, name string, process
 		process.tools = append(process.tools, info.Name)
 	}
 	for _, info := range registration.Listeners {
-		for _, existing := range manager.app.kit.events.Info() {
-			if existing.Name == info.Name && existing.Meta["aula.source_only"] == true {
-				return errors.New("aula: driver collection events are available only to source modules")
-			}
+		if manager.app.kit.sourceEvent(info.Name) || info.Meta["aula.source_only"] == true {
+			return errors.New("aula: driver collection events are available only to source modules")
+		}
+		if info.Meta["aula.request"] == true && (info.Isolated || info.Async || info.Queue != "") {
+			return errors.New("aula: request handlers must return results and errors synchronously")
 		}
 		options := []event.ListenerOption{event.ListenerName(name + "." + info.Listener), event.Priority(info.Priority), event.Meta("plugin", name)}
 		for key, value := range info.Meta {
@@ -615,10 +616,8 @@ func (manager *pluginManager) callback(ctx context.Context, process *pluginProce
 		if err := json.Unmarshal(request.Data, &input); err != nil {
 			return nil, err
 		}
-		for _, existing := range manager.app.kit.events.Info() {
-			if existing.Name == input.Name && existing.Meta["aula.source_only"] == true {
-				return nil, errors.New("aula: driver collection events cannot cross plugin boundaries")
-			}
+		if manager.app.kit.sourceEvent(input.Name) {
+			return nil, errors.New("aula: driver collection events cannot cross plugin boundaries")
 		}
 		if key, scheduled := strings.CutPrefix(input.Name, ScheduleExecuteEventPrefix); scheduled {
 			if input.Meta == nil {

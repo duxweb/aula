@@ -327,18 +327,23 @@ func (kit *Kit) Locales() []string {
 // or has no translation there.
 type Translate func(key, fallback string) string
 
-// Translator returns a request-scoped Translate function using ctx.Lang() (with
-// Accept-Language fallback for bare route contexts).
-func (kit *Kit) Translator(ctx *route.Context) Translate {
+// RequestLocale honors the route's selected language, including overrides.
+// A bare route context may only provide the browser's language header.
+func (kit *Kit) RequestLocale(ctx *route.Context) string {
 	if ctx != nil {
 		if loc := strings.TrimSpace(ctx.Lang()); loc != "" {
-			return kit.TranslatorFor(kit.Locale(loc))
+			return kit.Locale(loc)
 		}
 		if req := ctx.Request(); req != nil {
-			return kit.TranslatorFor(kit.Locale(req.Header.Get("Accept-Language")))
+			return kit.Locale(req.Header.Get("Accept-Language"))
 		}
 	}
-	return kit.TranslatorFor(kit.DefaultLocale())
+	return kit.DefaultLocale()
+}
+
+// Translator returns a request-scoped translation function.
+func (kit *Kit) Translator(ctx *route.Context) Translate {
+	return kit.TranslatorFor(kit.RequestLocale(ctx))
 }
 
 // TranslatorFor returns a Translate function for one locale, falling back to

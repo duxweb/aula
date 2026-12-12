@@ -168,6 +168,13 @@ func (registry *Registry) Open(module, name string) (fs.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(name, "pages/") && strings.HasSuffix(name, ".json") {
+		data, err := ReadPage(filesystem, name)
+		if err != nil {
+			return nil, err
+		}
+		return Snapshot{name: data}.Open(name)
+	}
 	return filesystem.Open(name)
 }
 

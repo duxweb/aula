@@ -29,21 +29,12 @@ import (
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/storage"
 	goplugin "github.com/hashicorp/go-plugin"
-	"google.golang.org/grpc"
 )
 
 // Serve exposes the module using the versioned Aula gRPC handshake.
 func Serve(module aula.Module) {
-	goplugin.Serve(&goplugin.ServeConfig{
-		HandshakeConfig: wire.Handshake,
-		Plugins: map[string]goplugin.Plugin{
-			"module": &wire.RPCPlugin{NewService: func(broker *goplugin.GRPCBroker) wire.Service {
-				return &server{module: module, broker: broker}
-			}},
-		},
-		GRPCServer: func(options []grpc.ServerOption) *grpc.Server {
-			return grpc.NewServer(append(options, grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))...)
-		},
+	wire.Serve(func(broker *goplugin.GRPCBroker) wire.Service {
+		return &server{module: module, broker: broker}
 	})
 }
 
@@ -366,12 +357,10 @@ func collectModuleRegistration(app *aula.App, registration *wire.Registration, n
 		if core.Cast[string](item.MetaData["module"]) == "aula" || item.RouteName == "aula.dictionary.options" || item.RouteName == "aula.realtime" {
 			continue
 		}
-		authValue, authSet := item.MetaData["auth"].(bool)
-		canValue, canSet := item.MetaData["can"].(bool)
 		registration.Routes = append(registration.Routes, wire.Route{
 			RequireApproval: item.MetaAs[bool](aula.AdminAPIRequireApproval),
 			Method:          item.Method, Path: item.Path, Name: item.RouteName, Summary: item.SummaryText, LabelKey: core.Cast[string](item.MetaData["labelKey"]),
-			SkipAuth: authSet && !authValue, SkipPermission: canSet && !canValue, Schema: item.SchemaDef, Fallback: item.FallbackRoute,
+			SkipAuth: item.SkipsAuth(), SkipPermission: item.SkipsPermission(), Schema: item.SchemaDef, Fallback: item.FallbackRoute,
 		})
 	}
 	registration.Menus = app.Kit().MenuRegistry().Items()

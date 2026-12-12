@@ -174,3 +174,74 @@ func TestCacheGetOrLoadWaiterContextCancel(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestCacheEvictionAfterRefreshRemovalAndClear(t *testing.T) {
+	c := NewCache[int, int](2, time.Minute)
+	c.Set(1, 1)
+	c.Set(2, 2)
+	c.Set(1, 3)
+	c.Set(3, 4)
+	if _, ok := c.Get(2); ok {
+		t.Fatal("refresh did not move key to the end")
+	}
+	c.DeleteFunc(func(k, v int) bool { return k == 1 })
+	c.Set(4, 5)
+	c.Set(5, 6)
+	if _, ok := c.Get(3); ok {
+		t.Fatal("stale node blocked eviction")
+	}
+	c.Clear()
+	c.Set(6, 7)
+	c.Set(7, 8)
+	c.Set(8, 9)
+	if c.Len() != 2 || c.order.Len() != 2 {
+		t.Fatal("incorrect queue length")
+	}
+}
+
+func TestCacheLastWaiterCancelsAndDetachesLoader(t *testing.T) {
+	c := NewCache[string, int](8, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	started, stopped := make(chan struct{}), make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		_, err := c.GetOrLoad(ctx, "a", func(load context.Context) (int, error) {
+			close(started)
+			select {
+			case <-load.Done():
+				close(stopped)
+			case <-time.After(3 * time.Second):
+			}
+			return 1, nil
+		})
+		result <- err
+	}()
+	<-started
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("abandoned loader is still running")
+	}
+	value, err := c.GetOrLoad(t.Context(), "a", func(context.Context) (int, error) { return 2, nil })
+	if err != nil || value != 2 {
+		t.Fatalf("stale result %d: %v", value, err)
+	}
+}
+
+func TestLRUReadUpdatesEvictionOrder(t *testing.T) {
+	c := NewLRUCache[string, int](2)
+	c.Set("a", 1)
+	c.Set("b", 2)
+	c.Get("a")
+	c.Set("c", 3)
+	if _, ok := c.Get("b"); ok {
+		t.Fatal("least recently used entry survived")
+	}
+	if v, ok := c.Get("a"); !ok || v != 1 {
+		t.Fatal("recently read entry was evicted")
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/duxweb/aula/assets"
 )
 
 // CheckPages checks JSON page contracts and runs lumi-check when Node is present.
@@ -67,7 +69,7 @@ func InspectPages(filesystem fs.FS, locales []string, options Options) []Issue {
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
 			return nil
 		}
-		data, err := fs.ReadFile(filesystem, name)
+		data, err := assets.ReadPage(filesystem, name)
 		var document map[string]any
 		if err == nil {
 			err = json.Unmarshal(data, &document)
@@ -327,7 +329,7 @@ func readPage(filesystem fs.FS, name string) ([]byte, error) {
 	if filesystem == nil || !fs.ValidPath(name) {
 		return nil, fs.ErrNotExist
 	}
-	return fs.ReadFile(filesystem, name)
+	return assets.ReadPage(filesystem, name)
 }
 
 func object(value any) map[string]any {

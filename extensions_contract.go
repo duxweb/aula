@@ -38,9 +38,10 @@ type SkillInstallInput struct {
 
 // SkillURLImportInput imports and installs a pure-text skill package from a URL or GitHub repo.
 type SkillURLImportInput struct {
-	URL       string `json:"url"`
-	Token     string `json:"token,omitempty"`
-	Overwrite bool   `json:"overwrite,omitempty"`
+	ExpectedSlug string `json:"expected_slug,omitempty"`
+	URL          string `json:"url"`
+	Token        string `json:"token,omitempty"`
+	Overwrite    bool   `json:"overwrite,omitempty"`
 }
 
 // SkillInstallResult reports the saved skill and any skipped executable scripts.

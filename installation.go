@@ -15,6 +15,7 @@ import (
 	"github.com/duxweb/oro/driver/mysql"
 	"github.com/duxweb/oro/driver/pgsql"
 	"github.com/duxweb/oro/driver/sqlite"
+	_ "github.com/duxweb/oro/driver/sqlite/unicodefold"
 	"github.com/duxweb/runa/command"
 	"github.com/duxweb/runa/event"
 	"github.com/duxweb/runa/lock"
@@ -22,7 +23,6 @@ import (
 	"github.com/duxweb/runa/storage"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	_ "modernc.org/sqlite"
 )
 
 // SetupConfig configures the persistent project installation lifecycle.

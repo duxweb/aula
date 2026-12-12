@@ -3,6 +3,7 @@ package aula_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -37,32 +38,9 @@ func (m *memoryStatsStore) FlushStats(_ context.Context, deltas []aula.StatDelta
 		k := m.key(d.Domain, d.Metric, d.Dim, d.DimValue, d.Granularity, d.Bucket)
 		pt, ok := m.points[k]
 		if !ok {
-			pt = aula.StatPoint{
-				Domain:      d.Domain,
-				Metric:      d.Metric,
-				Dim:         d.Dim,
-				DimValue:    d.DimValue,
-				Granularity: d.Granularity,
-				Bucket:      d.Bucket,
-				PV:          d.PV,
-				UV:          d.UV,
-				SumValue:    d.SumValue,
-				MinValue:    d.MinValue,
-				MaxValue:    d.MaxValue,
-			}
-		} else {
-			pt.PV += d.PV
-			pt.UV += d.UV
-			if d.HasValue {
-				pt.SumValue += d.SumValue
-				if pt.MinValue == 0 || (d.MinValue > 0 && d.MinValue < pt.MinValue) {
-					pt.MinValue = d.MinValue
-				}
-				if d.MaxValue > pt.MaxValue {
-					pt.MaxValue = d.MaxValue
-				}
-			}
+			pt = aula.StatPoint{Domain: d.Domain, Metric: d.Metric, Dim: d.Dim, DimValue: d.DimValue, Granularity: d.Granularity, Bucket: d.Bucket}
 		}
+		pt.Add(d)
 		m.points[k] = pt
 	}
 	return nil
@@ -228,5 +206,73 @@ func TestStatsConcurrentRecordAndFlush(t *testing.T) {
 	pts, err := stats.Query(ctx, aula.StatQuery{Domain: "api", Metric: "request", Dim: "total"})
 	if err != nil || len(pts) != 1 || pts[0].PV != 400 {
 		t.Fatalf("expected PV=400, got %+v, err=%v", pts, err)
+	}
+}
+
+func TestStatsConcurrentUniqueVisitors(t *testing.T) {
+	stats := aula.New().Kit().Stats()
+	ctx := t.Context()
+	at := time.Now()
+	for i := range 100 {
+		hit := aula.StatHit{Domain: "posts", Metric: "views", UniqueKey: strconv.Itoa(i), At: at}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 32 {
+			wg.Go(func() { <-start; stats.Record(ctx, hit) })
+		}
+		close(start)
+		wg.Wait()
+	}
+	points, err := stats.Query(ctx, aula.StatQuery{Domain: "posts"})
+	if err != nil || len(points) != 1 || points[0].PV != 3200 || points[0].UV != 100 {
+		t.Fatalf("concurrent visits = %+v, err = %v", points, err)
+	}
+}
+
+type pausedStatsStore struct {
+	*memoryStatsStore
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (s *pausedStatsStore) FlushStats(ctx context.Context, deltas []aula.StatDelta) error {
+	close(s.started)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.resume:
+		return s.memoryStatsStore.FlushStats(ctx, deltas)
+	}
+}
+
+func TestStatsQueryDuringFlush(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run("fail="+strconv.FormatBool(fail), func(t *testing.T) {
+			stats := aula.New().Kit().Stats()
+			store := &pausedStatsStore{newMemoryStatsStore(), make(chan struct{}), make(chan struct{})}
+			store.fail = fail
+			stats.SetStore(store)
+			ctx := t.Context()
+			hit := aula.StatHit{Domain: "posts", Metric: "views", At: time.Now(), HasValue: true}
+			stats.Record(ctx, hit)
+			done := make(chan error, 1)
+			go func() { done <- stats.Flush(ctx) }()
+			<-store.started
+			hit.Value = -5
+			stats.Record(ctx, hit)
+			wait, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+			defer cancel()
+			if _, err := stats.Query(wait, aula.StatQuery{}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected query timeout during flush, got %v", err)
+			}
+			close(store.resume)
+			if err := <-done; (err != nil) != fail {
+				t.Fatalf("flush error = %v", err)
+			}
+			points, err := stats.Query(ctx, aula.StatQuery{})
+			if err != nil || len(points) != 1 || points[0].PV != 2 || points[0].MinValue != -5 || points[0].MaxValue != 0 || !points[0].HasValue {
+				t.Fatalf("after flush = %+v, err = %v", points, err)
+			}
+		})
 	}
 }

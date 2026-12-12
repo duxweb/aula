@@ -1,6 +1,7 @@
 package aula
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"sync"
@@ -10,7 +11,7 @@ import (
 type cacheEntry[V any] struct {
 	val       V
 	expiresAt time.Time
-	seq       uint64
+	position  *list.Element
 }
 
 type cacheCall[V any] struct {
@@ -18,6 +19,8 @@ type cacheCall[V any] struct {
 	val         V
 	err         error
 	invalidated bool
+	waiters     int
+	cancel      context.CancelFunc
 }
 
 // Cache is a concurrency-safe generic in-memory TTL cache with bounded size
@@ -25,9 +28,10 @@ type cacheCall[V any] struct {
 type Cache[K comparable, V any] struct {
 	mu         sync.RWMutex
 	maxEntries int
+	lru        bool
 	ttl        time.Duration
 	gen        uint64
-	seq        uint64
+	order      list.List
 	items      map[K]cacheEntry[V]
 	inflight   map[K]*cacheCall[V]
 }
@@ -44,6 +48,14 @@ func NewCache[K comparable, V any](maxEntries int, ttl time.Duration) *Cache[K, 
 	}
 }
 
+// NewLRUCache creates a cache without TTL that evicts the least recently
+// accessed entry. As with NewCache, non-positive capacity disables eviction.
+func NewLRUCache[K comparable, V any](maxEntries int) *Cache[K, V] {
+	c := NewCache[K, V](maxEntries, 0)
+	c.lru = maxEntries > 0
+	return c
+}
+
 func (c *Cache[K, V]) expired(entry cacheEntry[V], now time.Time) bool {
 	return c.ttl > 0 && !now.Before(entry.expiresAt)
 }
@@ -53,6 +65,15 @@ func (c *Cache[K, V]) Get(key K) (V, bool) {
 	var zero V
 	if c == nil {
 		return zero, false
+	}
+	if c.lru {
+		c.mu.Lock()
+		entry, ok := c.items[key]
+		if ok {
+			c.order.MoveToBack(entry.position)
+		}
+		c.mu.Unlock()
+		return entry.val, ok
 	}
 	now := time.Now()
 	c.mu.RLock()
@@ -69,13 +90,12 @@ func (c *Cache[K, V]) Set(key K, val V) {
 	if c == nil {
 		return
 	}
-	now := time.Now()
 	c.mu.Lock()
 	if call, ok := c.inflight[key]; ok {
 		call.invalidated = true
 		delete(c.inflight, key)
 	}
-	c.setLocked(key, val, now)
+	c.setLocked(key, val, time.Now())
 	c.mu.Unlock()
 }
 
@@ -83,46 +103,31 @@ func (c *Cache[K, V]) setLocked(key K, val V, now time.Time) {
 	if c.items == nil {
 		c.items = make(map[K]cacheEntry[V])
 	}
-	if _, exists := c.items[key]; !exists && c.maxEntries > 0 && len(c.items) >= c.maxEntries {
-		c.evictLocked(now)
+	// All entries share a TTL, so insertion order also orders expiration.
+	// Refresh moves a key to the tail without retaining stale queue nodes.
+	entry, exists := c.items[key]
+	if c.maxEntries > 0 {
+		if exists {
+			c.order.MoveToBack(entry.position)
+		} else {
+			if len(c.items) >= c.maxEntries {
+				c.removeLocked(*c.order.Front().Value.(*K))
+			}
+			entry.position = c.order.PushBack(&key)
+		}
 	}
-	c.seq++
-	var expiresAt time.Time
+	entry.val = val
 	if c.ttl > 0 {
-		expiresAt = now.Add(c.ttl)
+		entry.expiresAt = now.Add(c.ttl)
 	}
-	c.items[key] = cacheEntry[V]{
-		val:       val,
-		expiresAt: expiresAt,
-		seq:       c.seq,
-	}
+	c.items[key] = entry
 }
 
-func (c *Cache[K, V]) evictLocked(now time.Time) {
-	if c.ttl > 0 {
-		for k, v := range c.items {
-			if c.expired(v, now) {
-				delete(c.items, k)
-			}
-		}
+func (c *Cache[K, V]) removeLocked(key K) {
+	if pos := c.items[key].position; pos != nil {
+		c.order.Remove(pos)
 	}
-	for len(c.items) >= c.maxEntries && len(c.items) > 0 {
-		var oldestKey K
-		var oldest cacheEntry[V]
-		first := true
-		for k, v := range c.items {
-			if first ||
-				(c.ttl > 0 && v.expiresAt.Before(oldest.expiresAt)) ||
-				((c.ttl <= 0 || v.expiresAt.Equal(oldest.expiresAt)) && v.seq < oldest.seq) {
-				oldestKey = k
-				oldest = v
-				first = false
-			}
-		}
-		if !first {
-			delete(c.items, oldestKey)
-		}
-	}
+	delete(c.items, key)
 }
 
 // GetOrLoad returns the cached value for key or invokes loader once across concurrent callers
@@ -145,6 +150,9 @@ func (c *Cache[K, V]) GetOrLoad(ctx context.Context, key K, loader func(context.
 	now := time.Now()
 	c.mu.Lock()
 	if entry, ok := c.items[key]; ok && !c.expired(entry, now) {
+		if c.lru {
+			c.order.MoveToBack(entry.position)
+		}
 		val := entry.val
 		c.mu.Unlock()
 		return val, nil
@@ -153,29 +161,21 @@ func (c *Cache[K, V]) GetOrLoad(ctx context.Context, key K, loader func(context.
 		c.inflight = make(map[K]*cacheCall[V])
 	}
 	if call, ok := c.inflight[key]; ok {
+		call.waiters++
 		c.mu.Unlock()
-		if ctx == nil {
-			<-call.done
-			return call.val, call.err
-		}
-		select {
-		case <-call.done:
-			return call.val, call.err
-		case <-ctx.Done():
-			return zero, ctx.Err()
-		}
+		return c.waitForLoad(ctx, key, call)
 	}
-	call := &cacheCall[V]{done: make(chan struct{})}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	loadCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	call := &cacheCall[V]{done: make(chan struct{}), waiters: 1, cancel: cancel}
 	startGen := c.gen
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	loadCtx := ctx
-	if loadCtx != nil {
-		loadCtx = context.WithoutCancel(loadCtx)
-	}
-
 	go func() {
+		defer cancel()
 		finished := false
 		defer func() {
 			r := recover()
@@ -207,14 +207,33 @@ func (c *Cache[K, V]) GetOrLoad(ctx context.Context, key K, loader func(context.
 		close(call.done)
 	}()
 
+	return c.waitForLoad(ctx, key, call)
+}
+
+// A shared load survives individual cancellations, but the last departing
+// waiter cancels it and prevents an obsolete result replacing a later load.
+func (c *Cache[K, V]) waitForLoad(ctx context.Context, key K, call *cacheCall[V]) (V, error) {
 	if ctx == nil {
-		<-call.done
-		return call.val, call.err
+		ctx = context.Background()
 	}
 	select {
 	case <-call.done:
 		return call.val, call.err
 	case <-ctx.Done():
+		c.mu.Lock()
+		call.waiters--
+		last := call.waiters == 0
+		if last {
+			call.invalidated = true
+			if c.inflight[key] == call {
+				delete(c.inflight, key)
+			}
+		}
+		c.mu.Unlock()
+		if last {
+			call.cancel()
+		}
+		var zero V
 		return zero, ctx.Err()
 	}
 }
@@ -225,7 +244,7 @@ func (c *Cache[K, V]) Delete(key K) {
 		return
 	}
 	c.mu.Lock()
-	delete(c.items, key)
+	c.removeLocked(key)
 	if call, ok := c.inflight[key]; ok {
 		call.invalidated = true
 		delete(c.inflight, key)
@@ -243,7 +262,7 @@ func (c *Cache[K, V]) DeleteFunc(fn func(K, V) bool) {
 	c.gen++
 	for k, v := range c.items {
 		if c.expired(v, now) || fn(k, v.val) {
-			delete(c.items, k)
+			c.removeLocked(k)
 		}
 	}
 	c.mu.Unlock()
@@ -257,6 +276,7 @@ func (c *Cache[K, V]) Clear() {
 	c.mu.Lock()
 	c.gen++
 	clear(c.items)
+	c.order.Init()
 	for k, call := range c.inflight {
 		call.invalidated = true
 		delete(c.inflight, k)

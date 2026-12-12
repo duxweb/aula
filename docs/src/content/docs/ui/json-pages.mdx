@@ -345,6 +345,59 @@ Use `FormPage` with `valuesPath` and `initialValues`, bind every editable contro
 
 For an edit form (`*-edit.json`), pass `"id": { "$state": "/drawer/id" }` in `FormPage.props`. `FormPage` automatically fetches `GET /api/admin/<resource>/<id>`, hydrates `/values`, and submits via `PUT`/`PATCH` with built-in `submitForm` validation and duplicate-submit protection.
 
+### Share fields between create and edit pages
+
+Keep the form root, title, initial values, record ID and save actions in each page. Move identical nodes to a sibling file such as `pages/invoice.elements`. Its content is one JSON object keyed by element ID.
+
+```json
+{
+  "name": {
+    "type": "FormField",
+    "props": { "name": "name", "label": { "$t": "invoices.name" }, "value": { "$bindState": "/values/name" } },
+    "children": []
+  }
+}
+```
+
+Reference the file from both pages. For the edit page, add the record ID shown above.
+
+```json
+{
+  "root": "form",
+  "sharedElements": "invoice.elements",
+  "elements": {
+    "form": {
+      "type": "FormPage",
+      "props": { "resource": "invoices", "valuesPath": "/values" },
+      "children": ["name"]
+    }
+  }
+}
+```
+
+Aula expands `sharedElements` before serving the page. Every ID must be unique across the two objects. Only one sibling `.elements` file is allowed per page. Fragments cannot include other files. Embed the entire `pages` directory or explicitly include the fragment in `go:embed`.
+
+Use `aulatest.CheckModule` or `aulatest.CheckPages` for these pages. Both pass the expanded Spec to `lumi-check`. For a standalone check, write the bytes returned by `assets.ReadPage(filesystem, "pages/invoice-create.json")` to a temporary JSON file first. The authoring file alone lacks the shared nodes.
+
+### Configure dynamic fields and credentials
+
+Use `aula.SchemaFields` for a driver-specific form. Return `fields.Localized(kit.Translator(ctx))` in the selected driver's `fields` property. A condition in `VisibleWhen` matches sibling scalar values, including defaults. Validate submitted values and permissions on the server regardless of visibility.
+
+```go
+fields := aula.SchemaFields{
+    {Key: "endpoint", Type: "string", Label: "Endpoint", LabelKey: "invoices.endpoint"},
+    {Key: "api_key", Type: "password", Label: "API key", LabelKey: "invoices.apiKey",
+        CredentialTargets: []string{"endpoint"}},
+    {Key: "sandbox", Type: "boolean", Label: "Sandbox", Default: false},
+    {Key: "region", Type: "string", Label: "Test region",
+        VisibleWhen: map[string]any{"sandbox": true}},
+}
+```
+
+Bind Lumi `SchemaFields.value` to `/values/config_raw` with `valueFormat: "json"`. The read DTO should use `fields.ConfigView(storedJSON)`. Only declared fields are returned. A saved secret uses the marker `[REDACTED]`, which the control displays as configured. Use `Sensitive: true` for write-only fields such as a multiline private key. Passwords and recognized sensitive names are masked automatically.
+
+For updates, load the current record under a transaction lock and persist the result of `fields.MergeConfig(storedJSON, input.Config, input.ConfigRaw)`. A nonempty JSON string takes precedence over the object. Omission, the redaction marker and blank sensitive inputs preserve prior values. A new value replaces one field. Explicit `null` removes it. Pass an empty stored string when creating a record or changing drivers. Changing a credential target, such as the endpoint above, requires an explicit replacement or removal of the saved secret. Handle `aula.ErrCredentialTargetChanged` as a validation error. The helper controls disclosure and merging. Configure encryption separately for persistent storage.
+
 ## Detail View Spec
 
 Use `Query` + `DetailPage` (or `DescriptionList`) to display a read-only record summary inside a drawer or route:

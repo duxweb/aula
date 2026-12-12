@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/duxweb/runa/cache"
 	"github.com/duxweb/runa/host"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	// StatHour aggregates hits by hour bucket (YYYY-MM-DD HH).
 	StatHour = "hour"
 
+	statsReadPermits         = 1 << 30
 	statsMaxPendingKeys      = 100_000
 	statsDefaultFlushEvery   = time.Minute
 	statsDefaultHourlyRetain = 30 * 24 * time.Hour
@@ -60,6 +63,7 @@ type StatQuery struct {
 	Metric      string
 	Dim         string
 	DimValue    string
+	DimValues   []string
 	Granularity string
 	From        string
 	To          string
@@ -79,6 +83,7 @@ type StatPoint struct {
 	SumValue    int64  `json:"sum_value"`
 	MinValue    int64  `json:"min_value"`
 	MaxValue    int64  `json:"max_value"`
+	HasValue    bool   `json:"-"`
 }
 
 // StatsStore persists and queries aggregated multi-domain stats.
@@ -102,10 +107,17 @@ type statKey struct {
 
 // Stats buffers multi-domain, multi-dimensional hits in memory and flushes them in batches.
 type Stats struct {
-	kit *Kit
+	// Queries may overlap each other. Flush takes every permit to keep the
+	// persisted and pending halves of a snapshot on the same side of a commit.
+	// Record never waits for this gate.
+	gate *semaphore.Weighted
+	kit  *Kit
 
 	mu             sync.Mutex
 	pending        map[statKey]*StatDelta
+	flushing       map[statKey]*StatDelta
+	reserved       int // Flushing keys that do not yet have a pending entry.
+	nextUVSweep    time.Time
 	uvFallback     map[string]time.Time
 	store          StatsStore
 	regionResolver RegionResolver
@@ -114,6 +126,7 @@ type Stats struct {
 func newStats(kit *Kit) *Stats {
 	return &Stats{
 		kit:        kit,
+		gate:       semaphore.NewWeighted(statsReadPermits),
 		pending:    make(map[statKey]*StatDelta),
 		uvFallback: make(map[string]time.Time),
 	}
@@ -230,7 +243,10 @@ func (s *Stats) addDelta(key statKey, pv, uv, value int64, hasValue bool) {
 	defer s.mu.Unlock()
 	item, exists := s.pending[key]
 	if !exists {
-		if len(s.pending) >= statsMaxPendingKeys {
+		// Reserve capacity for a failed flush without blocking new hits.
+		if _, inFlight := s.flushing[key]; inFlight {
+			s.reserved--
+		} else if len(s.pending)+s.reserved >= statsMaxPendingKeys {
 			return
 		}
 		item = &StatDelta{
@@ -243,23 +259,31 @@ func (s *Stats) addDelta(key statKey, pv, uv, value int64, hasValue bool) {
 		}
 		s.pending[key] = item
 	}
-	item.PV += pv
-	item.UV += uv
-	if hasValue {
-		item.SumValue += value
-		if !item.HasValue {
-			item.MinValue = value
-			item.MaxValue = value
-			item.HasValue = true
-		} else {
-			if value < item.MinValue {
-				item.MinValue = value
-			}
-			if value > item.MaxValue {
-				item.MaxValue = value
-			}
-		}
+	item.merge(StatDelta{PV: pv, UV: uv, SumValue: value, MinValue: value, MaxValue: value, HasValue: hasValue})
+}
+
+func (d *StatDelta) merge(add StatDelta) {
+	d.PV += add.PV
+	d.UV += add.UV
+	if !add.HasValue {
+		return
 	}
+	d.SumValue += add.SumValue
+	if !d.HasValue || add.MinValue < d.MinValue {
+		d.MinValue = add.MinValue
+	}
+	if !d.HasValue || add.MaxValue > d.MaxValue {
+		d.MaxValue = add.MaxValue
+	}
+	d.HasValue = true
+}
+
+// Add merges a delta for the same bucket, including valid zero and negative samples.
+func (pt *StatPoint) Add(add StatDelta) {
+	d := StatDelta{PV: pt.PV, UV: pt.UV, SumValue: pt.SumValue, MinValue: pt.MinValue, MaxValue: pt.MaxValue,
+		HasValue: pt.HasValue || pt.MinValue != 0 || pt.MaxValue != 0 || pt.SumValue != 0}
+	d.merge(add)
+	pt.PV, pt.UV, pt.SumValue, pt.MinValue, pt.MaxValue, pt.HasValue = d.PV, d.UV, d.SumValue, d.MinValue, d.MaxValue, d.HasValue
 }
 
 func (s *Stats) markUnique(ctx context.Context, domain, metric, dim, dimValue, granularity, bucket, uniqueKey string, ttl time.Duration) bool {
@@ -268,12 +292,10 @@ func (s *Stats) markUnique(ctx context.Context, domain, metric, dim, dimValue, g
 
 	if s.kit != nil && s.kit.cache != nil {
 		if pool, err := s.kit.cache.Of[string]("default"); err == nil && pool != nil {
-			if _, ok, err := pool.Get(ctx, key); err == nil {
-				if ok {
-					return false
+			if setter, ok := pool.(cache.ConditionalSetter[string]); ok {
+				if first, err := setter.SetIfAbsent(ctx, key, "1", ttl); err == nil {
+					return first
 				}
-				_ = pool.Set(ctx, key, "1", ttl)
-				return true
 			}
 		}
 	}
@@ -284,7 +306,8 @@ func (s *Stats) markUnique(ctx context.Context, domain, metric, dim, dimValue, g
 	if exp, ok := s.uvFallback[key]; ok && now.Before(exp) {
 		return false
 	}
-	if len(s.uvFallback) >= statsMaxPendingKeys {
+	if len(s.uvFallback) >= statsMaxPendingKeys && !now.Before(s.nextUVSweep) {
+		s.nextUVSweep = now.Add(time.Minute)
 		for k, exp := range s.uvFallback {
 			if !now.Before(exp) {
 				delete(s.uvFallback, k)
@@ -299,9 +322,13 @@ func (s *Stats) markUnique(ctx context.Context, domain, metric, dim, dimValue, g
 
 // Flush writes all pending in-memory deltas to the configured StatsStore.
 func (s *Stats) Flush(ctx context.Context) error {
-	if s == nil {
+	if s == nil || s.gate == nil {
 		return nil
 	}
+	if err := s.gate.Acquire(ctx, statsReadPermits); err != nil {
+		return err
+	}
+	defer s.gate.Release(statsReadPermits)
 	s.mu.Lock()
 	store := s.store
 	if store == nil || len(s.pending) == 0 {
@@ -309,6 +336,7 @@ func (s *Stats) Flush(ctx context.Context) error {
 		return nil
 	}
 	batch := s.pending
+	s.flushing, s.reserved = batch, len(batch)
 	s.pending = make(map[statKey]*StatDelta)
 	s.mu.Unlock()
 
@@ -316,113 +344,103 @@ func (s *Stats) Flush(ctx context.Context) error {
 	for _, item := range batch {
 		deltas = append(deltas, *item)
 	}
-	if err := store.FlushStats(ctx, deltas); err != nil {
-		s.remerge(batch)
-		return err
-	}
-	return nil
-}
-
-func (s *Stats) remerge(batch map[statKey]*StatDelta) {
+	err := store.FlushStats(ctx, deltas)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for key, delta := range batch {
-		existing, ok := s.pending[key]
-		if !ok {
-			if len(s.pending) >= statsMaxPendingKeys {
-				continue
-			}
-			copied := *delta
-			s.pending[key] = &copied
-			continue
-		}
-		existing.PV += delta.PV
-		existing.UV += delta.UV
-		if delta.HasValue {
-			existing.SumValue += delta.SumValue
-			if !existing.HasValue {
-				existing.MinValue = delta.MinValue
-				existing.MaxValue = delta.MaxValue
-				existing.HasValue = true
+	s.flushing, s.reserved = nil, 0
+	if err != nil {
+		for key, delta := range batch {
+			if existing := s.pending[key]; existing != nil {
+				existing.merge(*delta)
 			} else {
-				if delta.MinValue < existing.MinValue {
-					existing.MinValue = delta.MinValue
-				}
-				if delta.MaxValue > existing.MaxValue {
-					existing.MaxValue = delta.MaxValue
-				}
+				s.pending[key] = delta
 			}
 		}
 	}
+	return err
+}
+
+// A store can look up individual buckets to avoid loading an entire range
+// when a pending delta could change which rows make the top N.
+type statKeyReader interface {
+	QueryStatKeys(context.Context, []StatPoint) ([]StatPoint, error)
+}
+
+func (k statKey) point() StatPoint {
+	return StatPoint{Domain: k.domain, Metric: k.metric, Dim: k.dim, DimValue: k.dimValue, Granularity: k.granularity, Bucket: k.bucket}
 }
 
 // Query returns persisted points merged with any unflushed in-memory deltas matching query.
 func (s *Stats) Query(ctx context.Context, query StatQuery) ([]StatPoint, error) {
-	if s == nil {
+	if s == nil || s.gate == nil {
 		return nil, nil
 	}
-	if strings.TrimSpace(query.Granularity) == "" {
+	query.Granularity = strings.TrimSpace(query.Granularity)
+	if query.Granularity == "" {
 		query.Granularity = StatDay
+	}
+	if err := s.gate.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	defer s.gate.Release(1)
+	allowed := make(map[string]bool, len(query.DimValues))
+	for _, v := range query.DimValues {
+		allowed[v] = true
 	}
 	s.mu.Lock()
 	store := s.store
-	s.mu.Unlock()
-
-	merged := make(map[statKey]StatPoint)
-	if store != nil {
-		stored, err := store.QueryStats(ctx, query)
-		if err != nil {
-			return nil, err
+	pending := make(map[statKey]StatDelta)
+	for k, d := range s.pending {
+		if matchesStatQuery(k, query) && (len(allowed) == 0 || allowed[k.dimValue]) {
+			pending[k] = *d
 		}
-		for _, pt := range stored {
-			k := statKey{
-				domain:      pt.Domain,
-				metric:      pt.Metric,
-				dim:         pt.Dim,
-				dimValue:    pt.DimValue,
-				granularity: pt.Granularity,
-				bucket:      pt.Bucket,
+	}
+	s.mu.Unlock()
+	merged := make(map[statKey]StatPoint)
+	addStored := func(rows []StatPoint) {
+		for _, pt := range rows {
+			if len(allowed) > 0 && !allowed[pt.DimValue] {
+				continue
 			}
+			k := statKey{pt.Domain, pt.Metric, pt.Dim, pt.DimValue, pt.Granularity, pt.Bucket}
 			merged[k] = pt
 		}
 	}
-
-	s.mu.Lock()
-	for k, delta := range s.pending {
-		if !matchesStatQuery(k, query) {
-			continue
+	if store != nil {
+		read := query
+		keys, canLookup := store.(statKeyReader)
+		if !canLookup && (len(pending) > 0 || len(allowed) > 0) {
+			read.Limit = 0
 		}
+		stored, err := store.QueryStats(ctx, read)
+		if err != nil {
+			return nil, err
+		}
+		addStored(stored)
+		if canLookup && read.Limit > 0 && len(stored) == read.Limit {
+			var missing []StatPoint
+			for k := range pending {
+				if _, ok := merged[k]; !ok {
+					missing = append(missing, k.point())
+				}
+			}
+			if len(missing) > 0 {
+				extra, err := keys.QueryStatKeys(ctx, missing)
+				if err != nil {
+					return nil, err
+				}
+				addStored(extra)
+			}
+		}
+	}
+	for k, d := range pending {
 		pt, ok := merged[k]
 		if !ok {
-			pt = StatPoint{
-				Domain:      delta.Domain,
-				Metric:      delta.Metric,
-				Dim:         delta.Dim,
-				DimValue:    delta.DimValue,
-				Granularity: delta.Granularity,
-				Bucket:      delta.Bucket,
-				PV:          delta.PV,
-				UV:          delta.UV,
-				SumValue:    delta.SumValue,
-				MinValue:    delta.MinValue,
-				MaxValue:    delta.MaxValue,
-			}
-		} else {
-			pt.PV += delta.PV
-			pt.UV += delta.UV
-			if delta.HasValue {
-				pt.SumValue += delta.SumValue
-				if pt.MinValue == 0 || (delta.MinValue > 0 && delta.MinValue < pt.MinValue) {
-					pt.MinValue = delta.MinValue
-				}
-				if delta.MaxValue > pt.MaxValue {
-					pt.MaxValue = delta.MaxValue
-				}
-			}
+			pt = k.point()
 		}
+		pt.Add(d)
 		merged[k] = pt
 	}
-	s.mu.Unlock()
 
 	out := make([]StatPoint, 0, len(merged))
 	for _, pt := range merged {
@@ -435,7 +453,16 @@ func (s *Stats) Query(ctx context.Context, query StatQuery) ([]StatPoint, error)
 		if out[i].PV != out[j].PV {
 			return out[i].PV > out[j].PV
 		}
-		return out[i].DimValue < out[j].DimValue
+		if out[i].DimValue != out[j].DimValue {
+			return out[i].DimValue < out[j].DimValue
+		}
+		if out[i].Domain != out[j].Domain {
+			return out[i].Domain < out[j].Domain
+		}
+		if out[i].Metric != out[j].Metric {
+			return out[i].Metric < out[j].Metric
+		}
+		return out[i].Dim < out[j].Dim
 	})
 	if query.Limit > 0 && len(out) > query.Limit {
 		out = out[:query.Limit]

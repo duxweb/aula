@@ -17,6 +17,33 @@ Whenever Runa already provides a capability or helper, **always use it directly 
 
 Before writing helper code or guessing method signatures, read **`references/api-cheatsheet.md`** for verified signatures and config structs.
 
+### Choose a concurrency mechanism
+
+| Work | API and lifetime |
+| --- | --- |
+| One bounded batch | `parallel.Map(ctx, limit, items, fn)` returns results in input order. Check the batch error and each `Result.Err`, including `parallel.ErrNotStarted`. `parallel.ForEach` cancels on the first error and joins workers. Pass the callback context into I/O. |
+| Process-local background work | `host.NewExecutor(host.ExecutorConfig{Name: name, Workers: n, Capacity: c, Timeout: timeout})` returns a unit and an error. Register once via `app.Host(unit)`. `Submit(ctx, fn)` waits for admission. `TrySubmit(fn)` returns false on rejection. Handle rejection and inspect `Info()`. Jobs use the executor context. Drain and stop via the host. |
+| Jobs needing retries or recovery | Register task handlers, queues and workers. Check every registration error. Choose a persistent driver for recovery. Keep handlers idempotent. |
+| Requests per calendar minute | Share `registry.AllowMinute(ctx, ruleName, limit, now, keys...)`. A named rule selects the driver. Check both the error and `result.Allowed`. Use `ForRule` for other window semantics. |
+| Concurrent in-flight work | Share `rate.NewGate()` per service or inject `redis.NewGate(client, prefix, ttl)` from `rate/redis` across instances. `TryAcquire(ctx, key, limit)` returns a permit, admitted flag and error. For waiting use `Acquire` with a deadline. Run work with `permit.Context()` and defer release through the end of streaming. Handle lease loss and release errors. |
+| Single-owner operation | `lock.TryWith(ctx, locker, key, fn, opts...)` returns an acquired flag and error. Use `locker.With` to wait. Persist idempotency in the same transaction as the business change. |
+
+For form IDs that accept unsigned integers, decimal strings, null and blank strings, use `route.FormUint64`. Blank and null values map to zero. Keep explicit presence tracking for patches where clearing has a distinct meaning.
+
+For complete bounded payloads use `core.ReadAllLimit(reader, limit)` and handle `core.ErrTooLarge`. Use a truncated reader only for intentional previews. For atomic cache reservations use `cache.ConditionalSetter[T].SetIfAbsent` where supported. Avoid separate reads and writes for admission.
+
+### Shared route adapters
+
+- Use `resource.Handle` or `resource.HandleTyped` for dynamic resource actions. Use `route.HandleTyped` for a dynamic HTTP method outside a resource. Keep path joining, typed input, schema and response rendering together. Preserve the difference between `ActionName` and the group-qualified `Permission`.
+- Use `item.SkipsAuth()` and `item.SkipsPermission()` when projecting route metadata into a console or plugin. Only an explicit boolean false skips checks. Test optional auth, named permissions, missing metadata and middleware behavior.
+
+### Stream and worker ownership
+
+- For bounded SSE framing use `core/sse.Events(reader, maxBytes)`. The protocol adapter owns terminal markers, usage and error frames. Bound header wait and idle reads separately. Stop on write or flush failure via `http.NewResponseController(w)`. After committing headers, stop failover and record interruptions. Test fragmented frames, heartbeat, missing terminal, cancellation and a provider that keeps its connection open.
+- Use `uistream.PullEvents` or `PullMessages` with `defer stop()` scoped to one stream. Pass the request context to producers. A stop releases the waiting consumer, but a third-party read must honor cancellation. Keep `orostore.ListAll` and `FindByID` behind explicit administrator authorization.
+- Use `registry.LookupService[T]()` for exact local dependencies. For custom queue drivers, `JobMessage.ForPush` prepares a fresh reservation. Acknowledge only after a successful handoff. Use `RequiresLeaseRenewal() bool` only for drivers whose lease behavior requires an override. Test rejected requeue, lost lease and shutdown while a worker is busy.
+- Prefer managed batch cache reads and writes. Reuse shared Redis configuration in optional drivers. Preserve named connection defaults, module overrides and explicitly supplied client ownership.
+
 ## 1. Architecture & Module Layout
 
 - **Core**: `github.com/duxweb/runa` — lifecycle, DI, config, commands, host units.

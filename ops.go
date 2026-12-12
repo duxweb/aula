@@ -46,6 +46,7 @@ type ScheduledTask struct {
 	Label              string               `json:"label"`
 	LabelKey           string               `json:"label_key,omitempty"`
 	Description        string               `json:"description,omitempty"`
+	DefaultJobKey      string               `json:"default_job_key,omitempty"`
 	DefaultCron        string               `json:"default_cron,omitempty"`
 	DefaultQueue       string               `json:"default_queue,omitempty"`
 	AllowConcurrent    bool                 `json:"allow_concurrent,omitempty"`

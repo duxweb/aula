@@ -58,7 +58,7 @@ func Handle[Input, Output any](kit *Kit, request RequestContract[Input, Output],
 		call.Output = output
 		call.Handled = true
 		return nil
-	}, append([]event.ListenerOption{event.Meta("aula.request", true)}, options...)...)
+	}, append(options[:len(options):len(options)], event.Meta("aula.request", true), event.Queue(""), event.Isolate(false))...)
 	return nil
 }
 

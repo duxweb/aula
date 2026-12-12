@@ -3,8 +3,11 @@ package aula
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -172,6 +175,90 @@ func TestAPIQueryHelperAndOpenAPI(t *testing.T) {
 			if !gotParams[want] {
 				t.Fatalf("GET %s missing OpenAPI query param %q (got: %+v)", path, want, gotParams)
 			}
+		}
+	}
+}
+
+func TestAPIResourceFiltersOrderingAndLimits(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenDatabase(ctx, t.TempDir(), setup.DatabaseConfig{Driver: "sqlite", DSN: "review.sqlite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	app := New().Database(db)
+	kit := app.Kit()
+	if err := kit.Models(apiDemoArticle{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"demo", "slug", "ordered", "zero"} {
+		b := APIResource[apiDemoArticle](kit, kit.API().Group, "demo."+name, "/"+name).SortFields(crud.SortField{Name: "title", Field: "Title"}).Filters(filter.In[uint64]("ids").Field("ID"), filter.Between[uint64]("range").Field("ID"))
+		if name == "ordered" {
+			b.Sort("ID", "asc")
+		}
+		if name == "zero" {
+			b.Page(0, 100)
+		}
+		b.CRUD(func(cb *crud.Builder[apiDemoArticle, *oro.ModelQuery[apiDemoArticle]]) {
+			if name == "slug" {
+				cb.Key("Title")
+			}
+			for _, action := range []crud.Action{crud.ListAction, crud.ShowAction} {
+				cb.Route(action).Meta(APISkipAuthMeta, true)
+			}
+		})
+		if err := b.Register(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.Freeze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Runa().Shutdown(ctx)
+	for _, v := range []string{"Alpha", "Beta", "Résumé"} {
+		if _, err := db.Use[apiDemoArticle]().Create(ctx, &apiDemoArticle{Title: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := kit.RouteRegistry().Handler()
+	for path, want := range map[string][]uint64{
+		"demo?sort=-title": {3, 2, 1}, "demo?title_sort=desc": {3, 2, 1}, "ordered?title_sort=desc": {3, 2, 1},
+		"demo?ids%5B%5D=2": {2}, "demo?ids=2": {2}, "demo?range=1,2": {1, 2}, "zero": {1, 2, 3}, "slug/Beta": {2},
+		"demo?page=502": nil, "demo?page=" + strconv.Itoa(math.MaxInt): nil,
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/"+path, nil))
+		if want == nil {
+			if w.Code != 400 {
+				t.Errorf("%s: got %d, want 400", path, w.Code)
+			}
+			continue
+		}
+		var reply struct {
+			ID   uint64
+			Data []apiDemoArticle
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		var got []uint64
+		if reply.ID != 0 {
+			got = append(got, reply.ID)
+		}
+		for _, v := range reply.Data {
+			got = append(got, v.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", path, got, want)
+		}
+	}
+	result, err := QueryOf(db.Use[apiDemoArticle](), PageQuery{Keyword: "RÉSUMÉ"}).Search("Title").Paginate(ctx)
+	if err != nil || len(result.Data) != 1 || result.Data[0].ID != 3 {
+		t.Fatalf("Unicode search: %v, %v", result, err)
+	}
+	for _, page := range []int{math.MaxInt, math.MaxInt/2 + 2} {
+		if _, err := QueryOf(db.Use[apiDemoArticle](), PageQuery{Page: page}).Paginate(ctx); err == nil {
+			t.Errorf("page %d accepted", page)
 		}
 	}
 }

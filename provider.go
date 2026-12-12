@@ -23,6 +23,7 @@ import (
 	"github.com/duxweb/runa/middleware/requestid"
 	runaprovider "github.com/duxweb/runa/provider"
 	"github.com/duxweb/runa/queue"
+	"github.com/duxweb/runa/rate"
 	"github.com/duxweb/runa/route"
 	runtime "github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/schedule"
@@ -151,6 +152,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*route.Registry, error) { return route.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*auth.Registry, error) { return auth.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*event.Registry, error) { return event.New(), nil })
+	runaprovider.ProvideDefault(ctx, func(do.Injector) (*rate.Registry, error) { return rate.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*cache.Registry, error) { return cache.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*lock.Registry, error) { return lock.New(), nil })
 	runaprovider.ProvideDefault(ctx, func(do.Injector) (*storage.Registry, error) {
@@ -170,6 +172,10 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		return err
 	}
 	eventReg, err := runaprovider.Invoke[*event.Registry](ctx)
+	if err != nil {
+		return err
+	}
+	rateReg, err := runaprovider.Invoke[*rate.Registry](ctx)
 	if err != nil {
 		return err
 	}
@@ -204,6 +210,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 	app := p.cfg.app
 	if app == nil {
 		kit := newKitShell(routes, authReg, eventReg, cacheReg, storageReg, lockReg, logReg, cfgStore)
+		kit.rates = rateReg
 		kit.tasks = taskReg
 		kit.queues = queueReg
 		if schedReg != nil {
@@ -220,6 +227,7 @@ func (p *aulaProvider) Init(commandCtx context.Context, ctx runaprovider.Context
 		kit.events = eventReg
 		kit.cache = cacheReg
 		kit.storage = storageReg
+		kit.rates = rateReg
 		kit.tasks = taskReg
 		kit.queues = queueReg
 		if schedReg != nil {

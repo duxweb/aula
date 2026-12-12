@@ -27,7 +27,7 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
 - **Pagination, Analytics Aggregation & Large-Column Projection**:
   - **SQL-only pagination (`pageSize <= 100`, everywhere)**: NEVER load unbounded tables with `.Get()` and slice in Go memory—this applies to HTTP list endpoints, `crud/orostore`, AND internal/contract RPC list helpers. Always filter (`oro.Field(...).ContainsFold(kw)`), count, and paginate in SQL via `Count` + `Limit`/`Offset` (always cap `pageSize <= 100`), `SimplePaginate(ctx, page, perPage)` (skips `COUNT(*)` via `LIMIT+1` probe), or `CursorPaginate(ctx, cursor, size)` (O(1) keyset pagination with NULL-aware tie-breakers; keep `Select`/`Join` columns aligned with cursor order columns).
   - **Exclude heavy blobs on lists**: Never select large `Text()`/JSON columns (prompts, instructions, markdown, release notes, raw bodies) in list queries — use `.Select(...)` to project only list columns, or mark them `.Hidden()` in `Define(...)` and fetch via `.SelectHidden(...)` only on detail/edit queries.
-  - **SQL aggregates & bounded scheduled jobs**: Push dashboard/analytics counts and sums to SQL `COUNT`/`SUM`/`GROUP BY` (or stream minimal columns via `.Select(...).ChunkSeq(ctx, 1000)`). Scheduled jobs MUST filter due timestamps in SQL `WHERE` before `ChunkSeq` — never load all `"active"` rows into memory.
+  - Filter due timestamps in SQL. Push aggregates into SQL or select only required columns. Use `ChunkSeq` for stable sets. Use `ChunkByIDSeq` with the primary key selected when processing changes the matching set. Keep the cursor key immutable. Test more than one batch and concurrent claims.
 - **Streaming (`iter.Seq2`, Go 1.23+ / 1.27+)**:
   - `ChunkSeq(ctx, size)` / `ChunkByIDSeq(ctx, size)` / `LazyByID(ctx, batchSize)` — stream large tables with bounded memory and early `break` cancellation.
 - **Atomic Counters, Batch Writes & Destructive Read Guards**:
@@ -43,6 +43,16 @@ Oro (`github.com/duxweb/oro`, Go 1.27+) is a zero-codegen generic ORM using Go 1
   - **Tier A (Subjects & Financial/Audit Core)**: Account subjects (e.g. `MemberUser`) embed `softdelete.SoftDeleteFields` (`WithDeleted()` / `OnlyDeleted()` / `Restore` / `ForceDelete`), anonymize unique identifiers (`username`/`email`/`phone`) on deletion so they can be re-registered, and are NEVER physically deleted once referenced by financial history; financial ledgers/orders/usage records are NEVER cascade-deleted — resolve historical subject names via `.WithDeleted()` (falling back gracefully to `"Deleted User #ID"`).
   - **Tier B (Private Credentials & Social State)**: Sessions, OAuth bindings, API keys, likes/collects/follows are revoked or deleted on `EventAccountDeleted` to protect privacy and release unique constraints.
   - **Tier C (Referenced Config/Plans/Channels)**: Refuse physical delete (`409 Conflict`) or disable/soft-delete while referenced by active records.
+
+### Transaction and reporting boundaries
+
+- Use `db.TransactionContext` and pass its callback context through every participating query and local service call. Check write errors and affected rows when claiming a record. Lock multiple rows in a stable order. Replaying an idempotency key must match the original operation.
+- Inside a transaction, `db.OnCommitContext(ctx, func(after context.Context) { ... })` schedules work after the outer commit. Check its registration error. Use `after` for queries in the callback. It preserves request values and other database bindings while clearing the committed transaction. Outside a transaction registration returns `oro.ErrTransactionRequired`.
+- For an indexed lookup over a page of foreign keys use `q.LoadByKeys(ctx, "ID", ids, func(row *User) uint64 { return row.ID })`. Include the key in projections and use a unique field. Apply authorization and tenant scopes before loading. The method deduplicates and batches inputs, skips empty lookups and omits missing rows. Use eager loading for declared relations.
+- Use `oro.Time("created_at").BucketSQL(driver, unit, oro.TimeBucketOptions{UTC: true})` for hourly, daily, ISO weekly or monthly projections. Supported units are `hour`, `day`, `week` and `month`. Use a trusted physical column, handle dialect errors and keep the half-open range predicate on the indexed column. Choose calendar presets and presentation labels at the application layer.
+
+- For repeated grants, back the business key with a unique constraint. Use the created flag from `FirstOrCreate` to decide whether to emit a grant. Claim state transitions with the expected status or prior timestamp and check affected rows. Prefer `Upsert` for replacing singleton settings and `Increment` for counters. Verify timestamps and generated values.
+- Map aggregate rows into typed projections with `MapTo[T]()` and check conversion errors. Batch related IDs with `LoadByKeys`, then restore caller order where needed. Reuse an existing authorized snapshot during one operation. For a mutable price or balance, read again inside the transaction when the operation requires current state.
 
 ## 3. Verification Gate
 

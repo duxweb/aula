@@ -23,7 +23,7 @@ Install the full chain via `npx skills add duxweb/aula`. Route specialized work 
 
 ## 2. Standardized Module Structure & File Organization
 
-Every Aula module is its own Go module with strict boundaries enforced by `aulatest.InspectStructure`:
+Publish independent modules with their own `go.mod`. Application modules can share a parent `go.mod`. Run `aulatest.InspectStructure` at each module directory.
 
 ```text
 <module>/
@@ -35,7 +35,7 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
 ├── api/                       # Public/client API controllers (kit.API())
 ├── web/                       # Public SSR / webhook / static controllers (kit.Web())
 ├── contract/                  # Cross-module interfaces & DTOs (zero dependency on own module)
-├── event/                     # Event names, payloads & listener registration
+├── event/                     # Typed request handlers, listeners and registration hooks
 ├── internal/
 │   ├── model/<entity>.go      # Oro models (one entity/aggregate per file)
 │   ├── service/<domain>.go    # Pure business logic (NO runa/route imports)
@@ -51,12 +51,26 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
 └── locales/                   # en-US.json & zh-CN.json (100% key parity)
 ```
 
-- **Four hard structure rules (`aulatest.InspectStructure`)**:
+- **Structure checks in `aulatest.InspectStructure`**:
   1. `module_root`: Only `module.go` and `assets.go` may sit at the module root.
   2. `service_transport`: `internal/service/` MUST NOT import `github.com/duxweb/runa/route`.
   3. `controller_root_import`: `admin/` and `api/` MUST NOT import the module root package (receive `*aula.Kit` / services via constructor).
   4. `contract_dependency`: `contract/` MUST NOT import its own module or subpackages.
 - **No handler logic in `module.go`**: Keep `module.go` strictly for wiring (`kit.Assets`, models, services, `admin.Register`, `api.Register`, menus, events, scheduled tasks, queues, tools).
+
+### Decide where reuse belongs
+
+- Trace the existing Kit, Runa, Oro and Lumi methods before extracting anything. When the capability exists, migrate the caller and update the example that led to duplication. Add a public method only when independent callers share the same semantics and failure handling.
+- Keep transport-independent concurrency, locks and rate drivers in Runa. Keep dialects, query composition and transaction state in Oro. Put browser behavior in Lumi. Aula owns the integration between these libraries and the HTTP, module and asset contracts.
+- Official module capabilities live in their public packages. Import `github.com/duxweb/aula-modules/system/files` for storage settings and file handling. Keep plan entitlements, account keys, billing policy, service-specific fallbacks, and CLI flag precedence in the consuming project.
+- For multi-repository work inspect `go env GOWORK` and `go list -m -json all`. Check actual module directories, including nested Runa modules. Run the consumer with the local workspace. Verify pinned versions separately with `GOWORK=off` before release.
+- See [backend recipes](references/kit-api.md#reuse-checklist) for page conversion, concurrency, transaction events, settings and files.
+
+### Module interaction
+
+- Put public event names, DTOs and typed request contracts in the owning module's `contract/`. Wire listeners and handlers in `event/`. Keep role checks in the authorized controller and project only the fields callers need. Avoid importing peer implementations, reading their tables or reaching into their service registry.
+- Use `aula.Handle` and `aula.Request` for a single answer, synchronous hooks for vetoes, `kit.Events().OnSource` for executable extensions, and `kit.EmitAfterCommit` for notifications. See [event and worker decisions](references/kit-api.md#event-and-worker-decisions).
+- Run checks with a missing optional module, a failing handler, rollback and replay. For changing a shared helper check its consumers in the same workspace. Add a regression test to the layer owning the failure.
 
 ## 3. Core Backend Contracts
 
@@ -67,7 +81,7 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
     - Standard list/show/CRUD `/api` endpoints: use **`aula.APIResource[Model](kit, group, name, path)`** (`.Actions(...)`, `.Page(20, 100)` / `.Scroll(20, 100)`, `.Search(...)`, `.Filters(filter.*)`, `.DateRange("created_at", "CreatedAt")`, `.Sort(...)`, `.Owner(field, resolver)`) — no admin menus/RBAC, automatic SQL pagination and OpenAPI 3.1 query params.
     - Custom/aggregated `/api` list endpoints: embed **`aula.PageQuery`** (`page`, `pageSize <= 100`, `keyword`, `sort`, `created_at[gte/lte]`) into the typed input struct and return **`*aula.PageResult[T]`** via **`aula.QueryOf(q, in.PageQuery).Eq(...).In(...).Search(...).DateRange(...).AllowedSorts(...).Paginate(ctx)`** (or `.SimplePaginate(ctx)`) — never hand-roll `parseAPIPageParams`.
 - **Root-Cause Fixes Over Caller Patches**: When hitting a bug, leak, or missing capability, fix it at the root (core framework, Oro ORM, shared helper, or UI component) instead of scattering workarounds, redundant null-check wrappers, or dialect patches across callers.
-- **Automatic Request Locale & Unified i18n**: Aula wires Runa's `routes.Lang` (`?lang=` → `X-Lang` → `kit.AddLangSource` → `lang` cookie → `Accept-Language` → `kit.DefaultLocale()`) and `routes.Translator` backed by module `locales/*.json` + runtime overrides (`kit.OnLoadLanguages`), injecting the negotiated locale into `ctx.Context()` (`aula.LocaleFromContext(ctx)`). Route handlers use `ctx.Lang()`, `ctx.T(key, params)`, and **`ctx.Error(status, "<module>.err.<name>", params)`** (auto-translated — NEVER return raw English debug strings, bare `err.Error()`, or double-wrap `kit.Translator(ctx)` inside `ctx.Error`); service/queue/job code uses **`kit.T(ctx, key, params...)`** or **`kit.Translate(locale, key, params...)`** (NEVER call `AssetRegistry().Translate(...)` directly in services). NEVER manually read `Accept-Language` or hardcode `"zh-CN"` (use `ctx.Lang()` / `kit.DefaultLocale()`), and do not add nil-check wrappers around `kit.Translator(ctx)` (always non-nil). Audit global coverage and Go handlers via **`go run . i18n:audit [--locale zh-CN] [--module <name>] [--json] [--strict]`**.
+- **Automatic Request Locale & Unified i18n**: Aula wires Runa's `routes.Lang` (`?lang=` → `X-Lang` → `kit.AddLangSource` → `lang` cookie → `Accept-Language` → `kit.DefaultLocale()`) and `routes.Translator` backed by module `locales/*.json` + runtime overrides (`kit.OnLoadLanguages`), injecting the negotiated locale into `ctx.Context()` (`aula.LocaleFromContext(ctx)`). Route handlers use `ctx.Lang()`, `ctx.T(key, params)`, and **`ctx.Error(status, "<module>.err.<name>", params)`** (auto-translated — NEVER return raw English debug strings, bare `err.Error()`, or double-wrap `kit.Translator(ctx)` inside `ctx.Error`); service/queue/job code uses **`kit.T(ctx, key, params...)`** or **`kit.Translate(locale, key, params...)`** (NEVER call `AssetRegistry().Translate(...)` directly in services). Use `kit.RequestLocale(ctx)` for a matched locale, preserving route overrides and the default fallback, and do not add nil-check wrappers around `kit.Translator(ctx)` (always non-nil). Audit global coverage and Go handlers via **`go run . i18n:audit [--locale zh-CN] [--module <name>] [--json] [--strict]`**.
   - **`kit.Web()`** (`/`): Public web/SSR routes (defaults to `.SkipDoc()`).
   - **Isolation**: NEVER register routes directly on `kit.RouteRegistry().Group(...)` without `.Doc("<domain>")` or `.SkipDoc()`, or they leak into every OpenAPI doc. Protect docs via `openapi.BasicAuth` / `config/app.toml` `[openapi]`.
 - **List Pagination, Standardized CRUD, Lean List Payloads, Default Sorting & 422 Validation**:
@@ -88,7 +102,8 @@ Every Aula module is its own Go module with strict boundaries enforced by `aulat
   - NEVER register standalone `kit.Pages()` routes or sidebar `kit.Menus()` for single-form module settings. Embed `all:settings` in `assets.go`, register `settings/<module>.json` into System Settings via `kit.AddSettingsSection(aula.SettingsSection{...})`, and expose `GET`/`PUT /{module}/settings/{id}` with typed `param:"id"` documentation. `PUT /{module}/settings/{id}` MUST validate known section `{id}` (return HTTP 400 on unknown ID, never fall through) and merge incoming JSON keys over the current settings view so partial updates never zero out omitted fields.
   - **2nd-Level Sidebar Menu Grouping (mandatory for >= 5 items)**: When a top-level module menu has 5 or more entries, NEVER pile them into one flat list. Organize them by functional domain into 2–4 semantic 2nd-level subgroups via `menu.Dir("<module>", ...).Children(menu.Dir("<module>.<group>", ...).LabelKey("<module>.group.<group>").Sort(...), ...)` (2–4 items per group, e.g. `accounts` / `service` / `security`, mirroring `system` and `ai`), and point each `menu.Preset(...)` at its subgroup alias via `.Parent("<module>.<group>")`.
 - **Unified Schedules, Queues, Stats, Tools & Access Logs**:
-  - Periodic jobs: `kit.AddScheduledTask(...)` (in `Register`) + `kit.UpsertScheduledJob(..., PreserveSchedule: true)` (in `Boot`). Async queues: `kit.AddQueueWorker(...)` + `kit.AddQueue(...)`. Do NOT register custom `kit.Host(...)` ticker loops.
+  - Define one `aula.ScheduledTask`. Call `kit.AddScheduledTask(spec, handler)` in Register and `kit.EnsureScheduledJob(ctx, spec)` in Boot when a default schedule is needed. Preserve existing job keys via `DefaultJobKey`. Use `UpsertScheduledJob` for multiple jobs or custom settings.
+  - Call `kit.AddWorkerQueue(queueDef, workerDef)` for a dedicated pair with implicit bindings. Use separate `AddQueueWorker` and `AddQueue` for shared groups. Propagate registration errors. Keep retry policy in one place. Use the scheduler for business recurrence and leave queue selection to it. Reserve host timers for lifecycle work such as lease renewal and buffer flushing.
   - Analytics: `kit.Stats()` with orthogonal `Dims` (`total`, `app`, `route`, `target`, `region`, `device`).
   - AI Agent tools: expose safe domain actions via `kit.Tools()` and context providers via `kit.AddAssistantMention(...)`.
   - Access log static skip: Aula skips `GET`/`HEAD` on `/admin/lumi/`, `/admin/assets/`, `/admin/ext/`, `/admin/i18n/`, `/admin/uploads/`, `/public/`, `/assets/`, `/static/`, `/uploads/`, `/favicon.*`, `/robots.txt` automatically; add custom paths at app entry via `aula.WithAccessLogSkipPaths(...)` / `app.AccessLogSkipPaths(...)` or inside modules via `kit.AccessLogSkipPaths(...)`.

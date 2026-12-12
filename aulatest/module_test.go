@@ -272,3 +272,28 @@ func TestEveryPermissionRuleRejectsItsViolation(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectStructureUsesNearestModuleAndRelativePath(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":                                 "module example.org/outer\n",
+		"project/go.mod":                         "module \"example.org/application\" // nearest declaration\n",
+		"project/app/billing/admin/register.go":  "package admin\nimport _ \"example.org/application/app/billing\"",
+		"project/app/billing/contract/events.go": "package contract\nimport _ \"example.org/application/app/billing/internal/model\"",
+		"project/app/billing/contract/other.go":  "package contract\nimport _ \"example.org/application/app/billing_extra/contract\"",
+		"project/app/billing/api/register.go":    "package api\nimport _ \"example.org/outer/project/app/billing\"",
+	}
+	for rel, content := range files {
+		file := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issues := InspectStructure(filepath.Join(root, "project", "app", "billing"))
+	if len(issues) != 2 || !hasIssue(issues, "controller_root_import") || !hasIssue(issues, "contract_dependency") {
+		t.Fatalf("unexpected nested module diagnostics: %+v", issues)
+	}
+}

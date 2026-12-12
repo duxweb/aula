@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -130,12 +130,11 @@ func main() {
 	defer cancel()
 
 	var samples []soakSample
-	var samplesMu sync.Mutex
-	var stopSampler atomic.Bool
+	var sampler sync.WaitGroup
 
 	started := time.Now()
 	if *sampleEvery > 0 {
-		go func() {
+		sampler.Go(func() {
 			ticker := time.NewTicker(*sampleEvery)
 			defer ticker.Stop()
 			record := func(elapsed int, gc bool) {
@@ -143,7 +142,7 @@ func main() {
 				if m == nil {
 					return
 				}
-				samplesMu.Lock()
+
 				samples = append(samples, soakSample{
 					ElapsedSec:  elapsed,
 					Goroutines:  int(asFloat(m["goroutines"])),
@@ -153,10 +152,10 @@ func main() {
 					DBInUse:     int(asFloat(m["db_in_use"])),
 					DBWaitCount: int64(asFloat(m["db_wait_count"])),
 				})
-				samplesMu.Unlock()
+
 			}
 			record(0, false)
-			for !stopSampler.Load() {
+			for {
 				select {
 				case <-ctx.Done():
 					return
@@ -164,7 +163,7 @@ func main() {
 					record(int(time.Since(started).Seconds()), false)
 				}
 			}
-		}()
+		})
 	}
 
 	var wg sync.WaitGroup
@@ -173,6 +172,7 @@ func main() {
 		go func(workerID int) {
 			defer wg.Done()
 			rng := rand.New(rand.NewPCG(uint64(workerID+1), uint64(time.Now().UnixNano())))
+			// Stop scheduling at the deadline. Drain accepted requests under the client timeout.
 			for ctx.Err() == nil {
 				roll := rng.IntN(100)
 				var (
@@ -184,49 +184,48 @@ func main() {
 				case roll < 70:
 					ep = "GET /api/admin/items"
 					page := rng.IntN(5) + 1
-					req, err = http.NewRequestWithContext(ctx, http.MethodGet,
+					req, err = http.NewRequest(http.MethodGet,
 						fmt.Sprintf("%s/api/admin/items?page=%d&pageSize=20&status=active", *baseURL, page), nil)
 				case roll < 90:
 					ep = "GET /api/admin/dashboard"
-					req, err = http.NewRequestWithContext(ctx, http.MethodGet, *baseURL+"/api/admin/dashboard", nil)
+					req, err = http.NewRequest(http.MethodGet, *baseURL+"/api/admin/dashboard", nil)
 				case roll < 96:
 					ep = "POST /api/admin/items"
-					req, err = http.NewRequestWithContext(ctx, http.MethodPost, *baseURL+"/api/admin/items", bytes.NewReader(postPayload))
+					req, err = http.NewRequest(http.MethodPost, *baseURL+"/api/admin/items", bytes.NewReader(postPayload))
 					if err == nil {
 						req.Header.Set("Content-Type", "application/json")
 					}
 				default:
 					ep = "PUT /api/admin/items/:id"
 					id := rng.IntN(1000) + 1
-					req, err = http.NewRequestWithContext(ctx, http.MethodPut,
+					req, err = http.NewRequest(http.MethodPut,
 						fmt.Sprintf("%s/api/admin/items/%d", *baseURL, id), bytes.NewReader(putPayload))
 					if err == nil {
 						req.Header.Set("Content-Type", "application/json")
 					}
 				}
 				if err != nil {
-					continue
+					log.Fatal(err)
 				}
 				req.Header.Set("Authorization", authHeader)
 				t0 := time.Now()
 				resp, err := client.Do(req)
 				elapsedMs := float64(time.Since(t0).Microseconds()) / 1000.0
 				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
+
 					stats[ep].record(elapsedMs, false)
 					continue
 				}
-				_, _ = io.Copy(io.Discard, resp.Body)
+				_, readErr := io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
-				stats[ep].record(elapsedMs, resp.StatusCode >= 200 && resp.StatusCode < 300)
+				stats[ep].record(float64(time.Since(t0).Microseconds())/1000, readErr == nil && resp.StatusCode >= 200 && resp.StatusCode < 300)
 			}
 		}(w)
 	}
 	wg.Wait()
 	elapsedSec := time.Since(started).Seconds()
-	stopSampler.Store(true)
+	sampler.Wait()
+	client.CloseIdleConnections()
 
 	var cooldown *soakSample
 	if *sampleEvery > 0 {
@@ -280,8 +279,13 @@ func main() {
 		"cooldown":     cooldown,
 	}
 	if *outJSON != "" {
-		b, _ := json.MarshalIndent(report, "", "  ")
-		_ = os.WriteFile(*outJSON, b, 0o644)
+		b, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := os.WriteFile(*outJSON, b, 0o644); err != nil {
+			log.Fatal(err)
+		}
 	}
 	fmt.Printf("Total: %d reqs (%.1f RPS), %d errors in %.1fs (c=%d)\n", totalReq, float64(totalReq)/elapsedSec, totalErr, elapsedSec, *concurrency)
 	for _, r := range rows {

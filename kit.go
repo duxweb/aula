@@ -36,6 +36,8 @@ import (
 	"github.com/duxweb/runa/middleware/requestid"
 	"github.com/duxweb/runa/provider"
 	"github.com/duxweb/runa/queue"
+	"github.com/duxweb/runa/rate"
+	runaresource "github.com/duxweb/runa/resource"
 	"github.com/duxweb/runa/route"
 	runaruntime "github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/schedule"
@@ -46,6 +48,7 @@ import (
 // Kit exposes Aula registries to modules.
 type Kit struct {
 	events         *event.Registry
+	sourceEvents   *sync.Map
 	routes         *route.Registry
 	admin          *route.Group
 	api            *route.Group
@@ -60,6 +63,7 @@ type Kit struct {
 	toolMeta       *toolCatalog
 	storage        *storage.Registry
 	cache          *cache.Registry
+	rates          *rate.Registry
 	tasks          *task.Registry
 	queues         *queue.Registry
 	schedules      *schedule.Registry
@@ -208,6 +212,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 	}
 	kit := &Kit{
 		events:             eventReg,
+		sourceEvents:       &sync.Map{},
 		routes:             routes,
 		apiState:           newAPIState(),
 		menus:              menu.NewRegistry(),
@@ -219,6 +224,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		toolMeta:           newToolCatalog(),
 		storage:            storageReg,
 		cache:              cacheReg,
+		rates:              rate.New(),
 		tasks:              task.New(),
 		queues:             queue.New(),
 		schedules:          schedule.New(),
@@ -311,6 +317,9 @@ func (kit *Kit) Storage() *storage.Registry { return kit.storage }
 
 // Cache returns the host's named cache pools.
 func (kit *Kit) Cache() *cache.Registry { return kit.cache }
+
+// Rates returns the application rate registry shared by API and module handlers.
+func (kit *Kit) Rates() *rate.Registry { return kit.rates }
 
 // Tasks returns Runa's shared task registry.
 func (kit *Kit) Tasks() *task.Registry { return kit.tasks }
@@ -483,26 +492,25 @@ type AdminGroup struct {
 
 // Resource starts a set of permissioned routes under a resource path.
 func (group *AdminGroup) Resource(path string) *AdminResource {
-	return &AdminResource{group: group, path: path, module: group.module}
+	base := runaresource.New(group.Group, strings.TrimLeft(path, "/"))
+	if group.module != "" {
+		base.Meta("module", group.module)
+	}
+	return &AdminResource{base: base}
 }
 
-// AdminResource groups route actions under a stable permission name.
-type AdminResource struct {
-	group  *AdminGroup
-	path   string
-	name   string
-	module string
-}
+// AdminResource adapts Runa resources to Aula's module-scoped permission names.
+type AdminResource struct{ base *runaresource.Resource }
 
 // Name sets the dotted resource name used by permissions.
 func (resource *AdminResource) Name(name string) *AdminResource {
-	resource.name = strings.Trim(name, ".")
+	resource.base.Name(name)
 	return resource
 }
 
-// Permission returns the permission identifier for an action.
+// Permission returns the permission identifier without the admin route group.
 func (resource *AdminResource) Permission(action string) string {
-	return joinName(resource.name, action)
+	return resource.base.ActionName(action)
 }
 
 // List registers the resource list action.
@@ -566,56 +574,11 @@ func TypedDelete[Input, Output any](resource *AdminResource, action, path string
 }
 
 func typedResourceRoute[Input, Output any](resource *AdminResource, method, action, path string, handler route.TypedHandler[Input, Output]) *route.Route {
-	item := resource.register(method, action, path, func(ctx *route.Context) error {
-		input, err := ctx.Input[Input]()
-		if err != nil {
-			return err
-		}
-		output, err := handler(ctx, input)
-		if err != nil {
-			return err
-		}
-		return ctx.RenderOutput(output)
-	})
-	return item.Schema(route.TypedSchema[Input, Output]())
+	return resource.base.HandleTyped(method, action, strings.TrimLeft(path, "/"), handler)
 }
 
 func (resource *AdminResource) register(method, action, path string, handler route.Handler) *route.Route {
-	fullPath := joinPath(resource.path, path)
-	item := resource.group.Handle(method, fullPath, handler)
-	if name := resource.Permission(action); name != "" {
-		item.Name(name).Meta("resource", resource.name).Meta("action", action)
-	}
-	if resource.module != "" {
-		item.Meta("module", resource.module)
-	}
-	return item
-}
-
-func joinName(prefix, name string) string {
-	prefix = strings.Trim(prefix, ".")
-	name = strings.Trim(name, ".")
-	if prefix == "" {
-		return name
-	}
-	if name == "" {
-		return prefix
-	}
-	return prefix + "." + name
-}
-
-func joinPath(prefix, path string) string {
-	prefix = strings.TrimRight("/"+strings.TrimLeft(prefix, "/"), "/")
-	if prefix == "/" {
-		prefix = ""
-	}
-	if path == "" || path == "/" {
-		if prefix == "" {
-			return "/"
-		}
-		return prefix
-	}
-	return prefix + "/" + strings.TrimLeft(path, "/")
+	return resource.base.Handle(method, action, strings.TrimLeft(path, "/"), handler)
 }
 
 type kitService struct {
@@ -799,7 +762,7 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 		if r.Method != "ANY" {
 			pattern = r.Method + " " + r.Path
 		}
-		if adminRouteSkipAuth(r) {
+		if r.SkipsAuth() {
 			if _, dup := seenSkipAuth[pattern]; !dup {
 				seenSkipAuth[pattern] = struct{}{}
 				safeMuxHandle(skipAuth, pattern, adminRouteApproval(true))
@@ -814,7 +777,7 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 			seenMux[pattern] = struct{}{}
 			safeMuxHandle(mux, pattern, adminRouteApproval(r.MetaAs[bool](AdminAPIRequireApproval)))
 		}
-		if isBlockedAdminAPIPath(r.Path) || adminRouteSkipAuth(r) {
+		if isBlockedAdminAPIPath(r.Path) || r.SkipsAuth() {
 			continue
 		}
 		method := strings.ToUpper(strings.TrimSpace(r.Method))
@@ -828,7 +791,7 @@ func compileCapabilityIndex(routes []*route.Route) *capabilityIndex {
 			method:         method,
 			path:           r.Path,
 			name:           r.RouteName,
-			skipPermission: adminRouteSkipPermission(r),
+			skipPermission: r.SkipsPermission(),
 			entry: AdminAPIEndpoint{
 				Method:      method,
 				Path:        r.Path,

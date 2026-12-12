@@ -237,7 +237,7 @@ func (kit *Kit) registerDictionaryRoutes() {
 		if err != nil {
 			return err
 		}
-		locale := kit.Locale(ctx.Request().Header.Get("Accept-Language"))
+		locale := kit.RequestLocale(ctx)
 		translate := kit.TranslatorFor(locale)
 		rows := make([]map[string]any, 0, len(entries))
 		for _, entry := range entries {

@@ -58,6 +58,17 @@ npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./
   - Keep zod Catalog definitions in framework-free `/catalog` subpaths (`@duxweb/lumi/catalog`, `@duxweb/lumi-ui/catalog`, `@duxweb/lumi-admin/catalog`) free of React.
   - **Global English-first code standard**: All source code, comments, built-in prompts, tool descriptions, fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in locale files (`messages.ts` locale maps, `locales/<locale>.json`). AI tool display names resolve via `lumi.agent.tool.<toolName>`.
 
+### Refreshing data and editing configuration
+
+- For a runtime dashboard call `runtime.lumi.useCustom({ url, method: 'GET', query, enabled, refetchInterval: 30000 })`. Intervals are milliseconds. Include every filter in `query`, and disable incomplete ranges. Read `result.data?.data`, `isLoading` and `error`. The hook handles visibility, foreground refresh and stale responses. Keep the last successful data visible on a background error.
+- Render driver-defined fields with `SchemaFields` and `valueFormat: "json"` for serialized configuration. Keep labels, dependencies, types, options and secret flags in the server schema. Redaction and preservation of secrets must be enforced on the server.
+
+### Streaming and lazy features
+
+- Keep DOM and focus behavior in browser adapters. In Lumi core reuse `parseSseJson` with a payload guard for compatible JSON event streams. Keep protocol completion checks with the adapter. Forward AbortSignal through fetch, refresh and retries. Cancel the reader on early return.
+- Tie history, tools and draft updates to the active identity, conversation and request. An older completion must leave the current request intact. Test overlapping sends, failed history, logout, explicit stop and a stale tool result.
+- In Admin reuse `cacheModule` and `createLazyComponent` for shared dynamic imports. A rejected load must be retryable. Check the initial bundle, lazy chunks, isolated install and embedded asset references after a build.
+
 ## 4. Validate Before Finishing (Mandatory)
 
 ```sh

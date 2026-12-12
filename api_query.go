@@ -2,6 +2,7 @@ package aula
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strings"
 
@@ -39,6 +40,8 @@ func (q PageQuery) Normalize() (page, pageSize, offset int) {
 	if pageSize > 100 {
 		pageSize = 100
 	}
+	// Keep this legacy, non-error API safe even when used directly.
+	page = min(page, math.MaxInt/pageSize)
 	return page, pageSize, (page - 1) * pageSize
 }
 
@@ -152,18 +155,24 @@ func (h *QueryHelper[Model]) Search(fields ...string) *QueryHelper[Model] {
 // DateRange filters `field` using PageQuery's CreatedAfter / CreatedBefore parameters.
 // Bare dates (YYYY-MM-DD) for CreatedBefore cover the entire end day.
 func (h *QueryHelper[Model]) DateRange(field string) *QueryHelper[Model] {
-	if start, ok := rangeTime(h.pq.CreatedAfter); ok {
-		h.query = h.query.Where(oro.Field(field).Gte(start))
+	h.query, _ = applyDateRange(h.query, field, h.pq.CreatedAfter, h.pq.CreatedBefore)
+	return h
+}
+
+func applyDateRange[M any](query *oro.ModelQuery[M], field, after, before string) (*oro.ModelQuery[M], bool) {
+	start, hasStart := rangeTime(after)
+	if hasStart {
+		query = query.Where(oro.Field(field).Gte(start))
 	}
-	if end, ok := rangeTime(h.pq.CreatedBefore); ok {
-		raw := strings.TrimSpace(h.pq.CreatedBefore)
-		if !strings.Contains(raw, "T") && !strings.Contains(raw, " ") {
-			h.query = h.query.Where(oro.Field(field).Lt(end.AddDate(0, 0, 1)))
+	end, hasEnd := rangeTime(before)
+	if hasEnd {
+		if len(strings.TrimSpace(before)) == len("2006-01-02") {
+			query = query.Where(oro.Field(field).Lt(end.AddDate(0, 0, 1)))
 		} else {
-			h.query = h.query.Where(oro.Field(field).Lte(end))
+			query = query.Where(oro.Field(field).Lte(end))
 		}
 	}
-	return h
+	return query, hasStart || hasEnd
 }
 
 // AllowedSorts applies a validated sort expression from PageQuery.Sort against `allowed`
@@ -199,53 +208,46 @@ func (h *QueryHelper[Model]) AllowedSorts(defaultField string, defaultDesc bool,
 	return h
 }
 
+// Checked returns the normalized page parameters or a client error on overflow.
+func (q PageQuery) Checked() (int, int, int, error) {
+	page, size, offset := q.Normalize()
+	if q.Page > page {
+		return 0, 0, 0, &HTTPError{Status: http.StatusBadRequest, Code: "invalid_page", Message: "Page offset is too large"}
+	}
+	return page, size, offset, nil
+}
+
 // Paginate executes SQL COUNT + LIMIT/OFFSET and returns a standard PageResult.
 func (h *QueryHelper[Model]) Paginate(ctx context.Context) (*PageResult[*Model], error) {
-	page, pageSize, offset := h.pq.Normalize()
-	total, err := h.query.Count(ctx)
+	page, size, offset, err := h.pq.Checked()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := h.query.Limit(pageSize).Offset(offset).Get(ctx)
+	result, err := h.query.Paginate(size).Page(ctx, page)
 	if err != nil {
 		return nil, err
 	}
-	if rows == nil {
-		rows = []*Model{}
-	}
-	return &PageResult[*Model]{
-		Data: rows,
-		Meta: PageMeta{
-			Total:    total,
-			Page:     page,
-			PageSize: pageSize,
-			HasMore:  int64(offset+len(rows)) < total,
-		},
-	}, nil
+	return pageResult(result.Items, PageMeta{Page: page, PageSize: size, Total: result.Total, HasMore: int64(offset)+int64(len(result.Items)) < result.Total}), nil
 }
 
 // SimplePaginate fetches pageSize+1 rows without COUNT(*) and sets Meta.HasMore.
 func (h *QueryHelper[Model]) SimplePaginate(ctx context.Context) (*PageResult[*Model], error) {
-	page, pageSize, offset := h.pq.Normalize()
-	rows, err := h.query.Limit(pageSize + 1).Offset(offset).Get(ctx)
+	page, size, _, err := h.pq.Checked()
 	if err != nil {
 		return nil, err
 	}
-	hasMore := len(rows) > pageSize
-	if hasMore {
-		rows = rows[:pageSize]
+	result, err := h.query.SimplePaginate(ctx, page, size)
+	if err != nil {
+		return nil, err
 	}
+	return pageResult(result.Items, PageMeta{Page: page, PageSize: size, HasMore: result.HasMore}), nil
+}
+
+func pageResult[T any](rows []T, meta PageMeta) *PageResult[T] {
 	if rows == nil {
-		rows = []*Model{}
+		rows = []T{}
 	}
-	return &PageResult[*Model]{
-		Data: rows,
-		Meta: PageMeta{
-			Page:     page,
-			PageSize: pageSize,
-			HasMore:  hasMore,
-		},
-	}, nil
+	return &PageResult[T]{Data: rows, Meta: meta}
 }
 
 // APIResourceBuilder registers a lightweight Runa CRUD resource on any /api route.Group
@@ -414,20 +416,11 @@ func (b *APIResourceBuilder[Model]) Register() error {
 		name, field := item[0], item[1]
 		cb.ListQuery(func(c *crud.Context[Model], query *oro.ModelQuery[Model]) (*oro.ModelQuery[Model], error) {
 			values := c.Request().URL.Query()
-			if start, ok := rangeTime(values.Get(name + "[gte]")); ok {
+			filtered, applied := applyDateRange(query, field, values.Get(name+"[gte]"), values.Get(name+"[lte]"))
+			if applied {
 				c.MarkFiltered()
-				query = query.Where(oro.Field(field).Gte(start))
 			}
-			if end, ok := rangeTime(values.Get(name + "[lte]")); ok {
-				c.MarkFiltered()
-				raw := strings.TrimSpace(values.Get(name + "[lte]"))
-				if !strings.Contains(raw, "T") && !strings.Contains(raw, " ") {
-					query = query.Where(oro.Field(field).Lt(end.AddDate(0, 0, 1)))
-				} else {
-					query = query.Where(oro.Field(field).Lte(end))
-				}
-			}
-			return query, nil
+			return filtered, nil
 		})
 	}
 	for _, configure := range b.configure {

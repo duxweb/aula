@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/duxweb/aula/assets"
 )
 
 // The explicit command supports CI, installed tools and a neighboring Lumi
@@ -90,7 +92,7 @@ func catalogIssues(t testing.TB, filesystem fs.FS, catalogPaths ...string) []Iss
 		if err != nil || entry.IsDir() || !strings.HasSuffix(name, ".json") {
 			return err
 		}
-		data, err := fs.ReadFile(filesystem, name)
+		data, err := assets.ReadPage(filesystem, name)
 		if err != nil {
 			return err
 		}

@@ -8,12 +8,14 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/duxweb/aula"
+	"golang.org/x/mod/modfile"
 )
 
 // Issue identifies a violated module or page rule.
@@ -59,19 +61,33 @@ func CheckModule(t testing.TB, root string, assets fs.FS, locales []string, opti
 	CheckPages(t, assets, locales, settings)
 }
 
+// moduleImportPath supports standalone Go modules and application modules
+// such as app/orders that share a go.mod with their parent application.
+func moduleImportPath(root string) string {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return ""
+	}
+	for dir := absolute; ; dir = filepath.Dir(dir) {
+		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		if err == nil {
+			base := modfile.ModulePath(data)
+			relative, err := filepath.Rel(dir, absolute)
+			if base == "" || err != nil {
+				return ""
+			}
+			return path.Join(base, filepath.ToSlash(relative))
+		}
+		if !os.IsNotExist(err) || dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
+}
+
 // InspectStructure provides the same source checks for tooling and rule tests.
 func InspectStructure(root string) []Issue {
 	var issues []Issue
-	modulePath := ""
-	if data, err := os.ReadFile(filepath.Join(root, "go.mod")); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 2 && fields[0] == "module" {
-				modulePath = strings.Trim(fields[1], `"`)
-				break
-			}
-		}
-	}
+	modulePath := moduleImportPath(root)
 	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

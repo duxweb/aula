@@ -233,18 +233,6 @@ func normalizeAdminAPIPath(rawPath string, extraQuery map[string]string) (string
 	return cleanPath, targetURL, nil
 }
 
-func adminRouteSkipAuth(item *route.Route) bool {
-	if item == nil || item.MetaData == nil {
-		return false
-	}
-	value, ok := item.MetaData["auth"].(bool)
-	return ok && !value
-}
-
-func adminRouteSkipPermission(item *route.Route) bool {
-	return item != nil && item.MetaData != nil && item.MetaData["can"] != nil && !item.MetaAs[bool]("can")
-}
-
 func adminMethodRisk(method string) string {
 	switch method {
 	case http.MethodGet:

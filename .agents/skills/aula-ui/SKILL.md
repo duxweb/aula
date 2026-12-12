@@ -19,6 +19,8 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
   - `settings/<section>.json` — settings fragment
   - **`openDrawer.params.src` MUST be an absolute module asset URL** (`"/admin/assets/<module>/pages/<file>.json"`), never relative `"pages/<file>.json"` (enforced by `aulatest`).
 
+Prefer a single form for create and edit. If the two pages need distinct roots, actions or permissions, put their common element map in a sibling file such as `levels.elements`. Set `"sharedElements": "levels.elements"` beside `root` and `elements` on each page. Use unique IDs across shared and local maps. Aula expands the map before validation and serving. Validate the expanded pages with `aulatest`.
+
 ## 2. Scenario → Component Decision Matrix
 
 ### A. Page & Container Scenarios
@@ -70,7 +72,7 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
   - **Concise labels + bundled icon**: Keep button text short and scannable (typically 2 Chinese chars / 1–2 English words, e.g. `添加`/`plus`, `获取`/`download`, `同步`/`refresh`, `导入`/`upload`, `导出`/`download`, `应用`, `保存`, `取消`); NEVER use verbose phrases like `同步官方价` or `解析并应用价格` (put detailed copy in drawer titles or field help).
   - **Uniform button size**: All text action buttons in headers, section toolbars, and drawer/modal footers use default `md` size (never mix `sm` and `md`).
   - **Hierarchy via inverted primary button only**: Use `appearance="solid"` (inverted button) exclusively for the single primary action per bar/footer, and `appearance="outline"` uniformly for every sibling secondary button — NEVER mix `ghost`/`soft` text buttons alongside `outline`/`solid` buttons in the same toolbar or footer.
-  - **No manual Refresh buttons (auto-refresh required)**: NEVER add a manual "Refresh" / "刷新" button to dashboards, analytics, monitoring, or list toolbars. Always reload reactively on filter/time-range changes and run silent, visibility-aware background polling (`setInterval` + `document.visibilityState` listener, e.g. `30s` for real-time monitoring and `60s` for business analytics) that updates data without flashing loading spinners or clearing existing state on transient errors.
+  - **Dashboard refresh**. Bind all filters to `query` in `runtime.lumi.useCustom({ url, method: 'GET', query, enabled, refetchInterval: 30000 })`. Use 60000 ms for business analytics. Disable incomplete custom ranges. The hook handles hidden tabs, visibility changes and stale requests. Render `result.data?.data` and show an initial loading state only while no data exists. Omit duplicate timers, visibility listeners and manual refresh controls.
 - **Icon-only `rowActions`**: Bind `"activeRow": { "$bindState": "/list/row" }` on `ListPage` (enforced by `aulatest`). Pass `label` + bundled `icon` (never plain text buttons; never mix status badges into the `actions` column). See **`references/patterns.md`** for unified semantic icon mapping.
 - **Default component sizing (never shrink proactively)**: Keep every component (inputs, selects, pickers, buttons, tabs, segmented controls, switches, tables, overlays) at its default size (`md`, `100%` width for form controls in overlays) unless there is a specific reason — NEVER proactively pass `size="sm"` / `size="xs"` to shrink components; reserve `size="sm"` + `shape="square"` + `appearance="ghost"` strictly for icon-only table row actions.
 - **Explicit `clearable: true`**: Lumi pickers default `clearable` to `false`; EVERY **optional** `Select`, `MultiSelect`, `AutoComplete`, `TreeSelect`, `Cascader`, `Date*Picker`, `IconPicker`, and `ColorPicker` MUST set `"clearable": true`.
@@ -86,6 +88,12 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 - **Clean chrome**: Never use middle-dot (`·`/`•`) separators; never put counts in tabs; keep Chinese tab labels equal-length & concise (`全部 / 业务 / 单页 / 表单`); valid `LumiButton` sizes are `'sm' | 'md' | 'lg'` only; always use `EmptyState` / `Empty` (never bare `<p>`/`<div>` empty text).
 - **Safelist, bundled icons & JS namespace**: Use only compiled `public-utilities.css` utilities and verified bundled HugeIcons (full lists + `runtime.admin` vs `runtime.ui` split in **`references/patterns.md`**).
 - **i18n & Global English-First Code**: Every user-facing string MUST use `{ "$t": "key" }` / `t('key', 'fallback')` with 100% `zh-CN.json` / `en-US.json` parity. All page source code, comments, English fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in `locales/<locale>.json`.
+
+### AI workspace and extensions
+
+- Use the built-in `AgentWorkspace` and the configured Lumi transport. Register backend tools and mentions through Aula. Keep streaming, cancellation, token refresh and history ownership with the existing client.
+- Verify switching sessions or identities during a stream, stopping a tool call, resending a draft and reopening a lazy panel after a load failure. Verify the empty, loading and error states with localization.
+- When changing the embedded Admin client, rebuild the base from its workspace, check size budgets and compare the complete asset tree. Verify every generated import resolves. Keep generated filenames and hashes under the build tool's control.
 
 ## 5. Verification Gate
 
