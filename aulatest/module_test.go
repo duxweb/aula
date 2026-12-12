@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -295,5 +296,16 @@ func TestInspectStructureUsesNearestModuleAndRelativePath(t *testing.T) {
 	issues := InspectStructure(filepath.Join(root, "project", "app", "billing"))
 	if len(issues) != 2 || !hasIssue(issues, "controller_root_import") || !hasIssue(issues, "contract_dependency") {
 		t.Fatalf("unexpected nested module diagnostics: %+v", issues)
+	}
+}
+
+func TestCatalogPackageMatchesEmbeddedAdmin(t *testing.T) {
+	b, err := os.ReadFile("../base/VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "@duxweb/lumi-admin ")
+	if !ok || catalogPackage != "@duxweb/lumi-check@"+version {
+		t.Fatalf("catalog package %q does not match the embedded admin %q", catalogPackage, b)
 	}
 }

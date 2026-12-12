@@ -15,6 +15,8 @@ import (
 	"github.com/duxweb/aula/assets"
 )
 
+const catalogPackage = "@duxweb/lumi-check@0.1.8"
+
 // The explicit command supports CI, installed tools and a neighboring Lumi
 // checkout. It never requires Node or lumi-check in the deployed Go binary.
 func catalogCommand() ([]string, bool) {
@@ -43,7 +45,7 @@ func catalogCommand() ([]string, bool) {
 			break
 		}
 	}
-	return []string{"npx", "--yes", "@duxweb/lumi-check"}, true
+	return []string{"npx", "--yes", catalogPackage}, true
 }
 
 func runCatalogCheck(command []string, directory, name string, data []byte, catalogPath string) []Issue {
