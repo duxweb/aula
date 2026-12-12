@@ -4,10 +4,34 @@ This isolated Go module (`benchmarks/stress-bench`) measures **Aula** under prod
 
 1. **Phase 1 — Concurrency Ladder (`c = 16 → 1024`)**: Authenticated Bearer + RBAC paginated DB reads (`GET /api/admin/items`) and `aula.Cache` singleflight cached reads (`GET /api/admin/dashboard`).
 2. **Phase 2 — Mixed Read/Write Workload (`c = 128`, `c = 256`)**: 70% paginated DB read, 20% cached dashboard, 6% validated DB insert (`POST`), 4% DB update (`PUT`).
-3. **Phase 3 — 60s Soak & Leak Stability**: Continuous `c = 128` mixed R/W load sampling `/debug/metrics` and OS RSS every 10s, followed by a 5s cooldown + GC check to verify zero Goroutine, heap, or DB connection leaks.
-4. **Phase 4 — `-race` Concurrency & Thundering Herd**: 100-goroutine `aula.Cache` singleflight coalescing + 32-worker concurrent R/W under `go test -race -count=1`.
+3. **Phase 3 — 60s Soak & Leak Stability**: Continuous `c = 128` mixed R/W load sampling `/debug/metrics` and OS RSS every 10s, followed by a 5s cooldown + GC check to inspect resource retention and database connection use.
+4. **Phase 4 — `-race` Concurrency & Thundering Herd**: 100-goroutine `aula.Cache` singleflight coalescing + 32-worker concurrent R/W under `go test -race -count=1`. A separate synchronized burst exercises 1,024 admin requests against temporary SQLite.
 
-## Reference Environment
+## Concurrent handler checks
+
+Run these commands from this directory with Go and a C compiler. Only Aula uses a local replacement. The other dependencies use published versions.
+
+```bash
+GOWORK=off go test -mod=readonly -race -count=5 -v ./...
+GOWORK=off go test -mod=readonly -run '^$' -bench '^BenchmarkAdminParallel$' -cpu=1,4,8,14 -benchmem -benchtime=750ms -count=3 ./server
+```
+
+The burst test prepares 1,024 workers behind one barrier and checks authenticated responses, 103 distinct committed writes and pool drainage. The handler benchmarks use RunParallel, 2,000 seed rows, eight SQLite connections, warm routes and disabled HTTP logging. Each operation clones a request and records the response. The CPU setting controls GOMAXPROCS and the default worker count. The reported req/s is aggregate throughput. Use the HTTP ladder separately to exercise TCP connection setup.
+
+## Fresh TCP connections
+
+From this directory, run the following on the target host or inside the target network namespace.
+
+```bash
+../../scripts/check-http-backlog.sh 1024
+AULA_TEST_TCP_BURST=1 GOWORK=off go test -mod=readonly -run '^TestColdConnectionBurst$' -count=3 -v ./server
+```
+
+The first command reads the kernel ceiling. It returns 1 below the requested burst size and 2 on invalid input or an unavailable reading. Run the second command even when the ceiling is low to measure actual behavior. Each round starts a Runa listener on loopback with temporary SQLite and releases 1,024 workers together. Each worker opens a fresh connection, with no proxy, connection reuse or application retries. It checks HTTP 200, 20 rows and a total of 1,000 active items. Linux CI runs three rounds. The test needs room for both ends of every socket in one process. Allow at least 4,096 file descriptors. For longer runs, check available client ports and TIME_WAIT sockets before interpreting connection errors.
+
+If the queue fills, follow the [listener capacity checks](../../RELEASE.md#listener-capacity) and restart the process before repeating the same test. The check does not modify the host.
+
+## Historical reference environment
 
 - **Hardware**: Apple M4 Pro (14-core CPU, 64 GB RAM), macOS `darwin/arm64`
 - **Go**: `go1.27.4`
@@ -20,7 +44,7 @@ This isolated Go module (`benchmarks/stress-bench`) measures **Aula** under prod
 
 ### 1a. Authenticated RBAC + MySQL 8.4 Paginated Read (`GET /api/admin/items?page=1&pageSize=20&status=active`)
 
-| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |
+| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Request Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 16 | 21,700.0 | 0.71 | 1.01 | 1.18 | 0 | 23 | 10.4 | 18 / 0 |
 | 64 | 24,150.0 | 2.00 | 6.40 | 15.26 | 0 | 26 | 14.0 | 21 / 0 |
@@ -29,11 +53,11 @@ This isolated Go module (`benchmarks/stress-bench`) measures **Aula** under prod
 | 512 | 25,395.3 | 17.47 | 44.66 | 61.49 | 0 | 69 | 32.2 | 64 / 718,651 |
 | 1024 | 25,901.4 | 34.06 | 90.44 | 124.32 | 922* | 68 | 52.3 | 63 / 975,772 |
 
-> *At `c = 1024` (~130k requests in 5s), the MySQL 64-connection pool holds steady at `63/64` open connections while macOS loopback socket queuing introduces ~0.7% client errors (`922`). Up through `c = 512`, error rate is strictly **0.00%**.
+> *This historical run recorded 922 errors at 1,024 clients. Lower levels can also fail with a small listen queue. Current reports separate transport errors from HTTP status failures. The current dashboard also invalidates its cached counts on insert, so mixed workload results are not directly comparable.
 
 ### 1b. Authenticated RBAC + `aula.Cache` Singleflight Dashboard (`GET /api/admin/dashboard`)
 
-| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors |
+| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Request Errors |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 16 | 85,440.1 | 0.16 | 0.37 | 0.52 | 0 |
 | 64 | 96,148.7 | 0.43 | 1.92 | 2.36 | 0 |
@@ -81,9 +105,9 @@ Mix: **70%** `GET /api/admin/items`, **20%** `GET /api/admin/dashboard`, **6%** 
 | 60 | 310 | 19.51 | 159.25 | 64 | 64 |
 | **+65 (cooldown + GC)** | **70** | **15.35** | **159.25** | **63** | **0** |
 
-- **Zero Goroutine Leaks**: Goroutines stayed flat (`310–330`) during load and dropped cleanly to `70` after cooldown.
-- **Zero Memory Leaks**: `HeapInuse` stayed within `17.5–20.5 MB` throughout and dropped to `15.35 MB` after GC; OS `RSS` remained flat at `159.25 MB`.
-- **Zero Connection Leaks**: `DB InUse` returned to `0` immediately after load stopped.
+- **Goroutine sample**: Goroutines stayed flat (`310–330`) during load and dropped cleanly to `70` after cooldown.
+- **Memory sample**: `HeapInuse` stayed within `17.5–20.5 MB` throughout and dropped to `15.35 MB` after GC; OS `RSS` remained flat at `159.25 MB`.
+- **Connection sample**: `DB InUse` returned to `0` immediately after load stopped.
 
 ---
 
@@ -110,4 +134,4 @@ SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
 
 Use an isolated server and a new results directory. Set BENCH_RESULTS to retain each run. MySQL must be supplied via BENCH_DSN and may contain benchmark rows afterwards. The runner never creates or drops a MySQL database. The default SQLite directory is temporary.
 
-Set RAMP_WORKERS=1024 to include a mixed run that starts workers over five seconds and then holds load for fifteen seconds. The reported duration includes ramp and drain. The connection ladder starts clients simultaneously and reports transport failures separately from the mixed workload. Set STRICT_BURST=1 to fail on any ladder errors. Do not interpret a successful ramp as evidence that the operating system can accept the same number of simultaneous new connections. Run the ladder on the target platform and proxy. The reference measurements above are historical.
+Set RAMP_WORKERS=1024 to include a mixed run that starts workers over five seconds and then holds load for fifteen seconds. The reported duration includes ramp and drain. The connection ladder starts clients simultaneously and reports transport failures separately from the mixed workload. Any transport error or non-2xx response on the ladder fails the run by default. Use STRICT_BURST=0 only for diagnostics. Keep the default for release checks. Do not interpret a successful ramp as evidence that the operating system can accept the same number of simultaneous new connections. Run the ladder on the target platform and proxy. The reference measurements above are historical.

@@ -9,6 +9,8 @@ LADDER_DURATION="${LADDER_DURATION:-5s}"
 RESULTS="${BENCH_RESULTS:-${ROOT}/results}"
 mkdir -p "${ROOT}/bin" "${RESULTS}"
 
+"${ROOT}/../../scripts/check-http-backlog.sh" 1024 || echo "Continuing to measure actual connection failures." >&2
+
 echo "=== Building stress-server & loadgen ==="
 (cd "${ROOT}" && GOWORK=off CGO_ENABLED=1 go build -mod=readonly -o bin/stress-server ./server && GOWORK=off go build -mod=readonly -o bin/loadgen ./loadgen)
 
@@ -90,37 +92,38 @@ res = sys.argv[1]
 def parse_oha(path):
     d = json.load(open(path))
     pct = d.get("latencyPercentiles", {})
-    errs = 0
+    http_errors = 0
     for code, cnt in d.get("statusCodeDistribution", {}).items():
         if not str(code).startswith("2"):
-            errs += int(cnt)
-    for msg, cnt in d.get("errorDistribution", {}).items():
-        errs += int(cnt)
+            http_errors += int(cnt)
+    transport_errors = sum(map(int, d.get("errorDistribution", {}).values()))
+    if not any(d.get("statusCodeDistribution", {}).values()) and not transport_errors:
+        raise SystemExit(f"{path}: no requests recorded")
     return (
         d["summary"]["requestsPerSec"],
         pct.get("p50", 0) * 1000,
         pct.get("p95", 0) * 1000,
         pct.get("p99", 0) * 1000,
-        errs,
+        http_errors, transport_errors,
     )
 
 burst_errors = 0
 print("\n### Phase 1: Concurrency Ladder — Authenticated DB Paginated Read (`GET /api/admin/items`)")
-print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |")
-print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Non-2xx | Transport Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |")
+print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
 for c in (16, 64, 128, 256, 512, 1024):
-    rps, p50, p95, p99, errs = parse_oha(os.path.join(res, f"ladder_items_c{c}.json"))
+    rps, p50, p95, p99, http_errors, transport_errors = parse_oha(os.path.join(res, f"ladder_items_c{c}.json"))
     m = json.load(open(os.path.join(res, f"ladder_items_c{c}_metrics.json")))
-    burst_errors += errs
-    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {errs} | {int(m['goroutines'])} | {m['heap_inuse_mb']:.1f} | {int(m['db_open'])} / {int(m['db_wait_count'])} |")
+    burst_errors += http_errors + transport_errors
+    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {http_errors} | {transport_errors} | {int(m['goroutines'])} | {m['heap_inuse_mb']:.1f} | {int(m['db_open'])} / {int(m['db_wait_count'])} |")
 
 print("\n### Phase 1b: Concurrency Ladder — Authenticated Cached Dashboard (`GET /api/admin/dashboard`)")
-print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors |")
-print("| ---: | ---: | ---: | ---: | ---: | ---: |")
+print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | Non-2xx | Transport Errors |")
+print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 for c in (16, 64, 128, 256, 512, 1024):
-    rps, p50, p95, p99, errs = parse_oha(os.path.join(res, f"ladder_dash_c{c}.json"))
-    burst_errors += errs
-    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {errs} |")
+    rps, p50, p95, p99, http_errors, transport_errors = parse_oha(os.path.join(res, f"ladder_dash_c{c}.json"))
+    burst_errors += http_errors + transport_errors
+    print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {http_errors} | {transport_errors} |")
 
 print("\n### Phase 3: Soak Samples")
 soak = json.load(open(os.path.join(res, "soak.json")))
@@ -142,7 +145,7 @@ for name in checks:
         raise SystemExit(f"{name}: empty run or failed requests")
 if burst_errors:
     print(f"Warning: {burst_errors} burst errors across the connection ladder", file=sys.stderr)
-    if os.environ.get("STRICT_BURST") == "1":
+    if os.environ.get("STRICT_BURST") != "0":
         raise SystemExit("Connection burst gate failed")
 if not cd or cd["db_in_use"]:
     raise SystemExit("Missing cooldown sample or connections still in use")

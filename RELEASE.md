@@ -28,6 +28,12 @@ Starter and Sailry enable Runa Observe when AULA_MONITOR_TOKEN is nonblank. Use 
 
 Scrape runa_http_requests_total, runa_http_errors_total, runa_http_request_duration_seconds_bucket, runa_queue_jobs and runa_runtime_goroutines. Compare latency and failure rates against the service's tested goals. Alert on sustained unready replicas, failed jobs, growing backlog and missing scrapes. Inspect the worker heartbeat, lease expiry, message ID and the last committed business state before replay. Isolate a failing upstream and check for partial streamed output before retry. Configure shared quota, rate, cache and lock drivers for multi-replica deployments. Validate failover with independent clients. Acknowledged broker delivery does not make a database commit and an external message atomic.
 
+## Listener capacity
+
+Run `scripts/check-http-backlog.sh 1024` with the expected simultaneous new connection count in each listener's network namespace. The kernel ceiling is an upper bound. Check the proxy's configured backlog and open file limits separately. A full accept queue can reset new connections before HTTP middleware runs. Changing SQL pool sizes or worker counts cannot enlarge that queue.
+
+For a 1,024-connection burst, a starting point with headroom is 4,096. Have the host operator record the original value and review the impact on other listeners before tuning `net.core.somaxconn` on Linux or `kern.ipc.somaxconn` on macOS. Check the Linux SYN queue separately if handshakes drop. Restart the Go process after a change because Go can cache the ceiling and existing sockets retain their queue settings. Reload or restart the proxy as appropriate. Repeat the [fresh connection test](benchmarks/stress-bench/README.md#fresh-tcp-connections) and verify the deployed proxy path separately. Record the validated setting in deployment configuration. To roll back, restore the recorded value and recreate listeners.
+
 ## Upgrade and rollback
 
 1. Drain traffic, stop new scheduled work and allow active requests and workers to finish. Record unsettled payments and queue positions. Pause all writers before a consistent snapshot. Back up configuration including keys, database, plugin versions, uploads, external object versions and the previous executable. Encrypt the backup and verify it can be restored to a separate root.

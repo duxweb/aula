@@ -23,12 +23,16 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run Go Benchmarks
+      - name: Run Go benchmarks
+        env:
+          GOWORK: "off"
+          BENCHTIME: ${{ inputs.benchtime || '500ms' }}
+          COUNT: ${{ inputs.count || '3' }}
+        shell: bash
         run: |
-          go test -bench=. -benchmem -run '^$' \
-            -benchtime="${{ inputs.benchtime || '500ms' }}" \
-            -count="${{ inputs.count || '3' }}" \
-            ./... | tee aula-bench.txt
+          go test -bench=. -benchmem -run '^$' -benchtime="$BENCHTIME" -count="$COUNT" ./... | tee aula-bench.txt
+          cd benchmarks/stress-bench
+          go test -mod=readonly -bench '^BenchmarkAdminParallel$' -benchmem -run '^$' -benchtime="$BENCHTIME" -count="$COUNT" ./server | tee -a "$GITHUB_WORKSPACE/aula-bench.txt"
 
       - name: Upload benchmark log
         uses: actions/upload-artifact@v4

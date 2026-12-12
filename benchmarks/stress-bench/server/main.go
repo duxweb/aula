@@ -24,6 +24,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+const dashboardKey = "dashboard:summary"
 const stressToken = "aula-stress-bearer-token-v1"
 
 type StressItem struct {
@@ -68,7 +69,7 @@ type stressModule struct {
 	perms  map[string]bool
 }
 
-func (stressModule) Name() string { return "stress" }
+func (*stressModule) Name() string { return "stress" }
 
 func (m *stressModule) authorize(c *route.Context, perm string) bool {
 	hdr := c.Request().Header.Get("Authorization")
@@ -123,22 +124,19 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		if !m.authorize(c, "stress.dashboard.view") {
 			return nil
 		}
-		summary, err := m.cache.GetOrLoad(c.Request().Context(), "dashboard:summary", func(ctx context.Context) (dashboardSummary, error) {
-			total, err := m.db.Use[StressItem]().Count(ctx)
+		summary, err := m.cache.GetOrLoad(c.Request().Context(), dashboardKey, func(ctx context.Context) (dashboardSummary, error) {
+			// Read both counts from one snapshot while inserts are running.
+			summary, err := m.db.Table("stress_items").Select(
+				oro.Raw("COUNT(*) AS total_items"),
+				oro.Raw("COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_items"),
+			).MapTo[dashboardSummary]().First(ctx)
 			if err != nil {
 				return dashboardSummary{}, err
 			}
-			active, err := m.db.Use[StressItem]().Where("Status", "active").Count(ctx)
-			if err != nil {
-				return dashboardSummary{}, err
-			}
-			return dashboardSummary{
-				TotalItems:    total,
-				ActiveItems:   active,
-				ArchivedItems: total - active,
-				Driver:        m.driver,
-				CachedAt:      time.Now().UTC().Format(time.RFC3339),
-			}, nil
+			summary.ArchivedItems = summary.TotalItems - summary.ActiveItems
+			summary.Driver = m.driver
+			summary.CachedAt = time.Now().UTC().Format(time.RFC3339)
+			return *summary, nil
 		})
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
@@ -161,23 +159,17 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		}
 		status := strings.TrimSpace(c.Query[string]("status"))
 
-		countQ := m.db.Use[StressItem]()
-		listQ := m.db.Use[StressItem]()
+		query := m.db.Use[StressItem]()
 		if status != "" {
-			countQ = countQ.Where("Status", status)
-			listQ = listQ.Where("Status", status)
+			query = query.Where("Status", status)
 		}
-		total, err := countQ.Count(r.Context())
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
-		}
-		items, err := listQ.OrderByDesc("ID").Limit(pageSize).Offset((page - 1) * pageSize).Get(r.Context())
+		result, err := query.OrderByDesc("ID").Paginate(pageSize).Page(r.Context(), page)
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
 		}
 		return c.JSON(map[string]any{
-			"data":     items,
-			"total":    total,
+			"data":     result.Items,
+			"total":    result.Total,
 			"page":     page,
 			"pageSize": pageSize,
 		})
@@ -207,6 +199,7 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(map[string]string{"error": err.Error()})
 		}
+		m.cache.Delete(dashboardKey)
 		return c.Status(http.StatusCreated).JSON(created)
 	})
 
@@ -320,6 +313,21 @@ func seedItems(ctx context.Context, db *oro.DB, count int) error {
 	return nil
 }
 
+func newStressModule(db *oro.DB, sqlDB *sql.DB, driver string) *stressModule {
+	return &stressModule{
+		db:     db,
+		sqlDB:  sqlDB,
+		driver: driver,
+		cache:  aula.NewCache[string, dashboardSummary](64, 5*time.Second),
+		perms: map[string]bool{
+			"stress.dashboard.view": true,
+			"stress.items.list":     true,
+			"stress.items.create":   true,
+			"stress.items.update":   true,
+		},
+	}
+}
+
 func main() {
 	port := envOr("BENCH_PORT", "18380")
 	driver := envOr("BENCH_DRIVER", "sqlite")
@@ -341,19 +349,7 @@ func main() {
 		log.Fatalf("seed items: %v", err)
 	}
 
-	mod := &stressModule{
-		db:     db,
-		sqlDB:  sqlDB,
-		driver: driver,
-		cache:  aula.NewCache[string, dashboardSummary](64, 5*time.Second),
-		perms: map[string]bool{
-			"stress.dashboard.view": true,
-			"stress.items.list":     true,
-			"stress.items.create":   true,
-			"stress.items.update":   true,
-		},
-	}
-
+	mod := newStressModule(db, sqlDB, driver)
 	app := aula.New().AutoSync(false).Module(mod)
 	if err := app.Freeze(ctx); err != nil {
 		log.Fatalf("freeze aula: %v", err)

@@ -46,3 +46,22 @@ jobs:
 
       - name: Race tests
         run: go test -race -count=1 ./...
+
+      - name: Verify stress module and exercise concurrent requests
+        working-directory: benchmarks/stress-bench
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=1 ./...
+
+      - name: Check 1024 simultaneous fresh connections through Runa
+        working-directory: benchmarks/stress-bench
+        env:
+          AULA_TEST_TCP_BURST: "1"
+        run: |
+          if [[ $(ulimit -n) != unlimited ]] && (( $(ulimit -n) < 4096 )); then
+            ulimit -Sn 4096
+          fi
+          ../../scripts/check-http-backlog.sh 1024 || echo "::warning::Check listener capacity on this runner"
+          go test -mod=readonly -run '^TestColdConnectionBurst$' -count=3 -v ./server

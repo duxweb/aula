@@ -44,7 +44,7 @@ type raceModule struct {
 	seq   atomic.Uint64
 }
 
-func (raceModule) Name() string { return "race" }
+func (*raceModule) Name() string { return "race" }
 
 func (m *raceModule) Register(_ context.Context, kit *aula.Kit) error {
 	api := kit.RouteRegistry().Group("/api/race")
@@ -83,6 +83,7 @@ func (m *raceModule) Register(_ context.Context, kit *aula.Kit) error {
 		if err != nil {
 			return err
 		}
+		m.cache.Delete("count")
 		return c.Status(http.StatusCreated).JSON(created)
 	})
 	return nil
@@ -117,15 +118,16 @@ func TestAulaConcurrencyAndSingleflightRace(t *testing.T) {
 
 	mod := &raceModule{
 		db:    db,
-		cache: aula.NewCache[string, int64](32, 200*time.Millisecond),
+		cache: aula.NewCache[string, int64](32, 0),
 	}
 	app := aula.New().AutoSync(false).Module(mod)
 	if err := app.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
+	defer app.Runa().Shutdown(ctx)
 	handler := app.Kit().RouteRegistry().Handler()
 
-	// 1. Thundering herd: 100 concurrent callers collide on same uncached key -> singleflight <= 2 loads
+	// Use a non-expiring key so slow race builds do not introduce a second load.
 	var herdWG sync.WaitGroup
 	var herdErrs atomic.Int64
 	for i := 0; i < 100; i++ {
@@ -148,14 +150,15 @@ func TestAulaConcurrencyAndSingleflightRace(t *testing.T) {
 		t.Fatalf("expected singleflight to coalesce 100 concurrent loads into 1, got %d", loads)
 	}
 
-	// 2. Mixed concurrent reads + writes + cache invalidations + cancellations
+	// Mix reads and writes with explicit cache invalidation.
+	const workers, iterations = 32, 15
 	var rwWG sync.WaitGroup
 	var rwErrs atomic.Int64
-	for w := 0; w < 32; w++ {
+	for w := range workers {
 		rwWG.Add(1)
 		go func(id int) {
 			defer rwWG.Done()
-			for i := 0; i < 15; i++ {
+			for i := range iterations {
 				rec := httptest.NewRecorder()
 				switch (id + i) % 3 {
 				case 0:
@@ -184,5 +187,11 @@ func TestAulaConcurrencyAndSingleflightRace(t *testing.T) {
 	rwWG.Wait()
 	if rwErrs.Load() != 0 {
 		t.Fatalf("expected 0 errors in concurrent R/W race stress, got %d", rwErrs.Load())
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/race/cached", nil))
+	var result struct{ Count int64 }
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Count != workers*iterations/3 {
+		t.Fatalf("unexpected count after writes: status=%d body=%s", rec.Code, rec.Body)
 	}
 }
