@@ -1,11 +1,42 @@
 """Regression tests for the isolated release drills."""
+import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
 from release_app import snapshot_sqlite
+
+
+class ApplicationMetadataTest(unittest.TestCase):
+    def test_manifest_versions_match_independent_requirements(self):
+        script = Path(__file__).with_name("check-application.sh").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = "github.com/duxweb/aula-modules/knowledge"
+            (root / "go.mod").write_text(f"module example.com/demo\n\nrequire {path} v0.1.2\n")
+            (root / "go.sum").touch()
+            manifest = root / "aula.modules.json"
+
+            def run():
+                return subprocess.run(["bash", script, root, "--metadata-only"],
+                                      capture_output=True, text=True, timeout=20)
+
+            self.assertEqual(run().returncode, 0)
+            entries = [{"name": "demo", "path": "example.com/demo/app/demo", "local": True},
+                       {"name": "knowledge", "path": path, "version": "v0.1.1"}]
+            manifest.write_text(json.dumps(entries))
+            stale = run()
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn(path, stale.stderr)
+            self.assertIn("v0.1.2", stale.stderr)
+            entries[1]["version"] = "v0.1.2"
+            manifest.write_text(json.dumps(entries))
+            self.assertEqual(run().returncode, 0)
+            (root / "go.mod").write_text("module example.com/demo\n")
+            self.assertNotEqual(run().returncode, 0)
 
 
 class SQLiteSnapshotTest(unittest.TestCase):

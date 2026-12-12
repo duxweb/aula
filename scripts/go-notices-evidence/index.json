@@ -81,6 +81,22 @@
     "history": "https://github.com/markusmobius/go-domdistiller/commit/eb7a7fca109a39d90b7e2fc9adaf0b2531ad647f"
   },
   {
+    "module": "github.com/markusmobius/go-domdistiller",
+    "version": "v1.0.0",
+    "sum": "h1:qVT1Whgn1vxEEbRpd112gNIrY5OeXqFiSAZxvWfNsfI=",
+    "revision": "25b8d046ffb4053bf68345d6fa59bc9ae1961ad8",
+    "declaration": "README.md",
+    "declaration_sha256": "46920d3e3b4d09603d87e029ccb171cb13734ace1534b1dc26026e686b31c01d",
+    "reference": "https://github.com/markusmobius/go-domdistiller/blob/25b8d046ffb4053bf68345d6fa59bc9ae1961ad8/README.md",
+    "file": "LICENSE-Chromium-DOM-Distiller",
+    "sha256": "4f5753ce8acf3feafc758599058746d30bda07bc0d4cc3a6a1eb8e039fdba1dc",
+    "source": "https://raw.githubusercontent.com/chromium/dom-distiller/3eef8a0ce4d9a15043edd5fe9e66d49e68abb76d/LICENSE",
+    "basis": "The port identifies Chromium DOM Distiller and Boilerpipe in its Licenses section. This is Chromium's complete license at the time the port added its empty placeholder. The port does not identify an exact Chromium base revision.",
+    "empty_document": "LICENSE-domdistiller.txt",
+    "empty_document_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "history": "https://github.com/markusmobius/go-domdistiller/commit/eb7a7fca109a39d90b7e2fc9adaf0b2531ad647f"
+  },
+  {
     "module": "github.com/volcengine/volc-sdk-golang",
     "version": "v1.0.23",
     "sum": "h1:anOslb2Qp6ywnsbyq9jqR0ljuO63kg9PY+4OehIk5R8=",

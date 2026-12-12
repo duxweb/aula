@@ -58,6 +58,12 @@ npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./
   - Keep zod Catalog definitions in framework-free `/catalog` subpaths (`@duxweb/lumi/catalog`, `@duxweb/lumi-ui/catalog`, `@duxweb/lumi-admin/catalog`) free of React.
   - **Global English-first code standard**: All source code, comments, built-in prompts, tool descriptions, fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in locale files (`messages.ts` locale maps, `locales/<locale>.json`). AI tool display names resolve via `lumi.agent.tool.<toolName>`.
 
+### Choosing charts
+
+- Use `Chart` with `type: "column"` for vertical comparisons over time. Supply one point per reading, with the same `label` for a time bucket and distinct `series` names. Use `type: "bar"` for horizontal amounts, `line` or `area` for trends, and `donut` for a composition.
+- In a stretching dashboard card set `height: "auto"`. Set `precision: 2` for two fixed decimals and keep numeric values in the points. Set `showLegend: false` if an adjacent breakdown already presents the same data. Preserve the same order across the breakdown and ring.
+- Use `runtime.admin.LumiBarChart` when a single series needs keyed highlights or per-column tones. Verify zero, fractional and multiple series data, narrow layouts and theme changes.
+
 ### Refreshing data and editing configuration
 
 - For a runtime dashboard call `runtime.lumi.useCustom({ url, method: 'GET', query, enabled, refetchInterval: 30000 })`. Intervals are milliseconds. Include every filter in `query`, and disable incomplete ranges. Read `result.data?.data`, `isLoading` and `error`. The hook handles visibility, foreground refresh and stale responses. Keep the last successful data visible on a background error.

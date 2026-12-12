@@ -9,9 +9,12 @@ Treat exported Go contracts, event names and payloads, permission keys, error co
 3. Check Aula with scripts/check-release.sh, then each official module independently, then Starter and the application. Check an empty Go module cache in CI. A local go.work can hide missing releases.
 4. Record source revisions, the Go and JS lockfiles, binary checksums, tested OS and architecture, DB engine versions and migration plan. Archive license evidence alongside the binaries. Do not package local secrets or initialized databases.
 
+Keep official module versions in the application’s `aula.modules.json` in sync with `go.mod` when updating dependencies. The metadata check validates the manifest and rejects local replacements without building the application. The full check includes this step.
+
 Run these from the Aula checkout. The application tests use a temporary SQLite database. Set AULA_TEST_MYSQL_DSN and AULA_TEST_PGSQL_DSN only for separate, empty disposable test databases. Never point these at production.
 
 ```sh
+scripts/check-application.sh ../aula-starter --metadata-only
 scripts/check-application.sh ../aula-starter
 scripts/check-application.sh ../sailry-create-api
 python3 scripts/smoke-release.py /path/to/candidate --previous /path/to/previous

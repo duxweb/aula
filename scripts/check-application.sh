@@ -7,8 +7,23 @@ export GOWORK=off
 [[ -f go.mod && -f go.sum ]]
 go mod edit -json | python3 -c '
 import json, sys
-if any(not r["New"].get("Version") for r in json.load(sys.stdin).get("Replace") or []):
-    sys.exit("Local go.mod replacements are not allowed in an application release")'
+from pathlib import Path
+mod = json.load(sys.stdin)
+if any(not r["New"].get("Version") for r in mod.get("Replace") or []):
+    sys.exit("Local go.mod replacements are not allowed in an application release")
+manifest = Path("aula.modules.json")
+if manifest.is_file():
+    versions = {r["Path"]: r["Version"] for r in mod.get("Require") or []}
+    for item in json.loads(manifest.read_text(encoding="utf-8")):
+        path = item["path"]
+        if item.get("local") or not path.startswith("github.com/duxweb/aula-modules/"):
+            continue
+        declared, required = item.get("version"), versions.get(path)
+        if not required or declared != required:
+            sys.exit(f"{path}: aula.modules.json declares {declared}, go.mod requires {required}")'
+if [[ ${2:-} == --metadata-only ]]; then
+    exit 0
+fi
 go mod download
 go mod verify
 go mod tidy -diff
