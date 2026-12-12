@@ -53,17 +53,17 @@ TOKEN="aula-stress-bearer-token-v1"
 BASE="http://127.0.0.1:${PORT}"
 
 # Warmup
-oha -z 2s -c 32 --no-tui -H "Authorization: Bearer ${TOKEN}" "${BASE}/api/admin/items?page=1&pageSize=20&status=active" >/dev/null 2>&1 || true
-oha -z 2s -c 32 --no-tui -H "Authorization: Bearer ${TOKEN}" "${BASE}/api/admin/dashboard" >/dev/null 2>&1 || true
+oha -w -z 2s -c 32 --no-tui -H "Authorization: Bearer ${TOKEN}" "${BASE}/api/admin/items?page=1&pageSize=20&status=active" >/dev/null 2>&1 || true
+oha -w -z 2s -c 32 --no-tui -H "Authorization: Bearer ${TOKEN}" "${BASE}/api/admin/dashboard" >/dev/null 2>&1 || true
 
 echo "=== Phase 1: Concurrency Ladder (16 -> 1024) ==="
 for c in 16 64 128 256 512 1024; do
-  oha -z "${LADDER_DURATION}" -c "${c}" --no-tui --output-format json \
+  oha -w -z "${LADDER_DURATION}" -c "${c}" --no-tui --output-format json \
     -H "Authorization: Bearer ${TOKEN}" \
     "${BASE}/api/admin/items?page=1&pageSize=20&status=active" >"${RESULTS}/ladder_items_c${c}.json"
   curl -sf "${BASE}/debug/metrics" >"${RESULTS}/ladder_items_c${c}_metrics.json"
 
-  oha -z "${LADDER_DURATION}" -c "${c}" --no-tui --output-format json \
+  oha -w -z "${LADDER_DURATION}" -c "${c}" --no-tui --output-format json \
     -H "Authorization: Bearer ${TOKEN}" \
     "${BASE}/api/admin/dashboard" >"${RESULTS}/ladder_dash_c${c}.json"
 done
@@ -71,6 +71,10 @@ done
 echo "=== Phase 2: Mixed Read/Write Workload (70% Read / 20% Cached / 10% Write) ==="
 "${ROOT}/bin/loadgen" -url "${BASE}" -token "${TOKEN}" -c 128 -d 15s -out "${RESULTS}/mixed_c128.json"
 "${ROOT}/bin/loadgen" -url "${BASE}" -token "${TOKEN}" -c 256 -d 15s -out "${RESULTS}/mixed_c256.json"
+
+if [[ -n "${RAMP_WORKERS:-}" ]]; then
+  "${ROOT}/bin/loadgen" -url "${BASE}" -token "${TOKEN}" -c "$RAMP_WORKERS" -ramp 5s -d 15s -out "${RESULTS}/ramp.json"
+fi
 
 echo "=== Phase 3: Soak & Leak Stability (${SOAK_DURATION}, c=128) ==="
 "${ROOT}/bin/loadgen" -url "${BASE}" -token "${TOKEN}" -c 128 -d "${SOAK_DURATION}" -sample 10s -pid "${SERVER_PID}" -out "${RESULTS}/soak.json"
@@ -91,8 +95,7 @@ def parse_oha(path):
         if not str(code).startswith("2"):
             errs += int(cnt)
     for msg, cnt in d.get("errorDistribution", {}).items():
-        if "deadline" not in msg.lower():
-            errs += int(cnt)
+        errs += int(cnt)
     return (
         d["summary"]["requestsPerSec"],
         pct.get("p50", 0) * 1000,
@@ -101,12 +104,14 @@ def parse_oha(path):
         errs,
     )
 
+burst_errors = 0
 print("\n### Phase 1: Concurrency Ladder — Authenticated DB Paginated Read (`GET /api/admin/items`)")
 print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors | Goroutines | HeapInuse (MB) | DB Open / WaitCount |")
 print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
 for c in (16, 64, 128, 256, 512, 1024):
     rps, p50, p95, p99, errs = parse_oha(os.path.join(res, f"ladder_items_c{c}.json"))
     m = json.load(open(os.path.join(res, f"ladder_items_c{c}_metrics.json")))
+    burst_errors += errs
     print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {errs} | {int(m['goroutines'])} | {m['heap_inuse_mb']:.1f} | {int(m['db_open'])} / {int(m['db_wait_count'])} |")
 
 print("\n### Phase 1b: Concurrency Ladder — Authenticated Cached Dashboard (`GET /api/admin/dashboard`)")
@@ -114,6 +119,7 @@ print("| Concurrency | RPS | P50 (ms) | P95 (ms) | P99 (ms) | HTTP Errors |")
 print("| ---: | ---: | ---: | ---: | ---: | ---: |")
 for c in (16, 64, 128, 256, 512, 1024):
     rps, p50, p95, p99, errs = parse_oha(os.path.join(res, f"ladder_dash_c{c}.json"))
+    burst_errors += errs
     print(f"| {c} | {rps:,.1f} | {p50:.2f} | {p95:.2f} | {p99:.2f} | {errs} |")
 
 print("\n### Phase 3: Soak Samples")
@@ -126,11 +132,18 @@ cd = soak.get("cooldown")
 if cd:
     print(f"| +{cd['elapsed_sec']} (cooldown+GC) | {cd['goroutines']} | {cd['heap_inuse_mb']:.2f} | {cd['rss_mb']:.2f} | {cd['db_open']} | {cd['db_in_use']} |")
 
-for name in ("mixed_c128", "mixed_c256", "soak"):
+checks = ["mixed_c128", "mixed_c256", "soak"]
+if os.environ.get("RAMP_WORKERS"):
+    checks.append("ramp")
+for name in checks:
     with open(os.path.join(res, name + ".json")) as f:
         report = json.load(f)
     if not report["total_req"] or report["total_err"]:
         raise SystemExit(f"{name}: empty run or failed requests")
+if burst_errors:
+    print(f"Warning: {burst_errors} burst errors across the connection ladder", file=sys.stderr)
+    if os.environ.get("STRICT_BURST") == "1":
+        raise SystemExit("Connection burst gate failed")
 if not cd or cd["db_in_use"]:
     raise SystemExit("Missing cooldown sample or connections still in use")
 PY

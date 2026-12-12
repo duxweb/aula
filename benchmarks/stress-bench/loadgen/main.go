@@ -99,11 +99,15 @@ func main() {
 	baseURL := flag.String("url", "http://127.0.0.1:18380", "target base URL")
 	token := flag.String("token", "aula-stress-bearer-token-v1", "bearer token")
 	concurrency := flag.Int("c", 128, "concurrent workers")
+	ramp := flag.Duration("ramp", 0, "spread worker starts over this interval before the full-load duration")
 	duration := flag.Duration("d", 15*time.Second, "test duration")
 	sampleEvery := flag.Duration("sample", 0, "optional metrics sampling interval (e.g. 10s)")
 	serverPID := flag.Int("pid", 0, "server PID for RSS sampling")
 	outJSON := flag.String("out", "", "optional JSON output file")
 	flag.Parse()
+	if *concurrency < 1 || *duration <= 0 || *ramp < 0 {
+		log.Fatal("invalid concurrency, duration or ramp")
+	}
 
 	transport := &http.Transport{
 		MaxIdleConns:        *concurrency * 2,
@@ -126,7 +130,7 @@ func main() {
 	postPayload := []byte(`{"name":"Stress Write Item","price":299,"status":"active"}`)
 	putPayload := []byte(`{"price":399}`)
 
-	ctx, cancel := context.WithTimeout(context.Background(), *duration)
+	ctx, cancel := context.WithTimeout(context.Background(), *duration+*ramp)
 	defer cancel()
 
 	var samples []soakSample
@@ -171,6 +175,9 @@ func main() {
 		wg.Add(1)
 		go func(workerID int) {
 			defer wg.Done()
+			if *ramp > 0 {
+				time.Sleep(time.Duration(float64(*ramp) * float64(workerID) / float64(*concurrency)))
+			}
 			rng := rand.New(rand.NewPCG(uint64(workerID+1), uint64(time.Now().UnixNano())))
 			// Stop scheduling at the deadline. Drain accepted requests under the client timeout.
 			for ctx.Err() == nil {
@@ -270,6 +277,7 @@ func main() {
 
 	report := map[string]any{
 		"concurrency":  *concurrency,
+		"ramp_sec":     ramp.Seconds(),
 		"duration_sec": round2(elapsedSec),
 		"total_req":    totalReq,
 		"total_err":    totalErr,

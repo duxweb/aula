@@ -14,6 +14,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  GOWORK: "off"
+
 jobs:
   go:
     name: Go format, vet, race test
@@ -34,6 +37,9 @@ jobs:
             echo "$unformatted" >&2
             exit 1
           fi
+
+      - name: Check pinned dependencies
+        run: go mod verify && go mod tidy -diff
 
       - name: Vet
         run: go vet ./...

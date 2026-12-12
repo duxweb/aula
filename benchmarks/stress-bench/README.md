@@ -105,3 +105,9 @@ BENCH_DRIVER=mysql BENCH_DSN="$ORO_MYSQL_DSN" ./run.sh  # Supply an empty dispos
 BENCH_DRIVER=sqlite ./run.sh       # Default, temporary SQLite WAL database
 SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
 ```
+
+## Release runs
+
+Use an isolated server and a new results directory. Set BENCH_RESULTS to retain each run. MySQL must be supplied via BENCH_DSN and may contain benchmark rows afterwards. The runner never creates or drops a MySQL database. The default SQLite directory is temporary.
+
+Set RAMP_WORKERS=1024 to include a mixed run that starts workers over five seconds and then holds load for fifteen seconds. The reported duration includes ramp and drain. The connection ladder starts clients simultaneously and reports transport failures separately from the mixed workload. Set STRICT_BURST=1 to fail on any ladder errors. Do not interpret a successful ramp as evidence that the operating system can accept the same number of simultaneous new connections. Run the ladder on the target platform and proxy. The reference measurements above are historical.
