@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	moduleassets "github.com/duxweb/aula/assets"
@@ -77,7 +78,7 @@ type Kit struct {
 	branding       *brandingCache
 	capabilities   *capabilityCache
 	dbExtensions   []setup.DatabaseExtension
-	restart        *restartSignal
+	restartEnabled *atomic.Bool
 	schema         *schemaRegistry
 	setup          *setup.Manager
 	module         string
@@ -237,7 +238,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		dataScopes:         &dataScopeRegistry{items: map[string]dataScopeResource{}},
 		branding:           &brandingCache{},
 		capabilities:       &capabilityCache{},
-		restart:            &restartSignal{requests: make(chan struct{}, 1)},
+		restartEnabled:     &atomic.Bool{},
 		schema:             &schemaRegistry{locker: locker},
 		realtime:           newRealtimeHub(),
 		frontendExtensions: &frontendExtensions{transforms: map[string]PageTransform{}},

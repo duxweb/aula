@@ -15,7 +15,7 @@ import (
 	"github.com/duxweb/aula/assets"
 )
 
-const catalogPackage = "@duxweb/lumi-check@0.1.8"
+const catalogPackage = "@duxweb/lumi-check@0.1.9"
 
 // The explicit command supports CI, installed tools and a neighboring Lumi
 // checkout. It never requires Node or lumi-check in the deployed Go binary.

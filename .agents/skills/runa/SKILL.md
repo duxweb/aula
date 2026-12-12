@@ -39,6 +39,10 @@ For complete bounded payloads use `core.ReadAllLimit(reader, limit)` and handle 
 
 ### Stream and worker ownership
 
+- Let the process entry point call `app.Run(ctx)`. The built-in `serve` command handles Interrupt and SIGTERM, drains HTTP requests and stops registered hosts in order. Embedded callers of `app.Execute(ctx, args)` own signal handling and cancellation. Avoid concurrent shutdown hooks for the same host.
+- For RabbitMQ high availability, use `amqp.Quorum()` on new queues and `amqp.Failover(...)` for endpoints on the same cluster and virtual host. An injected connection remains caller-owned. Make jobs idempotent and test redelivery after channel loss. Migrate existing classic queues explicitly.
+- Verify streaming with an HTTP fixture that flushes the first chunk before completion, truncates a later response and observes client cancellation. An ordinary EOF without a protocol completion marker must fail when the provider requires one.
+
 - For bounded SSE framing use `core/sse.Events(reader, maxBytes)`. The protocol adapter owns terminal markers, usage and error frames. Bound header wait and idle reads separately. Stop on write or flush failure via `http.NewResponseController(w)`. After committing headers, stop failover and record interruptions. Test fragmented frames, heartbeat, missing terminal, cancellation and a provider that keeps its connection open.
 - Use `uistream.PullEvents` or `PullMessages` with `defer stop()` scoped to one stream. Pass the request context to producers. A stop releases the waiting consumer, but a third-party read must honor cancellation. Keep `orostore.ListAll` and `FindByID` behind explicit administrator authorization.
 - Use `registry.LookupService[T]()` for exact local dependencies. For custom queue drivers, `JobMessage.ForPush` prepares a fresh reservation. Acknowledge only after a successful handoff. Use `RequiresLeaseRenewal() bool` only for drivers whose lease behavior requires an override. Test rejected requeue, lost lease and shutdown while a worker is busy.

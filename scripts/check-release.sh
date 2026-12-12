@@ -8,6 +8,7 @@ for replacement in json.load(sys.stdin).get("Replace") or []:
         sys.exit("go.mod contains a filesystem replacement for " + replacement["Old"]["Path"])
 '
 git ls-files --error-unmatch -- go.sum >/dev/null
+python3 -B scripts/test-go-notices.py FrontendEvidenceTest
 if [[ ${1:-} == --metadata-only ]]; then
     exit 0
 fi

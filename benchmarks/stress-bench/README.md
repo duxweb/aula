@@ -132,6 +132,18 @@ SOAK_DURATION=300s ./run.sh        # Extended 5-minute soak test
 
 ## Release runs
 
+Set `BENCH_MAX_OPEN_CONNS` to a positive integer to cap the server pool. It defaults to 8 for SQLite and 64 for MySQL. For a laptop, start with 1 or 2 and set `GOMAXPROCS` for Go processes. The pool limits simultaneous database operations, not the number of HTTP clients or total machine CPU usage. Use at least 1,000 seed rows for the update workload.
+
 Use an isolated server and a new results directory. Set BENCH_RESULTS to retain each run. MySQL must be supplied via BENCH_DSN and may contain benchmark rows afterwards. The runner never creates or drops a MySQL database. The default SQLite directory is temporary.
 
 Set RAMP_WORKERS=1024 to include a mixed run that starts workers over five seconds and then holds load for fifteen seconds. The reported duration includes ramp and drain. The connection ladder starts clients simultaneously and reports transport failures separately from the mixed workload. Any transport error or non-2xx response on the ladder fails the run by default. Use STRICT_BURST=0 only for diagnostics. Keep the default for release checks. Do not interpret a successful ramp as evidence that the operating system can accept the same number of simultaneous new connections. Run the ladder on the target platform and proxy. The reference measurements above are historical.
+
+Mixed-load runs require a complete, nonempty HTTP 201 response for a create and HTTP 200 for the other operations. Redirects, timeouts, truncated bodies and failed metric samples fail the run. The JSON report keeps successful responses in `total_req` and all attempts in `total_attempts`. Per-endpoint `failures` separates timeouts, other transport errors, body failures, empty bodies and unexpected HTTP statuses with counts, first and last elapsed seconds and maximum duration. If a write fails at the client, reconcile the database before any retry. When sampling, verify `sample_errors == 0` and `cooldown.db_in_use == 0` in the report. The nearest-rank percentiles count successful requests using fixed-size histograms with 10 µs resolution up to one second and 1 ms resolution through the ten-second request timeout. Memory for the histograms stays constant as the run grows.
+
+Record the connection limit, sample interval, host load and initial and final row counts. This mix creates rows throughout the test. A filtered total count can become more expensive as the table grows. Use matching seeds and time windows for comparisons and separate measurements if the database limits change during a run.
+
+### Apple silicon
+
+Start the [Apple container service](https://github.com/apple/container) and run `./run-apple.sh` on the Mac. Go and Python 3 are required. The first run pulls a pinned Linux ARM64 MySQL 8.4.13 image. The non-root guest receives a one-CPU quota, 1,152 MiB of memory, a read-only mount with two test binaries and the guest script, and only loopback networking. MySQL uses a temporary Unix socket and accepts no network connections. No application settings or database credentials are needed.
+
+The test uses two database connections, 128 clients, a five-second ramp and a one-minute mixed load. Set `SOAK_DURATION=60m` for a longer run or adjust `BENCH_MAX_OPEN_CONNS` explicitly. Each run creates a unique subdirectory of `BENCH_RESULTS` (default `results`) with the guest log and a JSON report. The test compares successful creates with independent SQL counts, unique codes and dashboard totals, and checks that the pool drains. The temporary database is discarded when the guest exits. This workload measures contention under a resource limit. Run the separate fresh-connection ladder for listener capacity.

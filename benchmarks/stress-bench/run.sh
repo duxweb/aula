@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PORT="${BENCH_PORT:-18380}"
 DRIVER="${BENCH_DRIVER:-sqlite}"
+SEED="${BENCH_SEED:-2000}"
+if [[ ! $SEED =~ ^[0-9]+$ ]] || (( 10#$SEED < 1000 )); then
+  echo "BENCH_SEED must include at least the 1000 rows targeted by updates" >&2
+  exit 1
+fi
 SOAK_DURATION="${SOAK_DURATION:-60s}"
 LADDER_DURATION="${LADDER_DURATION:-5s}"
 RESULTS="${BENCH_RESULTS:-${ROOT}/results}"
@@ -37,7 +42,7 @@ case "$DRIVER" in
 esac
 
 echo "=== Starting Aula stress-server (${DRIVER}, port ${PORT}) ==="
-BENCH_PORT="${PORT}" BENCH_DRIVER="${DRIVER}" BENCH_DSN="${DSN}" BENCH_SEED=2000 BENCH_MAX_OPEN_CONNS=64 \
+BENCH_PORT="${PORT}" BENCH_DRIVER="${DRIVER}" BENCH_DSN="${DSN}" BENCH_SEED="${SEED}" \
   "${ROOT}/bin/stress-server" >"${RESULTS}/server.log" 2>&1 &
 SERVER_PID=$!
 

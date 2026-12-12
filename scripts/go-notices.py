@@ -12,6 +12,8 @@ import subprocess
 import sys
 import zipfile
 
+EVIDENCE = Path(__file__).resolve().with_name("go-notices-evidence")
+
 
 def go(*args):
     env = dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off",
@@ -45,15 +47,16 @@ def notice_kind(name):
         return None
     if re.fullmatch(r"(?:licen[cs]e|copying|unlicense)(?:[._ -][\w. +()-]+)?", name, re.I):
         return "license"
-    if re.fullmatch(r"(?:notice[s]?|copyright|patents)(?:[._ -][\w. +()-]+)?", name, re.I):
+    if re.fullmatch(r"(?:(?:open source )?notices?|copyright|patents)(?:[._ -][\w. +()-]+)?", name, re.I):
         return "notice"
     return None
 
 
-def archive_documents(path, prefix):
+def archive_documents(path, prefix, declaration=None):
     # Match golang.org/x/mod/sumdb/dirhash.HashZip with Hash1.
     digest = hashlib.sha256()
     documents = {}
+    declaration_sum = None
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -65,12 +68,55 @@ def archive_documents(path, prefix):
                 checksum = sha256(stream)
             digest.update(f"{checksum}  {name}\n".encode())
             relative = name[len(prefix):]
+            if relative == declaration:
+                declaration_sum = checksum
             if notice_kind(relative):
                 documents[relative] = archive.read(name)
-    return "h1:" + base64.b64encode(digest.digest()).decode(), documents
+    return "h1:" + base64.b64encode(digest.digest()).decode(), documents, declaration_sum
 
 
-def collect(module, cache):
+def evidence_index():
+    items = json.loads((EVIDENCE / "index.json").read_bytes())
+    index = {(item["module"], item["version"], item["sum"]): item for item in items}
+    if len(index) != len(items):
+        raise ValueError("duplicate evidence")
+    return index
+
+
+def supplement(record, documents, evidence, declaration_sum):
+    # An exact module match and a verified declaration are prerequisites.
+    if declaration_sum is None or declaration_sum != evidence["declaration_sha256"]:
+        record["issues"].append("upstream reference differs from the archived file")
+        return
+    if "file" not in evidence:
+        record["upstream"] = evidence
+        record["issues"].append("upstream licensing unresolved")
+        return
+    name = evidence["file"]
+    if not re.fullmatch(r"LICENSE-[A-Za-z0-9-]+", name) or name in documents:
+        record["issues"].append("invalid supplemental document name")
+        return
+    try:
+        data = (EVIDENCE / name).read_bytes()
+    except OSError:
+        record["issues"].append("missing supplemental license")
+        return
+    if not data.strip() or b"\x00" in data or hashlib.sha256(data).hexdigest() != evidence["sha256"]:
+        record["issues"].append("invalid supplemental license or checksum mismatch")
+        return
+    if "empty_document" in evidence:
+        original = evidence["empty_document"]
+        if documents.get(original) != b"" or evidence["empty_document_sha256"] != hashlib.sha256(b"").hexdigest():
+            record["issues"].append("unexpected original license contents")
+            return
+        # Preserve the empty file's identity in upstream and label the actual
+        # license separately. Any unrelated missing document still fails.
+        del documents[original]
+    documents[name] = data
+    record["upstream"] = evidence
+
+
+def collect(module, cache, index):
     name = module.get("Path", "")
     if not valid_module(name):
         return {"module": "[invalid]", "issues": ["invalid module name"]}, {}
@@ -93,9 +139,11 @@ def collect(module, cache):
         record["issues"].append("missing embedded h1 checksum")
         return record, {}
     record["sum"] = checksum
+    evidence = index.get((target, version, checksum))
     path = cache / "cache/download" / escape(target) / "@v" / (escape(version) + ".zip")
     try:
-        actual, documents = archive_documents(path, f"{target}@{version}/")
+        actual, documents, declaration_sum = archive_documents(
+            path, f"{target}@{version}/", evidence["declaration"] if evidence else None)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
         record["issues"].append("missing or invalid cached module archive")
         return record, {}
@@ -103,10 +151,13 @@ def collect(module, cache):
         record["issues"].append("module checksum mismatch")
         return record, {}
     record["verified"] = True
+    if evidence:
+        supplement(record, documents, evidence, declaration_sum)
     return record, documents
 
 
 def generate(binary, output):
+    index = evidence_index()
     info = json.loads(go("version", "-m", "-json", str(binary.resolve())))
     environment = json.loads(go("env", "-json", "GOMODCACHE", "GOROOT", "GOVERSION"))
     version = info["GoVersion"]
@@ -128,7 +179,7 @@ def generate(binary, output):
     with (output / "THIRD_PARTY_NOTICES.txt").open("wb") as notices:
         snapshot(runtime, documents, notices)
         for module in sorted(info.get("Deps", []), key=lambda item: item["Path"]):
-            record, documents = collect(module, Path(environment["GOMODCACHE"]))
+            record, documents = collect(module, Path(environment["GOMODCACHE"]), index)
             manifest["modules"].append(record)
             snapshot(record, documents, notices)
     missing = 0
@@ -137,13 +188,18 @@ def generate(binary, output):
             missing += 1
             print(record["module"] + ": " + ", ".join(record["issues"]), file=sys.stderr)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(manifest['modules'])} dependencies, {missing} entries need review")
+    print(f"{len(manifest['modules'])} dependencies, entries needing review: {missing}")
     return missing
 
 
 def snapshot(record, documents, notices):
     label = record.get("replacement", record["module"]) + " " + record.get("version", "")
     notices.write(f"\n===== {label.strip()} =====\n".encode())
+    if "upstream" in record:
+        evidence = record["upstream"]
+        notices.write((evidence["basis"] + "\nReference: " + evidence["reference"] + "\n").encode())
+        if "source" in evidence:
+            notices.write(("Supplemental license: " + evidence["source"] + "\n").encode())
     record["documents"] = []
     for name, data in sorted(documents.items()):
         if not data.strip() or b"\x00" in data:

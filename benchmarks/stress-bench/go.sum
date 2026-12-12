@@ -14,8 +14,8 @@ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkp
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/duxweb/oro v0.1.7 h1:yn4Nts5WzGFNMbXXRsYoX7zNMq5JT33YGpHOpvTS47Q=
 github.com/duxweb/oro v0.1.7/go.mod h1:BxugLShoeuvI5mKJ7xpULO1+N1+757lC3qqCeQUZl+U=
-github.com/duxweb/runa v0.1.10 h1:aTN18/fBF0GpBWrN8HnmPkxcYANAoQY9XV/BQAq5ucg=
-github.com/duxweb/runa v0.1.10/go.mod h1:jxqc6g5pBS0e9EbMj55cmowERYRVzR+fXvQ9qkUJP68=
+github.com/duxweb/runa v0.1.11 h1:pKCQ6e/9mSaMOYxCj9sBqYqfaQAhtOyxvujPOFTkUMc=
+github.com/duxweb/runa v0.1.11/go.mod h1:jxqc6g5pBS0e9EbMj55cmowERYRVzR+fXvQ9qkUJP68=
 github.com/duxweb/runa/ai/tool v0.1.5 h1:RYud38GNjXR6XlpskitrBbxZKO0noYh15lhJ83GmtOU=
 github.com/duxweb/runa/ai/tool v0.1.5/go.mod h1:fvQxMSHdHKymr+2m6J5grl+DcwTCD0k9JICMfnsHO9w=
 github.com/duxweb/runa/auth v0.1.7 h1:8ybjQYF+ty/gWKYquTvpN3xEWRygDsyMNmvgAVFvqJs=

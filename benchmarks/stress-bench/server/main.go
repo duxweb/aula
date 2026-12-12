@@ -231,6 +231,9 @@ func (m *stressModule) Register(_ context.Context, kit *aula.Kit) error {
 }
 
 func openDB(ctx context.Context, driverName, dsn string, maxOpen int) (*oro.DB, *sql.DB, error) {
+	if maxOpen <= 0 {
+		return nil, nil, fmt.Errorf("BENCH_MAX_OPEN_CONNS must be a positive integer")
+	}
 	var (
 		sqlDB  *sql.DB
 		driver oro.Driver
@@ -242,19 +245,19 @@ func openDB(ctx context.Context, driverName, dsn string, maxOpen int) (*oro.DB, 
 		if err != nil {
 			return nil, nil, err
 		}
-		sqlDB.SetMaxOpenConns(maxOpen)
-		sqlDB.SetMaxIdleConns(maxOpen)
 		sqlDB.SetConnMaxLifetime(5 * time.Minute)
 		driver = oromysql.Wrap(sqlDB)
-	default:
+	case "sqlite":
 		sqlDB, err = sql.Open("sqlite3", dsn+"?_journal_mode=WAL&_synchronous=NORMAL&_busy_timeout=5000")
 		if err != nil {
 			return nil, nil, err
 		}
-		sqlDB.SetMaxOpenConns(8)
-		sqlDB.SetMaxIdleConns(8)
 		driver = orosqlite.Wrap(sqlDB)
+	default:
+		return nil, nil, fmt.Errorf("unsupported BENCH_DRIVER %q", driverName)
 	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxOpen)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, err
@@ -335,8 +338,18 @@ func main() {
 	if dsn == "" {
 		log.Fatal("BENCH_DSN must specify a disposable database")
 	}
-	seedCount, _ := strconv.Atoi(envOr("BENCH_SEED", "2000"))
-	maxOpen, _ := strconv.Atoi(envOr("BENCH_MAX_OPEN_CONNS", "64"))
+	seedCount, err := strconv.Atoi(envOr("BENCH_SEED", "2000"))
+	if err != nil || seedCount < 0 {
+		log.Fatal("BENCH_SEED must be a non-negative integer")
+	}
+	defaultOpen := "8"
+	if driver == "mysql" {
+		defaultOpen = "64"
+	}
+	maxOpen, err := strconv.Atoi(envOr("BENCH_MAX_OPEN_CONNS", defaultOpen))
+	if err != nil {
+		log.Fatal("BENCH_MAX_OPEN_CONNS must be a positive integer")
+	}
 
 	ctx := context.Background()
 	db, sqlDB, err := openDB(ctx, driver, dsn, maxOpen)

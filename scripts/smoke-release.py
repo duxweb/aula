@@ -1,79 +1,65 @@
 #!/usr/bin/env python3
 """Exercise a compiled Aula application in a private temporary SQLite root."""
 import argparse
-import contextlib
-import http.client
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
-import socket
 import subprocess
 import tempfile
-import time
+
+from release_app import check, install, launch, login, server, snapshot_sqlite, verify_session
 
 
-def check(value, reason):
-    if not value:
-        raise RuntimeError(reason)
-
-
-def launch(binary, root):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    token = secrets.token_hex(32)
-    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TMPDIR") if k in os.environ}
-    env.update(AULA_ROOT=str(root), AULA_ADDR=f"127.0.0.1:{port}",
-               AULA_MONITOR_TOKEN=token, AULA_RESTART_MODE="supervisor", HOME=str(root))
-    return env, port, token
-
-
-@contextlib.contextmanager
-def server(binary, root):
-    env, port, token = launch(binary, root)
-    proc = subprocess.Popen([binary], cwd=root, env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-
-    def request(path, expected=200, data=None, auth=False):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+def apple_container(binary, previous):
+    """Run the same drill in a disposable ARM64 guest with only loopback."""
+    cli = shutil.which("container")
+    check(cli, "Apple container CLI is missing from PATH")
+    # Official Python 3.13.18 Alpine 3.25 ARM64 manifest, pinned independently of its tag.
+    image = "docker.io/library/python@sha256:e4dcc09b7951be50edb3d2e10c9973d6577298b85460d77d3e431cb26e6db65b"
+    name = "aula-check-" + secrets.token_hex(8)
+    scripts = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp).resolve() / "check"
+        stage.mkdir()
+        stage.chmod(0o755)
+        for file in ("smoke-release.py", "release_app.py"):
+            shutil.copyfile(scripts / file, stage / file)
+            (stage / file).chmod(0o644)
+        args = ["/check/smoke-release.py", "/check/candidate"]
+        for source, target in ((binary, "candidate"), (previous, "previous")):
+            if source:
+                shutil.copyfile(source, stage / target)
+                (stage / target).chmod(0o555)
+        if previous:
+            args.extend(["--previous", "/check/previous"])
+        guard = """
+import os, platform, socket, sys
+if os.getuid() == 0 or platform.machine() != 'aarch64':
+    sys.exit('Expected an unprivileged ARM64 guest')
+if {name for _, name in socket.if_nameindex()} != {'lo'}:
+    sys.exit('Expected only the loopback interface')
+if os.path.exists('/usr/share/zoneinfo/Asia/Shanghai'):
+    sys.exit('Guest time zone data was not masked')
+print('Linux', platform.release(), platform.machine(), 'uid', os.getuid(), 'loopback only', flush=True)
+os.execv(sys.executable, [sys.executable, '-B', *sys.argv[1:]])
+"""
+        command = [cli, "run", "--rm", "--name", name, "--platform", "linux/arm64",
+                   "--network", "none", "--no-dns", "--cpus", "2", "--memory", "768M",
+                   "--user", "65534:65534", "--read-only", "--tmpfs", "/tmp",
+                   "--tmpfs", "/usr/share/zoneinfo", "--progress", "none",
+                   "--mount", f"type=bind,source={stage},target=/check,readonly",
+                   image, "python3", "-B", "-c", guard, *args]
         try:
-            headers = {"Content-Type": "application/json"}
-            if auth:
-                headers["Authorization"] = "Bearer " + token
-            conn.request("POST" if data else "GET", path, json.dumps(data) if data else None, headers)
-            response = conn.getresponse()
-            body = response.read()
-            check(response.status == expected, f"{path} returned {response.status}, expected {expected}")
-            return body
-        finally:
-            conn.close()
-
-    try:
-        deadline = time.monotonic() + 45
-        while True:
-            check(proc.poll() is None, "Application exited before startup")
-            try:
-                request("/api/admin/install/status")
-                break
-            except ConnectionRefusedError:
-                check(time.monotonic() < deadline, "Application did not start")
-                time.sleep(.1)
-        yield request, proc
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                raise
+            subprocess.run(command, check=True, timeout=600)
+        except (subprocess.SubprocessError, KeyboardInterrupt):
+            subprocess.run([cli, "delete", "--force", name], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+            raise
 
 
-def validate(binary, root, monitor):
-    with server(binary, root) as (request, _):
+def validate(binary, root, monitor, password, saved_token=None):
+    with server(binary, root, graceful=monitor) as (request, _):
         state = json.loads(request("/api/admin/install/status"))["data"]
         check(state["state"] == "ready" and (not monitor or state["database_ready"]), "Database is not ready")
         if monitor:
@@ -83,41 +69,47 @@ def validate(binary, root, monitor):
             metrics = request("/_ops/metrics", auth=True)
             check(b"runa_runtime_goroutines " in metrics and b"runa_http_requests_total{" in metrics,
                   "Runtime or HTTP metrics missing")
+        if saved_token:
+            verify_session(request, saved_token)
+        token = login(request, password)
+        verify_session(request, token)
+        request("/api/admin/logout", data={}, bearer=token)
+        request("/api/admin/me", 401, bearer=token)
+        if saved_token is None:
+            return login(request, password)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=lambda name: Path(name).resolve(strict=True))
     parser.add_argument("--previous", type=lambda name: Path(name).resolve(strict=True))
+    parser.add_argument("--apple-container", action="store_true",
+                        help="Run Linux ARM64 binaries with Apple container on macOS")
     args = parser.parse_args()
+    if args.apple_container:
+        return apple_container(args.binary, args.previous)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "app"
         root.mkdir()
         initial = args.previous or args.binary
-        with server(initial, root) as (request, proc):
-            request("/install")
-            if not args.previous:
-                request("/_ops/ready", 503)
-            request("/api/admin/install/database", data={"driver": "sqlite", "dsn": "storage/aula.sqlite"})
-            proc.wait(timeout=30)
-        with server(initial, root) as (request, proc):
-            request("/api/admin/install/complete", data={"username": "operator", "name": "Operator",
-                                                         "password": "A9!" + secrets.token_hex(16)})
-            proc.wait(timeout=30)
-        validate(initial, root, not args.previous)
+        db = {"driver": "sqlite", "dsn": "storage/aula.sqlite"}
+        password = install(initial, root, db, monitor=not args.previous)
+        saved_token = validate(initial, root, not args.previous, password)
         print("Installer, restarts and first boot passed")
         backup = Path(tmp) / "snapshot"
-        shutil.copytree(root, backup)
+        snapshot_sqlite(root, backup)
+        root = Path(tmp) / "upgrade"
+        shutil.copytree(backup, root)
         env, _, _ = launch(args.binary, root)
         for command in (["db:sync", "--plan"], ["db:sync"], ["db:sync"]):
             subprocess.run([args.binary, *command], cwd=root, env=env, stdout=subprocess.DEVNULL,
                            check=True, timeout=90)
-        validate(args.binary, root, True)
-        print("Preview, two migrations, readiness and authenticated metrics passed")
+        validate(args.binary, root, True, password, saved_token)
+        print("Preview, two migrations, readiness, metrics, login, logout and graceful shutdown passed")
         restored = Path(tmp) / "restored"
         shutil.copytree(backup, restored)
-        validate(initial, restored, not args.previous)
-        print("Stopped snapshot restored into a separate root and booted successfully")
+        validate(initial, restored, not args.previous, password, saved_token)
+        print("Stopped snapshot restored into a separate root and verified with the original login")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/duxweb/oro v0.1.7
-	github.com/duxweb/runa v0.1.10
+	github.com/duxweb/runa v0.1.11
 	github.com/duxweb/runa/ai/tool v0.1.5
 	github.com/duxweb/runa/auth v0.1.7
 	github.com/duxweb/runa/cache v0.1.7

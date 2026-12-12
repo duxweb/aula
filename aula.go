@@ -149,11 +149,19 @@ func (app *App) Freeze(ctx context.Context) error {
 	return app.runa.Freeze(ctx)
 }
 
-// Run executes the Runa CLI, defaulting to the serve command.
-func (app *App) Run(ctx context.Context) error { return app.Execute(ctx, os.Args[1:]) }
+// Run delegates process signals and the CLI entry point to Runa.
+func (app *App) Run(ctx context.Context) error {
+	return app.dispatch(ctx, os.Args[1:], app.runa.Run)
+}
 
-// Execute runs an application command.
+// Execute runs an embedded command. Its caller owns the process lifecycle.
 func (app *App) Execute(ctx context.Context, args []string) error {
+	return app.dispatch(ctx, args, func(ctx context.Context) error {
+		return app.runa.Execute(ctx, args)
+	})
+}
+
+func (app *App) dispatch(ctx context.Context, args []string, run func(context.Context) error) error {
 	cmdArgs := args
 	if len(cmdArgs) > 0 && cmdArgs[0] == "--" {
 		cmdArgs = cmdArgs[1:]
@@ -165,5 +173,13 @@ func (app *App) Execute(ctx context.Context, args []string) error {
 	if err := app.Freeze(ctx); err != nil {
 		return err
 	}
-	return app.execute(ctx, args)
+	if len(cmdArgs) == 0 || cmdArgs[0] == "serve" {
+		if app.setupConfig.DisableRestart {
+			app.kit.restartEnabled.Store(false)
+		} else {
+			app.installRestartHandler()
+			defer app.kit.restartEnabled.Store(false)
+		}
+	}
+	return run(ctx)
 }

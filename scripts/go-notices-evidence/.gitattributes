@@ -1,0 +1,4 @@
+# Preserve byte-for-byte upstream files, including the original whitespace.
+LICENSE-* -text
+LICENSE-Chromium-DOM-Distiller whitespace=-blank-at-eol
+LICENSE-CloudWeGo-APACHE whitespace=-blank-at-eof

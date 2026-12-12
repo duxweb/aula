@@ -41,6 +41,11 @@ jobs:
       - name: Check pinned dependencies
         run: go mod verify && go mod tidy -diff
 
+      - name: Verify dependency evidence and release snapshots
+        run: |
+          python3 -B scripts/test-go-notices.py
+          python3 -B scripts/test-release.py
+
       - name: Vet
         run: go vet ./...
 

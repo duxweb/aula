@@ -107,36 +107,56 @@ Persist `/app/config`, `/app/storage`, and `/app/plugins` as volumes so configur
 
 ## Nginx Reverse Proxy
 
-Disable proxy buffering for SSE (AI streaming, real-time logs) and pass WebSocket upgrade headers:
+Place this example inside the Nginx `http` block. Adjust TLS paths and upstream addresses for your deployment. Remove the second backend for a single process. Only the short, read-only identity endpoint retries another replica. Choose timeouts below the client deadline and test loss of a node with warm upstream connections. Retrying writes or AI streams can duplicate work. Keep buffering off for SSE.
 
 ```nginx
-server {
-    listen 443 ssl http2;
-    server_name admin.example.com;
+map $http_upgrade $aula_connection {
+    default upgrade;
+    ''      '';
+}
 
+upstream aula_apps {
+    zone aula_apps 64k;
+    server 127.0.0.1:8080 max_fails=1 fail_timeout=60s;
+    server 127.0.0.1:8081 max_fails=1 fail_timeout=60s;
+    keepalive 64;
+}
+
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+    ssl_certificate /etc/nginx/tls/admin.crt;
+    ssl_certificate_key /etc/nginx/tls/admin.key;
     client_max_body_size 50m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $aula_connection;
+
+    location = /api/admin/me {
+        proxy_pass http://aula_apps;
+        proxy_connect_timeout 3s;
+        proxy_send_timeout 5s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream error timeout http_502 http_503;
+        proxy_next_upstream_tries 2;
+        proxy_next_upstream_timeout 12s;
+    }
 
     location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # WebSocket support
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-
-        # SSE / AI streaming support
+        proxy_pass http://aula_apps;
+        proxy_next_upstream off;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 300s;
-        chunked_transfer_encoding on;
     }
 }
 ```
+
+With multiple processes, keep `local_auth_cache` disabled in the `[system]` section of `config/app.toml`. Verify that logging out on one replica revokes the session on every other replica. A process-local invalidation event cannot reach its peers.
 
 ## Production Checklist
 

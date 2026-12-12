@@ -1,0 +1,258 @@
+{
+  "formatVersion": 1,
+  "scope": "Prebuilt Lumi Admin. Keep this addendum alongside the matching third-party notices.",
+  "noticesSha256": "611ba212d0ca2994365631812e1a3c4e99f3d6d1b20534974b96f57d66fc1e12",
+  "lockSha256": "52a3697144b3b54edfabda7531b53c35e8c88e74c3472de50d94eb3a52bfd0c5",
+  "distributionNotes": [
+    "Keep THIRD_PARTY_NOTICES.json and the applicable copyright, permission and license texts with redistributed copies.",
+    "JSZip 3.10.2 uses the MIT option. The complete upstream license file in the notices contains the copyright and MIT grant.",
+    "DOMPurify 3.4.17, copyright Cure53 and other contributors, uses the Apache-2.0 option. The Admin distribution bundles and minifies its JavaScript. Preserve the Apache license, relevant attribution and any upstream NOTICE text. Mark further modified files.",
+    "Only the identified package versions and input files were checked. Open items require separate resolution."
+  ],
+  "decisions": [
+    {
+      "id": "@hugeicons/core-free-icons@4.3.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [],
+      "integrity": "sha512-rpCPwJXhIjEKhMYb2AbNU6nS1HD2vXjeT65LL8SOaEHoN0cI57UTgnroU8q/TlocQQfnxeGz9C3KiyIausfzxg==",
+      "gitHead": "6364c8a2b505b0d28ef9d06e121bb9939f9a088f",
+      "source": "https://github.com/hugeicons/hugeicons/blob/880ed49546d87c06fd1ef854a73776c1df7397df/packages/core-free-icons/LICENSE.md",
+      "file": "LICENSE.md",
+      "sha256": "1658d8213209df7b9b86dfc05d724ede48d00dbc27abc15976ec7adec9601cde",
+      "basis": "license-in-archive"
+    },
+    {
+      "id": "@visactor/vchart@2.1.2",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-mJqm7LoC4lBs7e+5tCPtZJjqh/+DebXrcBzea54iuetVOxBcVJU2Ph731lMnegVwbbccZSTJN9xjxXiTiCtuMw==",
+      "gitHead": "ebf4b2086f6babbc3f16a71b4935124c61de098b",
+      "source": "https://github.com/VisActor/VChart/blob/ebf4b2086f6babbc3f16a71b4935124c61de098b/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead"
+    },
+    {
+      "id": "@visactor/vdataset@1.0.23",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-zrLk9FBUWJoW6b30XnPKzXwAXl8USdLDfed6QZLsmdkylRU8V7yZeXE2aKwU8Lg1U4HmQngqmqOx7/QlbX44Tg==",
+      "gitHead": "5fdf12596ca80f5e992f0654d82d131644f67db0",
+      "source": "https://github.com/VisActor/VUtil/blob/5fdf12596ca80f5e992f0654d82d131644f67db0/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VUtil/blob/d68251be2929dacee5e2c98830a808d6b95e3f8d/LICENSE"
+    },
+    {
+      "id": "@visactor/vrender-animate@1.1.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-uqm0ihI+0dIGxMvvoDUbK6a1ifSTIXWjJmyLYOO3vldcmtvzbokaDk44h3RT9l+NwwswxO6TtTRykmBZZ6Ql+Q==",
+      "gitHead": "9c608f794d4467e49f8c655798197da0a799ff43",
+      "source": "https://github.com/VisActor/VRender/blob/9c608f794d4467e49f8c655798197da0a799ff43/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VRender/blob/28bb45f2de090f0776003df6aff2973dcd7757ff/LICENSE"
+    },
+    {
+      "id": "@visactor/vrender-components@1.1.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-l5O9sUXF99V3b4t2swfgD91VxdmPB/t5SQGz/cMl7nyecuBU6IK0kVDzp1OC3G35nxYxCGp3S1IHT6Qk8K+Ndw==",
+      "gitHead": "9c608f794d4467e49f8c655798197da0a799ff43",
+      "source": "https://github.com/VisActor/VRender/blob/9c608f794d4467e49f8c655798197da0a799ff43/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VRender/blob/28bb45f2de090f0776003df6aff2973dcd7757ff/LICENSE"
+    },
+    {
+      "id": "@visactor/vrender-core@1.1.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-6vsx0J5wX/QHfBk8cJ9o2/QVoodUYyjYCWJR+SuSLzldWXsV6+e1Lyrh2lFmwZvdSzz69FlwSMYcQ5i/IZ6OVQ==",
+      "gitHead": "9c608f794d4467e49f8c655798197da0a799ff43",
+      "source": "https://github.com/VisActor/VRender/blob/9c608f794d4467e49f8c655798197da0a799ff43/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VRender/blob/28bb45f2de090f0776003df6aff2973dcd7757ff/LICENSE"
+    },
+    {
+      "id": "@visactor/vrender-kits@1.1.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-Nw+JjBhtNQLUYZCs8KBpf5CHNM2FzrKFsNPTzry5+Qphj4hfpbGr0CsUeIZuVkwRRYEYAgqycINxdZEPsPvpgA==",
+      "gitHead": "9c608f794d4467e49f8c655798197da0a799ff43",
+      "source": "https://github.com/VisActor/VRender/blob/9c608f794d4467e49f8c655798197da0a799ff43/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VRender/blob/28bb45f2de090f0776003df6aff2973dcd7757ff/LICENSE"
+    },
+    {
+      "id": "@visactor/vrender@1.1.3",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-Ccu8erRCvDtHdSN5+VQqGUOSg7Cw37FqiQ6RlkZGzVi47DjOqgUy7AVW9r9lPm8ogDb/z5oAQStgIoFm3Nyeng==",
+      "gitHead": "9c608f794d4467e49f8c655798197da0a799ff43",
+      "source": "https://github.com/VisActor/VRender/blob/9c608f794d4467e49f8c655798197da0a799ff43/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VRender/blob/28bb45f2de090f0776003df6aff2973dcd7757ff/LICENSE"
+    },
+    {
+      "id": "@visactor/vscale@1.0.23",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-XePhYuRoNAp+8MeSMuEOOvhVAlOwvM1sDT2yFxE6zdwVB2GjZk8mH+5N2xQGQWk75YmGJjlJASFtgwjlb1yWxw==",
+      "gitHead": "5fdf12596ca80f5e992f0654d82d131644f67db0",
+      "source": "https://github.com/VisActor/VUtil/blob/5fdf12596ca80f5e992f0654d82d131644f67db0/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VUtil/blob/d68251be2929dacee5e2c98830a808d6b95e3f8d/LICENSE"
+    },
+    {
+      "id": "@visactor/vutils-extension@2.1.2",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-9ss8NpeD5N8oo0dgHo1ZIRVJZ0oEFQbMMD4xBtsXqmz0TCFyFu2icoxAdTupjbo/3GtdZX7wqayPkEIm6Za+Ow==",
+      "gitHead": "ebf4b2086f6babbc3f16a71b4935124c61de098b",
+      "source": "https://github.com/VisActor/VChart/blob/ebf4b2086f6babbc3f16a71b4935124c61de098b/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead"
+    },
+    {
+      "id": "@visactor/vutils@1.0.23",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-M8SLqgdHhKN8QmQKTWD1gzEaHptpIV9pvMYvC6+VeOsqYvZZ6UdhSCAAczTYVo+m/uwcEC2JHSUspbrs8rzlRQ==",
+      "gitHead": "5fdf12596ca80f5e992f0654d82d131644f67db0",
+      "source": "https://github.com/VisActor/VUtil/blob/5fdf12596ca80f5e992f0654d82d131644f67db0/LICENSE",
+      "file": "LICENSES/visactor-MIT.txt",
+      "sha256": "c938403ee99774c305d734fe77774527fb20a90a5e896de4a83e2e513555b757",
+      "basis": "registry-gitHead",
+      "releaseSource": "https://github.com/VisActor/VUtil/blob/d68251be2929dacee5e2c98830a808d6b95e3f8d/LICENSE"
+    },
+    {
+      "id": "dompurify@3.4.17",
+      "declared": "(MPL-2.0 OR Apache-2.0)",
+      "selected": "Apache-2.0",
+      "status": "verified",
+      "originalFlags": [
+        "review-expression"
+      ],
+      "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+      "gitHead": "a77a3e78b59f72fa4d1c83f22e121ad9cc7d3575",
+      "source": "https://github.com/cure53/DOMPurify/blob/a77a3e78b59f72fa4d1c83f22e121ad9cc7d3575/LICENSE",
+      "file": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "basis": "license-option-in-archive"
+    },
+    {
+      "id": "jszip@3.10.2",
+      "declared": "(MIT OR GPL-3.0-or-later)",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "review-expression"
+      ],
+      "integrity": "sha512-3l+rb15IOWtUhU0H5MFqES/T6Kh7abYwjosBey/vD6hDt8zoEffkSC5Ws5SGtgVw3gBx2NEbhTeSW1+kWkpyTQ==",
+      "gitHead": "020fa3384c994f923123141bbeebae0c3a44dd0d",
+      "source": "https://github.com/Stuk/jszip/blob/020fa3384c994f923123141bbeebae0c3a44dd0d/LICENSE.markdown",
+      "file": "LICENSE.markdown",
+      "sha256": "566c953c6090b1218ca6217dd7359d45dde46581968586dc607d59a78af6a9c4",
+      "basis": "license-option-in-archive"
+    },
+    {
+      "id": "overlayscrollbars-react@0.5.8",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-/O4yRQdLnagaN38klq9bK4QAVMjl9oipDstrSNtxZNU1ce54PO3+LARNYnfqikFJ/IgW5/WoYpSWMVWF13Zecw==",
+      "gitHead": "9da619770fab63478ffd5e6a19cf5e4862e98b40",
+      "source": "https://github.com/KingSora/OverlayScrollbars/blob/9da619770fab63478ffd5e6a19cf5e4862e98b40/LICENSE",
+      "file": "LICENSES/overlayscrollbars-MIT.txt",
+      "sha256": "e15ad22c5d4a4e4d63ddfe8cf1993e9fecfcf87dd320a701daa939d55beeefbc",
+      "basis": "registry-gitHead"
+    },
+    {
+      "id": "overlayscrollbars@2.17.1",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [
+        "missing-license-text"
+      ],
+      "integrity": "sha512-EVBOsCB/BhvdP4WMLvIej8jHikJtGCxrWRBC8qX8xj3QmvSuY+PJgOr02du9Y2ad9dn9T8c7vp4MiMDQNWT9RQ==",
+      "gitHead": "2f8ee15609dc91b312d9105a44814074e30167a0",
+      "source": "https://github.com/KingSora/OverlayScrollbars/blob/2f8ee15609dc91b312d9105a44814074e30167a0/LICENSE",
+      "file": "LICENSES/overlayscrollbars-MIT.txt",
+      "sha256": "e15ad22c5d4a4e4d63ddfe8cf1993e9fecfcf87dd320a701daa939d55beeefbc",
+      "basis": "registry-gitHead"
+    },
+    {
+      "id": "react-remove-scroll-bar@2.3.9",
+      "declared": "MIT",
+      "selected": "MIT",
+      "status": "verified",
+      "originalFlags": [],
+      "integrity": "sha512-U6bw41y+wEfQ0cIkoAsQOjJh1X73O4QA9HukDUY3wFeFyFWfKMHt4P7l44hfM6WesWeOH3gR3zHyInHNvKKcXg==",
+      "gitHead": "40feef13e0eb9df430e0e425c5664de93dc2750b",
+      "source": "https://github.com/theKashey/react-remove-scroll-bar/blob/40feef13e0eb9df430e0e425c5664de93dc2750b/LICENSE",
+      "file": "LICENSE",
+      "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84",
+      "basis": "license-in-archive"
+    }
+  ]
+}

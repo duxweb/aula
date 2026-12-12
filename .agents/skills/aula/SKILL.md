@@ -60,6 +60,10 @@ Publish independent modules with their own `go.mod`. Application modules can sha
 
 ### Decide where reuse belongs
 
+- Use `app.Run(ctx)` at process entry and leave signal handling for the built-in server to Runa. Use `Execute` when the embedding program owns cancellation. For named time zones in a minimal Linux application, import `time/tzdata` in the main package or ship the required zone files. Test a compiled release with no repository, local workspace or host configuration mounted.
+- Reuse `orostore.Database(ctx, kit.DB())` in CRUD hooks. Check references and authorization against the primary in the active transaction. Test with one open connection and a lagging replica. Publish invalidations after commit and test rollback.
+- Keep `[system] local_auth_cache` disabled with multiple processes or external writers. Verify a login on one replica, reads on another and immediate revocation across both. An in-process event reaches only its own process.
+
 - Trace the existing Kit, Runa, Oro and Lumi methods before extracting anything. When the capability exists, migrate the caller and update the example that led to duplication. Add a public method only when independent callers share the same semantics and failure handling.
 - Keep transport-independent concurrency, locks and rate drivers in Runa. Keep dialects, query composition and transaction state in Oro. Put browser behavior in Lumi. Aula owns the integration between these libraries and the HTTP, module and asset contracts.
 - Official module capabilities live in their public packages. Import `github.com/duxweb/aula-modules/system/files` for storage settings and file handling. Keep plan entitlements, account keys, billing policy, service-specific fallbacks, and CLI flag precedence in the consuming project.

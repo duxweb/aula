@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/duxweb/aula v0.0.0
 	github.com/duxweb/oro v0.1.7
-	github.com/duxweb/runa v0.1.10
+	github.com/duxweb/runa v0.1.11
 	github.com/duxweb/runa/log v0.1.5
 	github.com/duxweb/runa/route v0.1.8
 	github.com/go-sql-driver/mysql v1.10.0

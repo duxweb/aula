@@ -107,36 +107,56 @@ ENTRYPOINT ["/usr/local/bin/aula"]
 
 ## Nginx 反向代理
 
-为支持 AI 流式输出（SSE）与实时连接（WebSocket），请关闭代理缓冲并透传升级头：
+将示例放在 Nginx 的 `http` 块内，按实际部署修改证书路径和后端地址。单进程部署删除第二行后端配置。只有读取当前身份的短请求允许重试另一台实例，超时预算应小于客户端等待时间。测试时保留已复用的上游连接再关闭节点，验证能否切换。写入和 AI 流式请求禁止自动重放，SSE 关闭缓冲。
 
 ```nginx
-server {
-    listen 443 ssl http2;
-    server_name admin.example.com;
+map $http_upgrade $aula_connection {
+    default upgrade;
+    ''      '';
+}
 
+upstream aula_apps {
+    zone aula_apps 64k;
+    server 127.0.0.1:8080 max_fails=1 fail_timeout=60s;
+    server 127.0.0.1:8081 max_fails=1 fail_timeout=60s;
+    keepalive 64;
+}
+
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+    ssl_certificate /etc/nginx/tls/admin.crt;
+    ssl_certificate_key /etc/nginx/tls/admin.key;
     client_max_body_size 50m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $aula_connection;
+
+    location = /api/admin/me {
+        proxy_pass http://aula_apps;
+        proxy_connect_timeout 3s;
+        proxy_send_timeout 5s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream error timeout http_502 http_503;
+        proxy_next_upstream_tries 2;
+        proxy_next_upstream_timeout 12s;
+    }
 
     location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # WebSocket 支持
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-
-        # SSE / AI 流式输出支持
+        proxy_pass http://aula_apps;
+        proxy_next_upstream off;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 300s;
-        chunked_transfer_encoding on;
     }
 }
 ```
+
+多进程部署时，保持 `config/app.toml` 中 `[system]` 下的 `local_auth_cache` 关闭。进程内事件无法通知其他实例，需验证在任一实例退出后，其他实例也立即拒绝旧会话。
 
 ## 生产上线检查清单
 

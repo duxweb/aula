@@ -239,3 +239,24 @@ func BenchmarkAdminParallel(b *testing.B) {
 		})
 	}
 }
+
+func TestDatabasePoolLimit(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "limited.db")
+	for _, limit := range []int{0, -1} {
+		if _, _, err := openDB(ctx, "sqlite", path, limit); err == nil {
+			t.Fatalf("connection limit %d was accepted", limit)
+		}
+	}
+	if _, _, err := openDB(ctx, "unknown", path, 1); err == nil {
+		t.Fatal("unexpected fallback to SQLite")
+	}
+	db, pool, err := openDB(ctx, "sqlite", path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	if got := pool.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("unexpected connection limit %d", got)
+	}
+}
