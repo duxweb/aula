@@ -58,6 +58,15 @@ npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./
   - Keep zod Catalog definitions in framework-free `/catalog` subpaths (`@duxweb/lumi/catalog`, `@duxweb/lumi-ui/catalog`, `@duxweb/lumi-admin/catalog`) free of React.
   - **Global English-first code standard**: All source code, comments, built-in prompts, tool descriptions, fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in locale files (`messages.ts` locale maps, `locales/<locale>.json`). AI tool display names resolve via `lumi.agent.tool.<toolName>`.
 
+### React panel tables
+
+Use `ui.LumiTable` with a stable `rowKey`, `ui.LumiSelect` for filters and `ui.LumiPagination` for paged data. On flat tables, `renderExpandedRow(row, index)` renders a detail row across the visible columns. Use `expandedKeys` and `onExpandedChange` for controlled expansion. Tree tables expand child records. Keep the React callback in the host module and out of JSON specs.
+
+### Single sidebar
+
+- Use `app.layout: "single"` with `app.title`, `app.subtitle` and `app.logo`. Desktop toggles between a 240px panel (42px rows) and a 64px rail. Give entries distinct icons. Lumi provides tooltips, directory popovers, shell-scoped preferences and the mobile drawer. Set `app.sidebar.collapsible: false` for a fixed desktop sidebar. Dual navigation keeps its existing module rail.
+- Use the existing `sidebarFooter` slot for footer content. Keep brand artwork in the host. Derive colours and gradients from semantic variables such as `--brand`, `--sidebar`, `--lumi-brand-tint` and `--lumi-brand-tint-strong`. Use a mask for themed SVG decoration. Avoid overriding menu geometry or adding labels via CSS.
+
 ### Choosing charts
 
 - Use `Chart` with `type: "column"` for vertical comparisons over time. Supply one point per reading, with the same `label` for a time bucket and distinct `series` names. Use `type: "bar"` for horizontal amounts, `line` or `area` for trends, and `donut` for a composition.

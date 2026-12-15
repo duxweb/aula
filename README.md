@@ -128,6 +128,10 @@ func main() {
 
 ---
 
+### Single sidebar
+
+Set `FrontendConfig.App` to `map[string]any{"layout": "single", "subtitle": "Operations"}` for a single navigation column. The embedded Lumi shell remembers the desktop fold state. Add `"sidebar": map[string]any{"collapsible": false}` for an always-expanded desktop menu. The default layout remains dual.
+
 ## AI Agent Skills
 
 Equip your AI coding assistant (Claude Code, Cursor, Codex, Antigravity) with the complete Aula full-stack rules (`aula`, `aula-ui`, `lumi`, `oro`, `runa`) in one command:

@@ -90,6 +90,14 @@ Prefer a single form for create and edit. If the two pages need distinct roots, 
 - **Safelist, bundled icons & JS namespace**: Use only compiled `public-utilities.css` utilities and verified bundled HugeIcons (full lists + `runtime.admin` vs `runtime.ui` split in **`references/patterns.md`**).
 - **i18n & Global English-First Code**: Every user-facing string MUST use `{ "$t": "key" }` / `t('key', 'fallback')` with 100% `zh-CN.json` / `en-US.json` parity. All page source code, comments, English fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in `locales/<locale>.json`.
 
+### React panel tables
+
+Use `ui.LumiTable` with a stable `rowKey`, `ui.LumiSelect` for filters and `ui.LumiPagination` for paged data. On flat tables, `renderExpandedRow(row, index)` renders a detail row across the visible columns. Use `expandedKeys` and `onExpandedChange` for controlled expansion. Tree tables expand child records. Keep the React callback in the host module and out of JSON specs.
+
+### Single sidebar
+
+Pass `"layout": "single"` via `aula.FrontendConfig.App` or the panel manifest's `app`. Use `title`, `subtitle`, `logo` and meaningful menu icons. The standard desktop sidebar has a persisted 240px/64px toggle, 42px menu rows and directory flyouts. Use `"sidebar": map[string]any{"collapsible": false}` for fixed member navigation. The mobile drawer and dual layout work independently. Use Lumi semantic colour variables for brand gradients and SVG masks. Leave spacing and navigation state to Lumi.
+
 ### AI workspace and extensions
 
 - Use the built-in `AgentWorkspace` and the configured Lumi transport. Register backend tools and mentions through Aula. Keep streaming, cancellation, token refresh and history ownership with the existing client.

@@ -128,6 +128,10 @@ func main() {
 
 ---
 
+### 单栏导航
+
+在 `FrontendConfig.App` 中设置 `map[string]any{"layout": "single", "subtitle": "运营管理后台"}` 即可启用单栏，Lumi 会记住桌面端的折叠状态。需要固定展开时加入 `"sidebar": map[string]any{"collapsible": false}`。未指定布局时仍使用双栏。
+
 ## AI 帮你开发（官方 Skills）
 
 一行命令为 Claude Code / Cursor / Codex / Antigravity 装入完整的 Aula 全栈开发规范（`aula`、`aula-ui`、`lumi`、`oro`、`runa`）：
