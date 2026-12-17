@@ -244,3 +244,61 @@ go test -race -count=1 ./...
 ## 延伸阅读
 
 - [Lumi 文档](https://duxweb.github.io/lumi/) — `runtime` 导出接口、自定义注册组件与 Lumi Admin 外壳架构。
+
+## 登录与注册页面
+
+在「系统设置 → 基础设置 → 站点信息」中设置品牌色，后台和登录页共用此颜色。选择预设色或输入六位十六进制色值后自动保存，下次加载页面生效。清空后优先使用 `config/app.toml` 的 `[admin.theme]` 下的 `brand`，未设置时沿用应用主题或 Lumi 默认色。深色模式会自动提亮品牌色。
+
+默认的 Signal 布局会将品牌色用于分层 A 字标、标签和提交按钮。上传插图后会替换字标，保留图片原有配色。未提供深色插图时，深色模式会自动调暗主图。站点名称会显示在左上角的标志旁。名称不超过 24 个字符时，默认插图右下角也会显示站点名称，英文字母转为大写。立体 A 图形保持不变。站点信息还可配置标志和版权。登录页设置提供表单标签、标题、副标题和两张插图。插图标题、高亮文字、描述与功能介绍仅通过 TOML 配置。清空登录页字段后会恢复 TOML 配置或内置默认值。修改 TOML 后重启服务。
+
+```toml
+[admin.theme]
+brand = "#7652e8"
+
+[admin.login]
+title = "Aula"
+logo = "/admin/brand/logo-icon.svg"
+badge = "AULA WORKSPACE"
+hero_title = "Management made simple"
+hero_highlight = "simple"
+hero_description = "Data, workflows and permissions in one place"
+# hero_image = "/admin/brand/login-arch.webp"
+# hero_image_dark = "/admin/auth/night.webp"
+form_title = "Welcome back"
+subtitle = "Sign in to Aula Admin"
+copyright = "© 2026 Aula"
+# page = "/admin/auth/login.json"
+
+[[admin.login.features]]
+icon = "layout-dashboard"
+title = "Overview"
+description = "Track business activity"
+
+[admin.register]
+# page = "/admin/auth/register.js"
+```
+
+需要替换整个布局时，取消对应的 `page` 注释。登录与注册均支持 JSON 和 JS。仅在项目配置中指定由项目维护、允许匿名读取的 `/admin/` 路径。请勿在此处存放密钥。注册入口需要认证服务提供注册能力，默认的 System 管理后台未开放自助注册。
+
+将以下 JSON 放入 `public/admin/auth/login.json`，通过 `AuthForm` 嵌入当前页面的表单，保留校验、提交和跳转逻辑。
+
+```json
+{
+  "root": "panel",
+  "elements": {
+    "panel": { "type": "Card", "props": {}, "children": ["form"] },
+    "form": { "type": "AuthForm", "props": {}, "children": [] }
+  }
+}
+```
+
+复杂交互可以使用 `public/admin/auth/register.js`，通过相同的 Lumi 运行时渲染表单。
+
+```js
+export default function ({ React, admin }) {
+  return function Account() {
+    return React.createElement('main', { style: { padding: '10vh 24px' } },
+      React.createElement(admin.LumiAuthForm))
+  }
+}
+```

@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "scope": "Prebuilt Lumi Admin. Keep this addendum alongside the matching third-party notices.",
-  "noticesSha256": "611ba212d0ca2994365631812e1a3c4e99f3d6d1b20534974b96f57d66fc1e12",
+  "noticesSha256": "d1c1f07a528754ba1075b8342d30c9e250919ddde98ca6048fe7284b99a9c936",
   "lockSha256": "52a3697144b3b54edfabda7531b53c35e8c88e74c3472de50d94eb3a52bfd0c5",
   "distributionNotes": [
     "Keep THIRD_PARTY_NOTICES.json and the applicable copyright, permission and license texts with redistributed copies.",

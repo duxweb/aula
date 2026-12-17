@@ -16,8 +16,8 @@ import (
 	"github.com/duxweb/runa/route"
 )
 
-// RealtimeMessage is pushed to the admins' open pages over one stream per
-// tab. It has the shape of Lumi's live events and of Runa's websocket
+// RealtimeMessage reaches open admin pages over a stream that tabs can
+// share. It has the shape of Lumi's live events and of Runa's websocket
 // packets: a channel, a type and a payload, so the transport (server-sent
 // events now, a websocket later) can change without touching a message.
 //

@@ -151,6 +151,8 @@ Open read-only record details via `openDrawer` (`mode: "drawer"`, `size: "md"`).
 
 ## 8. Custom Components & Frontend Customization
 
+**Never replace an existing component without an explicit user request.** Check the project components and Lumi Catalog before writing UI. If an existing component supports the task, use it directly with its documented props, slots, variants and theme tokens. Do not recreate it in HTML, JSX or page CSS, or override its internals to imitate another version. A design reference or a general request to improve styling does not authorize a custom replacement. If a capability is missing, reuse the supported parts and implement only the missing behavior.
+
 Choose the lightest option — never clone or rebuild the Lumi base (`dux-js`) just to add custom widgets, editors, or page tweaks:
 
 | Mode | File Location / Config | Base Rebuild / Go Edits | Best For |
@@ -252,9 +254,10 @@ export const catalog = defineCatalog(schema, {
 
 Use this 3-band structure for all business analytics and real-time operational monitoring pages (such as compute/revenue overviews and relay/traffic dashboards):
 
-1. **Header Toolbar (Zero Manual Refresh Buttons)**:
+1. **Header Toolbar**:
+   - **No manual refresh buttons by default**. NEVER add a manual refresh button to any page or component unless the user explicitly requests one. This includes text and icon-only buttons in JSON and JS/TS. Reload data on filter changes and after mutations, and use visibility-aware polling where needed.
    - Place `admin.LumiSegmented` for time presets (e.g. `Today / 7d / 30d / Month / Custom` for business analytics; `1h / Today / 7d / 30d / Custom` defaulting to `1h` for real-time monitoring), conditionally followed by `ui.LumiDateRangePicker` when `range === 'custom'`, optional `clearable: true` dimension `ui.LumiSelect` filter(s), and an `outline` `download`-icon CSV `Export` button (`runtime.lumi.useExport`).
-   - **Dashboard refresh**. Bind all filters to `query` in `runtime.lumi.useCustom({ url, method: 'GET', query, enabled, refetchInterval: 30000 })`. Use 60000 ms for business analytics. Disable incomplete custom ranges. The hook handles hidden tabs, visibility changes and stale requests. Render `result.data?.data` and show an initial loading state only while no data exists. Omit duplicate timers, visibility listeners and manual refresh controls.
+   - **Dashboard refresh**. Bind all filters to `query` in `runtime.lumi.useCustom({ url, method: 'GET', query, enabled, refetchInterval: 30000 })`. Use 60000 ms for business analytics. Disable incomplete custom ranges. The hook handles hidden tabs, visibility changes and stale requests. Render `result.data?.data` and show an initial loading state only while no data exists. Omit duplicate timers and visibility listeners.
 2. **Band 1 — 5-Card KPI Strip**:
    - Responsive grid: `repeat(5, minmax(0, 1fr))` (`<1320px` → 3 cols, `<840px` → 2 cols, `<560px` → 1 col) of `admin.LumiMetricCard` (`scale: 'md'`) with inline sparklines (`area`/`bar`/`line`/`dots`).
    - Include a dedicated **success rate** KPI or subtitle metric, and strictly separate **paid/revenue** metrics from **free/bonus/promotional** grants and consumption (never inflate paid revenue with gifted credits).

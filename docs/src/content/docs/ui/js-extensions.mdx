@@ -244,3 +244,61 @@ go test -race -count=1 ./...
 ## Extended Reading
 
 - [Lumi Documentation](https://duxweb.github.io/lumi/) — runtime exports, custom registry components, and Lumi Admin shell architecture.
+
+## Sign-in and registration pages
+
+Open **System Settings → Basic Settings → Site information** to set the brand color for the admin panel and the public account pages. Pick a swatch or enter a six-digit hex value. The selection saves automatically and applies on the next page load. Clear it to use `[admin.theme].brand` from `config/app.toml`, then the host theme or Lumi default. Dark mode lightens the same color.
+
+The built-in Signal layout uses the brand color for the layered Aula mark, badge and submit button. Upload an illustration to replace the mark. Uploaded images retain their own colors and the main image dims in dark mode unless you supply a dark variant. The site name appears beside the logo and in uppercase on the default illustration for names up to 24 characters. The layered A stays the same. The site section also controls the logo and copyright. Sign-in settings cover the form label, heading, subtitle and both illustrations. Optional illustration copy and feature lists are configured only in TOML. Clear a sign-in field to inherit the TOML value or built-in default. Restart the host after editing TOML.
+
+```toml
+[admin.theme]
+brand = "#7652e8"
+
+[admin.login]
+title = "Aula"
+logo = "/admin/brand/logo-icon.svg"
+badge = "AULA WORKSPACE"
+hero_title = "Management made simple"
+hero_highlight = "simple"
+hero_description = "Data, workflows and permissions in one place"
+# hero_image = "/admin/brand/login-arch.webp"
+# hero_image_dark = "/admin/auth/night.webp"
+form_title = "Welcome back"
+subtitle = "Sign in to Aula Admin"
+copyright = "© 2026 Aula"
+# page = "/admin/auth/login.json"
+
+[[admin.login.features]]
+icon = "layout-dashboard"
+title = "Overview"
+description = "Track business activity"
+
+[admin.register]
+# page = "/admin/auth/register.js"
+```
+
+To replace a layout, uncomment its `page` line. Either page accepts JSON or JavaScript from a trusted public project path under `/admin/`. Keep secrets out of all sign-in configuration. Registration requires an auth provider that implements it. The default System backend does not offer public administrator registration.
+
+Use `public/admin/auth/login.json` to embed the active form with its normal validation, submission and redirect.
+
+```json
+{
+  "root": "panel",
+  "elements": {
+    "panel": { "type": "Card", "props": {}, "children": ["form"] },
+    "form": { "type": "AuthForm", "props": {}, "children": [] }
+  }
+}
+```
+
+For a JavaScript layout in `public/admin/auth/register.js`, use the same form through the Lumi runtime.
+
+```js
+export default function ({ React, admin }) {
+  return function Account() {
+    return React.createElement('main', { style: { padding: '10vh 24px' } },
+      React.createElement(admin.LumiAuthForm))
+  }
+}
+```

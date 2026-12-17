@@ -3,6 +3,7 @@ package aula
 import (
 	"bytes"
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"html/template"
@@ -100,6 +101,12 @@ func (app *App) Frontend(config FrontendConfig) *App {
 	app.kit.frontendExtensions.mu.Unlock()
 	app.kit.setFrontendBasePrefix(config.BaseURL)
 	group := app.kit.routes.Group("/admin").SkipDoc()
+	group.Get("/brand/{file}", func(ctx *route.Context) error {
+		if serveAsset(ctx, adminBrand, "assets/brand/"+ctx.Param[string]("file")) {
+			return nil
+		}
+		return ctx.Error(http.StatusNotFound, "Brand asset not found")
+	}).SkipAuth().SkipPermission()
 	group.Get("/config.json", func(ctx *route.Context) error {
 		ctx.Response().Header().Set("Cache-Control", "no-store")
 		ctx.Response().Header().Set("Vary", "Authorization, Cookie, Accept-Language")
@@ -127,10 +134,11 @@ func (app *App) Frontend(config FrontendConfig) *App {
 			}
 		}
 		if appConfig, ok := document["app"].(map[string]any); ok {
-			if title := strings.TrimSpace(branding["site.title"]); title != "" {
+			login := app.loginBrand(branding)
+			if title, _ := login["title"].(string); title != "" {
 				appConfig["title"] = title
 			}
-			if logo := strings.TrimSpace(branding["site.logo"]); logo != "" {
+			if logo, _ := login["logo"].(string); logo != "" {
 				appConfig["logo"] = logo
 			}
 		}
@@ -315,8 +323,18 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 		}
 	}
 	if ready {
-		if login := app.loginConfig(ctx); len(login) > 0 {
-			document["panels"].(map[string]any)["login"] = login
+		saved := app.branding(ctx)
+		panel := document["panels"].(map[string]any)
+		login := app.loginConfig(saved)
+		login["locales"] = app.kit.frontendLocales(config.App)
+		panel["login"] = login
+		id, _ := config.App["id"].(string)
+		if id == "" {
+			id = config.ID
+		}
+		panel["shellStorageKey"] = "lumi:" + id + ":shell"
+		if brand := app.themeBrand(saved); brand != "" {
+			panel["brand"] = brand
 		}
 	}
 	header := ""
@@ -342,21 +360,8 @@ func (app *App) frontendConfig(ctx context.Context, acceptLanguage ...string) ma
 	return document
 }
 
-// Saved settings that brand the admin. The system module owns and edits them;
-// without it, or before installation, the configured defaults stay.
-var brandingSettings = []string{"site.title", "site.logo", "site.copyright", "site.home", "login.badge", "login.hero_title", "login.hero_description"}
-
-// loginConfig maps the saved branding onto Lumi's sign-in page options.
-func (app *App) loginConfig(ctx context.Context) map[string]any {
-	values := app.branding(ctx)
-	login := map[string]any{}
-	for key, field := range map[string]string{"site.title": "title", "site.logo": "logo", "site.copyright": "copyright", "login.badge": "badge", "login.hero_title": "heroTitle", "login.hero_description": "heroDescription"} {
-		if value := strings.TrimSpace(values[key]); value != "" {
-			login[field] = value
-		}
-	}
-	return login
-}
+//go:embed assets/brand/logo-icon.svg assets/brand/login-arch.webp assets/brand/profile-light.webp assets/brand/profile-dark.webp
+var adminBrand embed.FS
 
 // matchesETag reports whether an If-None-Match header names the tag. The
 // comparison is weak, as the header allows for a GET.
@@ -652,17 +657,22 @@ func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, node
 	if installing {
 		delete(app, "assistant")
 	}
-	if _, exists := app["locales"]; !exists {
-		locales := kit.assets.Locales()
-		if len(locales) > 0 {
-			choices := make([]map[string]string, 0, len(locales))
-			for _, locale := range locales {
-				choices = append(choices, map[string]string{"value": locale, "label": kit.LocaleLabel(locale)})
-			}
-			app["locales"] = choices
-		}
+	if locales := kit.frontendLocales(app); locales != nil {
+		app["locales"] = locales
 	}
 	return map[string]any{"app": app, "routes": routes, "menu": navigation}, nil
+}
+
+func (kit *Kit) frontendLocales(app map[string]any) any {
+	if choices, ok := app["locales"]; ok {
+		return choices
+	}
+	locales := kit.assets.Locales()
+	choices := make([]map[string]string, 0, len(locales))
+	for _, locale := range locales {
+		choices = append(choices, map[string]string{"value": locale, "label": kit.LocaleLabel(locale)})
+	}
+	return choices
 }
 
 func enteredTitles(node *menu.Node) map[string]string {

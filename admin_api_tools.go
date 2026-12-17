@@ -172,6 +172,7 @@ var blockedAdminAPIPaths = []string{
 	"/api/admin/realtime",
 	"/api/admin/login",
 	"/api/admin/logout",
+	"/api/admin/me/profile",
 	"/api/admin/auth/login",
 	"/api/admin/auth/logout",
 }
