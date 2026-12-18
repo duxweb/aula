@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/duxweb/aula/assets"
 	"github.com/duxweb/aula/menu"
 	"github.com/duxweb/aula/setup"
 	authmiddleware "github.com/duxweb/runa/auth/middleware"
@@ -652,7 +653,7 @@ func (kit *Kit) manifestContext(ctx context.Context, config FrontendConfig, node
 		app["home"] = targetHome
 	}
 	if app["layout"] == "dual" {
-		navigation = dualNavigation(navigation)
+		navigation = kit.dualNavigation(navigation)
 	}
 	if installing {
 		delete(app, "assistant")
@@ -769,10 +770,19 @@ func rewriteNavigationPath(items []map[string]any, from, to string) {
 // Lumi re-sorts the flat list by "order", so each entry's order is set to its
 // position in the already-sorted tree; otherwise a page with a low sort value
 // would pull its whole group ahead of earlier groups.
-func dualNavigation(items []map[string]any) []map[string]any {
+func (kit *Kit) dualNavigation(items []map[string]any) []map[string]any {
 	result := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		module := navigationMeta(item)
+		// A short rail label is independent of the group and page titles.
+		// The stable name survives even when a stored group outlives its preset.
+		group := navigationMeta(item)
+		module := group
+		name, _ := item["name"].(string)
+		key := name + ".rail"
+		if label, ok := kit.assets.ModuleText(assets.FallbackLocale, key); ok {
+			module = navigationMeta(item)
+			module["label"], module["labelKey"] = label, key
+		}
 		children, isDirectory := item["children"].([]map[string]any)
 		if !isDirectory {
 			children = []map[string]any{item}
@@ -786,7 +796,7 @@ func dualNavigation(items []map[string]any) []map[string]any {
 				}
 				continue
 			}
-			child["module"], child["group"] = module, module
+			child["module"], child["group"] = module, group
 			result = append(result, child)
 		}
 	}
