@@ -112,6 +112,10 @@ kit.AuditI18n(ctx context.Context, opts aula.I18nAuditOptions) (aula.I18nAuditRe
 
 ## 3. Registered / Subscribed Options Pattern (Static/Plugin Lists)
 
+The registering module supplies the identifier and name metadata in the same event. For example, an account asset registration carries `Code: "loyalty_points"`, `LabelKey: "rewards.asset.points"` and `Label: "Loyalty points"`. The registering module ships that key in each locale. Do not translate once during boot or put product-specific codes in the receiving module.
+
+Use the same request-scoped translation for option labels, list and detail display fields. Retain the original identifier for writes. When reading a historical row whose registration no longer exists, show a localized unknown-type label instead of the stored code.
+
 ```go
 type OptionItem struct {
 	Value string `json:"value"`

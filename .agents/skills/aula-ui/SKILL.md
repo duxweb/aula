@@ -104,6 +104,12 @@ Prefer a single form for create and edit. If the two pages need distinct roots, 
 - **Safelist, bundled icons & JS namespace**: Use only compiled `public-utilities.css` utilities and verified bundled HugeIcons (full lists + `runtime.admin` vs `runtime.ui` split in **`references/patterns.md`**).
 - **i18n & Global English-First Code**: Every user-facing string MUST use `{ "$t": "key" }` / `t('key', 'fallback')` with 100% `zh-CN.json` / `en-US.json` parity. All page source code, comments, English fallback labels, and test names/fixtures MUST be written in English; non-English UI strings belong strictly in `locales/<locale>.json`.
 
+### Localized type names
+
+- Every type identifier shown in Admin needs a localized display name. Use the same request-localized name in lists, badges, details, drawers, filters, selected values, forms and human-readable exports; translating only the column heading is insufficient.
+- Render the backend-provided display field (for example `asset_label`) and option `label`. Keep `asset_code` or option `value` only for filtering, selection and submission. Never hard-code downstream code-to-name mappings in a shared page; use translated `valueMap` entries for closed enums.
+- For missing or retired registrations, use the registered English name, then a localized unknown-type label—never a raw code, translation key or prettified identifier. Verify `en-US` and `zh-CN` with known and retired types, including edit-form echo and unchanged submitted codes.
+
 ### Admin navigation and selection
 
 - Never render breadcrumb navigation in admin shells or pages, even when tabs are disabled. Do not append a parent path, separator or redundant return control to the page title. Use sidebar navigation and open tabs; keep necessary filters independently clearable.
