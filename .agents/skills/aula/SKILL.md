@@ -131,6 +131,25 @@ Publish independent modules with their own `go.mod`. Application modules can sha
   - **Global English-first code standard**: All Go/JS source code, comments, built-in AI system prompts, assistant presets, tool names/descriptions, error messages, and test names/fixtures MUST be written in English. Non-English UI strings belong strictly in locale files (`locales/<locale>.json`, e.g. `locales/zh-CN.json`) or localized docs (`*.zh-CN.md`, `docs/.../zh-cn/`).
   - Register assets via `kit.Assets(assetsFS)`, maintain 100% `en-US.json` / `zh-CN.json` parity, read locales via `kit.Locales()` / `kit.Translator(ctx)`. AI tool display names in the admin chat timeline resolve via `lumi.agent.tool.<toolName>` (and auto-synthesize from `ToolMeta.LabelKey` / `ToolMeta.Label` in `/admin/i18n/<locale>`). Keep `README*.md`, `docs/`, and `.agents/skills/` in sync when public contracts change.
 
+### Mandatory CSS token policy (takes precedence over styling examples)
+
+- Before styling, inspect the existing Lumi components, their variants and the shipped theme definitions. Use the shared component first. For remaining styles, use existing semantic CSS variables or approved utilities backed by those tokens. This applies to CSS, inline styles, JS/TS, JSON specs and previews.
+- Use tokens for foregrounds, backgrounds, borders (color and width), radii, typography, spacing, control sizes and elevation. Panel shadows must use `var(--lumi-shadow-panel)`. Use semantic hover, active, selected, disabled and focus states. Light and dark modes must follow the theme automatically.
+- Never hard-code visual values in a page, including HEX/RGB/HSL/OKLCH colors, arbitrary utility values or literal `var()` fallbacks. Do not redefine shared tokens, invent local substitutes or override component internals. If a semantic token is missing, add it at the shared theme layer for both modes or report the gap when outside scope.
+- Only necessary structural dimensions without an existing equivalent, such as a breakpoint or reading width, may use documented literals. Measured acceptance thresholds are not styling overrides. Review the style diff for hard-coded values, verify referenced tokens exist in the shipped build and check computed styles in both themes before sign-off.
+
+### Existing installations and visual checks
+
+- Check the existing service owner, listener, installation root and install marker before running anything. Reuse the configured address, installation and database configuration without printing secrets. Do not start a second backend, change ports, reinstall, reset data or stop another process for a preview. If embedded assets changed, rebuild first and replace only an authorized, owned instance on the same address. Verify served assets match the intended build.
+- Use isolated fixtures and the production components for UI checks. Do not read real conversations, bypass authentication, write live records or create search logs. Apply the `aula-ui` screenshot and interaction checks. For read-only history, enforce permissions server-side and expose no mutation paths through the viewer.
+
+### Cross-repository release checks
+
+- Only publish when authorized. Check the upstream branch and existing tags, inspect staged paths and include required new sources and tests. Exclude local configuration changes, databases, secrets and design or QA artifacts. Keep shared skills identical across repositories. Do not move published tags.
+- Release in dependency order: Lumi packages, Aula with the published Admin build, provider modules before their consumers, then Starter. Verify each upstream release before tagging its dependents. A root tag does not replace Go submodule tags such as `knowledge/vX.Y.Z`.
+- Check package peer ranges and generated docs. Download exact published npm packages, verify `dist.integrity`, sync the complete Admin asset tree with `scripts/update-base.sh` and align the `aulatest` catalog version. Compare shipped files including lazy chunks, licenses and version metadata. Test without local frontend overrides. A registry delay is not proof of failure: check the workflow and registry before taking further action; do not blindly republish.
+- Resolve published Go dependencies with `GOWORK=off`, without local replacements. Verify `go.mod`, `go.sum` and `aula.modules.json` agree, run `go mod verify` and `go mod tidy -diff`, then test and build with `-mod=readonly`. Check `go version -m` on the resulting binary, remote tag targets, release status and CI for the exact commits. Report pending or failed checks separately from successful publication.
+
 ## 4. `aula` CLI & Mandatory Verification Gate
 
 ```sh

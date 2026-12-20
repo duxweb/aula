@@ -9,7 +9,7 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 
 ## 1. JSON-First Ladder & Page File Naming
 
-- **Never Reinvent**: Always use Lumi's 143 built-in Catalog components and 24 actions first (inspect via `npx -y @duxweb/lumi-check describe <Component>`).
+- **Never Reinvent**: Always use Lumi's 143 built-in Catalog components and 24 actions first (inspect via `npx -y @duxweb/lumi-check@0.2.1 describe <Component>`).
 - **Authoring order**: Pure JSON Spec (`pages/*.json`) → JS module page (`pages/*.js`, only when custom orchestration cannot be expressed in JSON) → custom React component last.
 - **Custom components & frontend customization (zero base rebuild)**: Never clone/rebuild `dux-js` just to add components. Drop plain ESM JS or a pre-compiled single-React ESM bundle into `<project-root>/public/admin/ext/index.js` (+ optional `index.css`, auto-discovered in `aula-starter` with zero Go edits) or `<module>/ext/index.js` (`kit.Assets`), using `runtime.jsonRender.useBoundProp` for two-way bound editors/inputs. Use `public/admin/assets/<module>/pages/<file>.json` for single-page overrides, and `FrontendConfig.Base` / `AULA_FRONTEND_DIR` only when self-building the full base. Full 4-way matrix & recipes: **`references/patterns.md` §8**.
 - **Page file naming**:
@@ -55,6 +55,11 @@ Prefer a single form for create and edit. If the two pages need distinct roots, 
 | Icon / Color / Avatar / File / RichText | `IconPicker` & `ColorSwatches` (on separate full-width rows) / `ColorPicker` / `AvatarPicker` / `Upload` / `RichText` | Placing `IconPicker` & `ColorSwatches` side-by-side in 2 cols |
 
 ### C. List Table Column Scenarios
+
+- **Check the host first.** Aula currently embeds Lumi Admin v0.2.1 (`base/VERSION`) and pins `@duxweb/lumi-check` v0.2.1 (`aulatest/catalog.go`). Verify both the deployed runtime and its Catalog before using the v0.2.2 options below. A newer CLI or sibling checkout does not upgrade the embedded client. Do not emulate missing features with custom CSS.
+- **Lumi v0.2.2 pagination.** JSON `ListPage` starts at 20 rows. `pageSizeOptions` offers `[10, 20, 30, 50, 100]` plus a custom positive integer; `false` hides the chooser. Changing size resets to page one with filters intact. Use `syncWithLocation` to restore page, size and sort from the URL.
+- **Lumi v0.2.2 totals.** On `ListPage`, `DataGrid` or `Table`, use `showSummary` with `columns[].summary` (`sum`, `avg`, `count`, `min`, `max`) for top-level page rows. Use `showGrandSummary` with `grandSummary` or a filtered JSON `ListPage` / React `useTable` `aggregate` request for all matching records. Omit a column's `summary` to skip page calculation but allow a supplied grand total; `summary: "none"` hides both values. Keep `slots.summary` for KPIs.
+- **Aula table weights.** Lumi supports `headerBold` and `columns[].bold` but Aula leaves both off by default. Both total rows are opt-in and Lumi defaults `summaryBold` to `true`. On a supporting runtime, explicitly set `summaryBold: false` whenever showing either row. Use shared component props and semantic tokens, never hard-coded visual values or page-specific overrides.
 
 - **Leading `id` column (`#`) & default sort**: Ask the user whether an `id` column is needed when designing a new admin list page (unless already specified). Whenever a list includes an `id` column, ALWAYS place `id` as the **first column** with header label `"#"` (compact width e.g. `"72px"`, `"sortable": true`). Default to **`id DESC`** for records/logs/orders/users, and **ascending** (`sort ASC, id ASC` or `id ASC`) for categories, menus, departments, dictionaries, and ordered lists.
 - **Proactive sortable columns**: For naturally sortable fields—timestamps (`created_at`, `updated_at`, `paid_at`, `expires_at`), numeric amounts/prices/credits/tokens/durations, counts, `id`, and `sort` order—proactively set `"sortable": true` on the column AND honor the matching `?sort=<field>` / `?sort=-<field>` query parameter on the backend list endpoint.
@@ -106,6 +111,8 @@ Prefer a single form for create and edit. If the two pages need distinct roots, 
 
 ### Search and retrieval
 
+`LumiSearchBar`, `LumiSearchResults`, `LumiBookshelf` and `LumiContentList` are React-only Admin components, not JSON Catalog types. Keep `LumiPagination.hasNextPage` and callbacks in JS modules. Standalone JSON `Pagination` requires `page`, `pageSize` and `total`.
+
 For ranked full-text search use `runtime.admin.LumiSearchBar` above `LumiSearchResults` in a stacked `LumiPage`. Use one mounted bar. Before search, stretch the page and set `landing` for a centered title, shared illustration, query and suggestions. Drop `landing` on submission, restore it on clear. For knowledge search put `minimumScore` next to `scope` in the bar. Keep title weighting automatic; omit extra filter rows, tags, drawers and top-K inputs. Use `LumiPagination` with `hasNextPage` below cursor results, not an invented total. Only no matches and no searchable collections use a full-width `LumiEmptyState` with `surface: 'dashed'` and distinct recovery actions. Never render raw highlight HTML, hard-code sample scores or show a BM25 score as a percentage. Keep retrieval, permissions and latest-request handling in the host.
 
 ### Collections and reading panes
@@ -132,8 +139,25 @@ Pass `"layout": "single"` via `aula.FrontendConfig.App` or the panel manifest's 
 - Verify switching sessions or identities during a stream, stopping a tool call, resending a draft and reopening a lazy panel after a load failure. Verify the empty, loading and error states with localization.
 - When changing the embedded Admin client, rebuild the base from its workspace, check size budgets and compare the complete asset tree. Verify every generated import resolves. Keep generated filenames and hashes under the build tool's control.
 
+### Mandatory CSS token policy (takes precedence over styling examples)
+
+- Before styling, inspect the existing Lumi components, their variants and the shipped theme definitions. Use the shared component first. For remaining styles, use existing semantic CSS variables or approved utilities backed by those tokens. This applies to CSS, inline styles, JS/TS, JSON specs and previews.
+- Use tokens for foregrounds, backgrounds, borders (color and width), radii, typography, spacing, control sizes and elevation. Panel shadows must use `var(--lumi-shadow-panel)`. Use semantic hover, active, selected, disabled and focus states. Light and dark modes must follow the theme automatically.
+- Never hard-code visual values in a page, including HEX/RGB/HSL/OKLCH colors, arbitrary utility values or literal `var()` fallbacks. Do not redefine shared tokens, invent local substitutes or override component internals. If a semantic token is missing, add it at the shared theme layer for both modes or report the gap when outside scope.
+- Only necessary structural dimensions without an existing equivalent, such as a breakpoint or reading width, may use documented literals. Measured acceptance thresholds are not styling overrides. Review the style diff for hard-coded values, verify referenced tokens exist in the shipped build and check computed styles in both themes before sign-off.
+
+### Admin layout and interaction checks
+
+- Panels use `var(--lumi-shadow-panel)` through the shared panel component. Do not add heavy custom shadows, stack shadows on nested surfaces or use shadows to separate panes. Use a divider inside a single workspace.
+- Keep identifying names readable. Reserve space for the username before allocating the adjacent assistant or entity name. Wrap long names under their own first character, allow unbroken text to wrap and let the row grow. Do not rely on ellipses or hover text to recover an identity. A separate title may truncate if the design calls for it; keep its timestamp visible.
+- Match input and button height, corner radius, border width and color within a toolbar using shared tokens. Check column settings beside search in both themes. Measure actual hit areas, not just glyphs: leave at least 6 CSS px between select-all and the adjacent sort button. Keep the arrow inside its button and labels aligned with cells. Click each target independently and verify selection never sorts and sorting never selects.
+- Distinguish inline links from prose without relying on color. Underline account, login and recovery links at rest and keep visible keyboard focus.
+- Read-only history is not a live editor. Allow navigation, find, copy and detail expansion, but no send, retry-send, edit, delete, approve, reject or answer controls. Show pending and settled items as records. Check permissions before loading details and verify no mutation requests occur, including on keyboard activation.
+
 ## 5. Verification Gate
 
-1. `npx -y @duxweb/lumi-check <changed-json-file> --kind spec --json` (exit 0)
+1. `npx -y @duxweb/lumi-check@0.2.1 <changed-json-file> --kind spec --json` (exit 0)
 2. `node --check <changed-js-files>` (when editing JS pages)
 3. `go test -race -count=1 ./...` (ensuring `TestModulePages` / `aulatest.CheckModule` passes cleanly)
+4. For visual changes, use the actual Admin build and module assets with isolated sample data. Reuse the existing installation and listener; do not start another backend or generate live search logs. Capture and inspect desktop and mobile screenshots, compare them with the approved design at matching widths and correct discrepancies. Share only screenshots you inspected and label fixture data. A mockup, successful build or HTTP 200 does not prove visual parity.
+5. Exercise narrow containers (including 320px and 390px phones), tablet and desktop, light and dark themes, long names, unbroken strings, empty/error states and keyboard navigation. Verify intended panes scroll independently, no unintended horizontal or nested page scrolling occurs, and returning from mobile detail preserves the list position. Verify saved preferences after reload. Report any checks not run.
