@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -96,6 +98,7 @@ type StatsStore interface {
 type RegionResolver func(ctx context.Context, ip string) string
 
 type statKey struct {
+	partition   string
 	domain      string
 	metric      string
 	dim         string
@@ -165,6 +168,13 @@ func (s *Stats) ResolveRegion(ctx context.Context, ip string) string {
 	return strings.TrimSpace(resolver(ctx, ip))
 }
 
+func (s *Stats) partitionKey(ctx context.Context) string {
+	if s == nil || s.kit == nil {
+		return ""
+	}
+	return s.kit.Partition(ctx)
+}
+
 // Record accumulates a hit into in-memory buckets without blocking on database I/O.
 func (s *Stats) Record(ctx context.Context, hit StatHit) {
 	if s == nil {
@@ -192,6 +202,7 @@ func (s *Stats) Record(ctx context.Context, hit StatHit) {
 	dayBucket := at.Format("2006-01-02")
 	hourBucket := at.Format("2006-01-02 15")
 	uniqueKey := strings.TrimSpace(hit.UniqueKey)
+	part := s.partitionKey(ctx)
 
 	for dim, dimValue := range dims {
 		dim = strings.TrimSpace(dim)
@@ -201,10 +212,11 @@ func (s *Stats) Record(ctx context.Context, hit StatHit) {
 		dimValue = strings.TrimSpace(dimValue)
 
 		dayUV := int64(0)
-		if uniqueKey != "" && s.markUnique(ctx, domain, metric, dim, dimValue, StatDay, dayBucket, uniqueKey, 26*time.Hour) {
+		if uniqueKey != "" && s.markUnique(ctx, part, domain, metric, dim, dimValue, StatDay, dayBucket, uniqueKey, 26*time.Hour) {
 			dayUV = 1
 		}
 		s.addDelta(statKey{
+			partition:   part,
 			domain:      domain,
 			metric:      metric,
 			dim:         dim,
@@ -215,10 +227,11 @@ func (s *Stats) Record(ctx context.Context, hit StatHit) {
 
 		if hit.Hourly && shouldRecordHourly(dim, hit.HourlyDims) {
 			hourUV := int64(0)
-			if uniqueKey != "" && s.markUnique(ctx, domain, metric, dim, dimValue, StatHour, hourBucket, uniqueKey, 2*time.Hour) {
+			if uniqueKey != "" && s.markUnique(ctx, part, domain, metric, dim, dimValue, StatHour, hourBucket, uniqueKey, 2*time.Hour) {
 				hourUV = 1
 			}
 			s.addDelta(statKey{
+				partition:   part,
 				domain:      domain,
 				metric:      metric,
 				dim:         dim,
@@ -285,9 +298,14 @@ func (pt *StatPoint) Add(add StatDelta) {
 	pt.PV, pt.UV, pt.SumValue, pt.MinValue, pt.MaxValue, pt.HasValue = d.PV, d.UV, d.SumValue, d.MinValue, d.MaxValue, d.HasValue
 }
 
-func (s *Stats) markUnique(ctx context.Context, domain, metric, dim, dimValue, granularity, bucket, uniqueKey string, ttl time.Duration) bool {
+func (s *Stats) markUnique(ctx context.Context, part, domain, metric, dim, dimValue, granularity, bucket, uniqueKey string, ttl time.Duration) bool {
 	sum := sha256.Sum256([]byte(uniqueKey))
-	key := "aula:stats:uv:" + domain + ":" + metric + ":" + dim + ":" + dimValue + ":" + granularity + ":" + bucket + ":" + hex.EncodeToString(sum[:8])
+	prefix := "aula:stats:uv:"
+	if part != "" {
+		partSum := sha256.Sum256([]byte(part))
+		prefix = "aula:stats:uvp:" + hex.EncodeToString(partSum[:8]) + ":"
+	}
+	key := prefix + domain + ":" + metric + ":" + dim + ":" + dimValue + ":" + granularity + ":" + bucket + ":" + hex.EncodeToString(sum[:8])
 
 	if s.kit != nil && s.kit.cache != nil {
 		if pool, err := s.kit.cache.Of[string]("default"); err == nil && pool != nil {
@@ -339,16 +357,46 @@ func (s *Stats) Flush(ctx context.Context) error {
 	s.pending = make(map[statKey]*StatDelta)
 	s.mu.Unlock()
 
-	deltas := make([]StatDelta, 0, len(batch))
-	for _, item := range batch {
-		deltas = append(deltas, *item)
+	byPart := make(map[string]map[statKey]*StatDelta)
+	for key, item := range batch {
+		if byPart[key.partition] == nil {
+			byPart[key.partition] = make(map[statKey]*StatDelta)
+		}
+		byPart[key.partition][key] = item
 	}
-	err := store.FlushStats(ctx, deltas)
+
+	var failed []map[statKey]*StatDelta
+	var errs []error
+	for part, partBatch := range byPart {
+		partCtx, ok, err := s.kit.enterPartition(ctx, part)
+		if !ok {
+			errs = append(errs, fmt.Errorf("aula: stats flush requires SetPartitionEnter for partition %q", part))
+			failed = append(failed, partBatch)
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, ErrPartitionNotFound) {
+				continue
+			}
+			errs = append(errs, err)
+			failed = append(failed, partBatch)
+			continue
+		}
+		deltas := make([]StatDelta, 0, len(partBatch))
+		for _, item := range partBatch {
+			deltas = append(deltas, *item)
+		}
+		if err := store.FlushStats(partCtx, deltas); err != nil {
+			errs = append(errs, err)
+			failed = append(failed, partBatch)
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.flushing, s.reserved = nil, 0
-	if err != nil {
-		for key, delta := range batch {
+	for _, partBatch := range failed {
+		for key, delta := range partBatch {
 			if existing := s.pending[key]; existing != nil {
 				existing.merge(*delta)
 			} else {
@@ -356,7 +404,7 @@ func (s *Stats) Flush(ctx context.Context) error {
 			}
 		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // A store can look up individual buckets to avoid loading an entire range
@@ -396,11 +444,12 @@ func (s *Stats) QueryDimensions(ctx context.Context, query StatQuery, values []s
 	for _, v := range values {
 		allowed[v] = true
 	}
+	part := s.partitionKey(ctx)
 	s.mu.Lock()
 	store := s.store
 	pending := make(map[statKey]StatDelta)
 	for k, d := range s.pending {
-		if matchesStatQuery(k, query) && (len(allowed) == 0 || allowed[k.dimValue]) {
+		if k.partition == part && matchesStatQuery(k, query) && (len(allowed) == 0 || allowed[k.dimValue]) {
 			pending[k] = *d
 		}
 	}
@@ -411,7 +460,7 @@ func (s *Stats) QueryDimensions(ctx context.Context, query StatQuery, values []s
 			if len(allowed) > 0 && !allowed[pt.DimValue] {
 				continue
 			}
-			k := statKey{pt.Domain, pt.Metric, pt.Dim, pt.DimValue, pt.Granularity, pt.Bucket}
+			k := statKey{partition: part, domain: pt.Domain, metric: pt.Metric, dim: pt.Dim, dimValue: pt.DimValue, granularity: pt.Granularity, bucket: pt.Bucket}
 			merged[k] = pt
 		}
 	}
