@@ -77,6 +77,7 @@ type Kit struct {
 	dataScopes     *dataScopeRegistry
 	branding       *brandingCache
 	capabilities   *capabilityCache
+	partition      *partitionState
 	dbExtensions   []setup.DatabaseExtension
 	restartEnabled *atomic.Bool
 	schema         *schemaRegistry
@@ -238,6 +239,7 @@ func newKitShell(routes *route.Registry, authReg *auth.Registry, eventReg *event
 		dataScopes:         &dataScopeRegistry{items: map[string]dataScopeResource{}},
 		branding:           &brandingCache{},
 		capabilities:       &capabilityCache{},
+		partition:          &partitionState{},
 		restartEnabled:     &atomic.Bool{},
 		schema:             &schemaRegistry{locker: locker},
 		realtime:           newRealtimeHub(),

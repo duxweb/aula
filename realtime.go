@@ -69,8 +69,9 @@ type realtimeDelivery struct {
 }
 
 type realtimeClient struct {
-	admin    string
-	messages chan realtimeDelivery
+	partition string
+	admin     string
+	messages  chan realtimeDelivery
 }
 
 type realtimeHub struct {
@@ -94,10 +95,10 @@ func (kit *Kit) Publish(ctx context.Context, message RealtimeMessage) error {
 		_, err := Request(ctx, kit, RealtimePublish, message)
 		return err
 	}
-	return kit.realtime.publish(message)
+	return kit.realtime.publish(kit.Partition(ctx), message)
 }
 
-func (hub *realtimeHub) publish(message RealtimeMessage) error {
+func (hub *realtimeHub) publish(partition string, message RealtimeMessage) error {
 	body, err := json.Marshal(map[string]any{"channel": message.Channel, "type": message.Type, "payload": message.Payload, "date": time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
 		return err
@@ -110,6 +111,9 @@ func (hub *realtimeHub) publish(message RealtimeMessage) error {
 	hub.mu.RLock()
 	targets := make([]*realtimeClient, 0, len(hub.clients))
 	for client := range hub.clients {
+		if client.partition != partition {
+			continue
+		}
 		if len(wanted) > 0 && !wanted[client.admin] {
 			continue
 		}
@@ -126,7 +130,8 @@ func (hub *realtimeHub) publish(message RealtimeMessage) error {
 	return nil
 }
 
-// Connected reports whether an administrator has the admin open now.
+// Connected reports whether an administrator has the admin open now in any partition.
+// Multi-partition hosts should prefer ConnectedContext.
 func (kit *Kit) Connected(admin string) bool {
 	if kit.realtime == nil {
 		return false
@@ -141,15 +146,31 @@ func (kit *Kit) Connected(admin string) bool {
 	return false
 }
 
+// ConnectedContext reports whether an administrator has the admin open now in ctx's partition.
+func (kit *Kit) ConnectedContext(ctx context.Context, admin string) bool {
+	if kit.realtime == nil {
+		return false
+	}
+	partition := kit.Partition(ctx)
+	kit.realtime.mu.RLock()
+	defer kit.realtime.mu.RUnlock()
+	for client := range kit.realtime.clients {
+		if client.partition == partition && client.admin == admin {
+			return true
+		}
+	}
+	return false
+}
+
 // registerRealtime mounts GET /api/admin/realtime, the admin's event stream,
 // and answers publish requests from plugin processes.
 func (kit *Kit) registerRealtime() error {
-	if err := Handle(kit, RealtimePublish, func(_ context.Context, message RealtimeMessage) (bool, error) {
+	if err := Handle(kit, RealtimePublish, func(ctx context.Context, message RealtimeMessage) (bool, error) {
 		// Only the host holds streams; a plugin process passes the request on.
 		if kit.eventTransport != nil {
 			return false, ErrNoHandler
 		}
-		return true, kit.realtime.publish(message)
+		return true, kit.realtime.publish(kit.Partition(ctx), message)
 	}); err != nil {
 		return err
 	}
@@ -188,8 +209,9 @@ func (kit *Kit) registerRealtime() error {
 		header.Set("X-Accel-Buffering", "no")
 		ctx.Response().WriteHeader(http.StatusOK)
 		client := &realtimeClient{
-			admin:    fmt.Sprint(info.Data["id"]),
-			messages: make(chan realtimeDelivery, 32),
+			partition: kit.Partition(ctx.Context()),
+			admin:     fmt.Sprint(info.Data["id"]),
+			messages:  make(chan realtimeDelivery, 32),
 		}
 		kit.realtime.mu.Lock()
 		kit.realtime.clients[client] = struct{}{}
