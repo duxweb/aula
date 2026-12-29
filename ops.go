@@ -66,6 +66,7 @@ type ScheduledTasks struct {
 type ManagedScheduledJob struct {
 	Key              string         `json:"key"`
 	Name             string         `json:"name"`
+	NameKey          string         `json:"name_key,omitempty"`
 	TaskKey          string         `json:"task_key"`
 	OwnerID          uint64         `json:"owner_id,omitempty"`
 	CronExpr         string         `json:"cron_expr"`

@@ -39,7 +39,7 @@ func TestDedicatedWorkerAndScheduleDefaults(t *testing.T) {
 	if workers != 1 || queues != 1 {
 		t.Fatalf("workers=%d queues=%d", workers, queues)
 	}
-	spec := ScheduledTask{Key: "reports.refresh", DefaultCron: "0 3 * * *", DefaultQueue: "reports", Label: "Refresh"}
+	spec := ScheduledTask{Key: "reports.refresh", DefaultCron: "0 3 * * *", DefaultQueue: "reports", Label: "Refresh", LabelKey: " reports.task.refresh "}
 	if err := kit.EnsureScheduledJob(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestDedicatedWorkerAndScheduleDefaults(t *testing.T) {
 	if err := kit.EnsureScheduledJob(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	if job.Key != spec.Key || job.TaskKey != spec.Key || job.Mode != "queue" || job.Queue != "reports" || job.CronExpr != spec.DefaultCron || !job.PreserveSchedule || !job.Enabled {
+	if job.Key != spec.Key || job.TaskKey != spec.Key || job.NameKey != "reports.task.refresh" || job.Mode != "queue" || job.Queue != "reports" || job.CronExpr != spec.DefaultCron || !job.PreserveSchedule || !job.Enabled {
 		t.Fatalf("job: %+v", job)
 	}
 }

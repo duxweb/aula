@@ -42,7 +42,17 @@ func (kit *Kit) EnsureScheduledJob(ctx context.Context, spec ScheduledTask) erro
 	if jobKey == "" {
 		jobKey = key
 	}
-	job := ManagedScheduledJob{Key: jobKey, TaskKey: key, Name: name, CronExpr: cron, Enabled: true, PreserveSchedule: true, Description: spec.Description, AllowConcurrent: spec.AllowConcurrent}
+	job := ManagedScheduledJob{
+		Key:              jobKey,
+		TaskKey:          key,
+		Name:             name,
+		NameKey:          strings.TrimSpace(spec.LabelKey),
+		CronExpr:         cron,
+		Enabled:          true,
+		PreserveSchedule: true,
+		Description:      spec.Description,
+		AllowConcurrent:  spec.AllowConcurrent,
+	}
 	if q := strings.TrimSpace(spec.DefaultQueue); q != "" {
 		job.Queue = q
 		job.Mode = "queue"
