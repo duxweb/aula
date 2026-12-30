@@ -24,6 +24,7 @@ func TestOpenAPIAuthCodeBasicAuthUsers(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatalf("freeze: %v", err)
 	}
+	cleanupTestApp(t, app)
 	handler := app.Kit().RouteRegistry().Handler()
 
 	// Unauthenticated -> 401 with WWW-Authenticate

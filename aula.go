@@ -2,8 +2,11 @@ package aula
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
+	"path/filepath"
 	"sync"
+	"testing"
 
 	"github.com/duxweb/runa/ai/tool"
 	"github.com/duxweb/runa/auth"
@@ -45,13 +48,23 @@ type App struct {
 }
 
 // New creates a convenience Aula application backed by Runa's native providers.
+// Under go test, each app defaults to a private temporary data path. Explicit
+// DataPath options take precedence. Call Runa().Shutdown after a manual Freeze.
 func New(options ...runtime.Option) *App {
 	kit := newKit()
 	logs := runalog.New()
 	lockers := lock.New()
 	kit.logger = logs.Get(runalog.DefaultName)
 	kit.schema.locker = lockers.MustOf("default")
+	var tempPath string
+	if testing.Testing() {
+		tempPath = filepath.Join(os.TempDir(), "aula-test-"+rand.Text())
+		options = append([]runtime.Option{runtime.DataPath(tempPath)}, options...)
+	}
 	runaApp := runtime.New(options...)
+	if tempPath != "" && runaApp.DataPath() == tempPath {
+		runaApp.Install(testDataProvider{path: tempPath})
+	}
 	kit.runa = runaApp
 	provider.ProvideValueOnce(runaApp, logs)
 	provider.ProvideValueOnce(runaApp, lockers)
@@ -90,6 +103,27 @@ func New(options ...runtime.Option) *App {
 	app := &App{runa: runaApp, kit: kit}
 	return app
 }
+
+// Reserve the directory only at freeze, before config creates its subdirectories.
+// The injector shuts down on registration failure as well as normal shutdown.
+type testDataProvider struct {
+	provider.Base
+	path string
+}
+
+func (testDataProvider) Name() string { return "aula.test-data" }
+
+func (p testDataProvider) Init(_ context.Context, ctx provider.Context) error {
+	if err := os.Mkdir(p.path, 0o700); err != nil {
+		return err
+	}
+	provider.ProvideValue(ctx, ownedTestData(p.path))
+	return nil
+}
+
+type ownedTestData string
+
+func (path ownedTestData) Shutdown() error { return os.RemoveAll(string(path)) }
 
 // AccessLog enables or disables the default HTTP access logger middleware (enabled by default).
 func (app *App) AccessLog(enabled bool) *App {

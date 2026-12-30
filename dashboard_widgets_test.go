@@ -46,6 +46,7 @@ func TestDashboardWidgetsCollectionPermissionsOrderingAndResilience(t *testing.T
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	widgets, err := app.Kit().CollectDashboardWidgets(context.Background(), 30, func(perm string) bool {
 		return perm == "alpha.view"

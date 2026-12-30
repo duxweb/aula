@@ -90,6 +90,7 @@ func TestDictionaryOptionsEndpoint(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	get := func(path, token, language string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, path, nil)

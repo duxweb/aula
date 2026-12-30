@@ -15,6 +15,7 @@ import (
 
 	"github.com/duxweb/aula"
 	"github.com/duxweb/aula/menu"
+	"github.com/duxweb/runa"
 	"github.com/duxweb/runa/event"
 	runaopenapi "github.com/duxweb/runa/openapi"
 	"github.com/duxweb/runa/route"
@@ -37,6 +38,73 @@ func (module *testModule) Register(ctx context.Context, kit *aula.Kit) error {
 	return nil
 }
 
+func TestDefaultTestDataPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	first, second := aula.New(), aula.New()
+	if first.Runa().DataPath() == second.Runa().DataPath() {
+		t.Fatal("default test apps share a data directory")
+	}
+	for _, app := range []*aula.App{first, second} {
+		path := app.Runa().DataPath()
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("constructing an app should not create %s: %v", path, err)
+		}
+		if err := app.Freeze(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"cache", "logs", "tmp", "uploads"} {
+			if info, err := os.Stat(filepath.Join(path, name)); err != nil || !info.IsDir() {
+				t.Errorf("missing runtime directory %s: %v", name, err)
+			}
+		}
+		if err := app.Runa().Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("temporary data survived shutdown: %v", err)
+		}
+	}
+	if _, err := os.Stat("data"); !os.IsNotExist(err) {
+		t.Fatalf("package data directory created: %v", err)
+	}
+}
+
+func TestExplicitDataPathSurvivesShutdown(t *testing.T) {
+	root := t.TempDir()
+	for _, value := range []string{"data", "custom", t.TempDir()} {
+		app := aula.New(runa.BasePath(root), runa.DataPath(value))
+		want := value
+		if !filepath.IsAbs(value) {
+			want = filepath.Join(root, value)
+		}
+		if got := app.Runa().DataPath(); got != want {
+			t.Fatalf("explicit path = %s, want %s", got, want)
+		}
+		if err := app.Freeze(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Runa().Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(want, "logs")); err != nil {
+			t.Fatalf("caller-owned path removed: %v", err)
+		}
+	}
+}
+
+func TestDefaultTestDataRollback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	app := aula.New().Module(&testModule{name: "broken", register: func(context.Context, *aula.Kit) error {
+		return errors.New("registration failed")
+	}})
+	if err := app.Freeze(t.Context()); err == nil || !strings.Contains(err.Error(), "registration failed") {
+		t.Fatalf("unexpected freeze result: %v", err)
+	}
+	if _, err := os.Stat(app.Runa().DataPath()); !os.IsNotExist(err) {
+		t.Fatalf("temporary data survived rollback: %v", err)
+	}
+}
+
 func TestModuleDependencyOrderAndModuleKit(t *testing.T) {
 	var order []string
 	app := aula.New()
@@ -54,6 +122,7 @@ func TestModuleDependencyOrderAndModuleKit(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	if want := []string{"system:system", "shop:shop"}; !reflect.DeepEqual(order, want) {
 		t.Fatalf("registration order = %v, want %v", order, want)
 	}
@@ -96,6 +165,7 @@ func TestRouteNamesArePermissionIdentifiers(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	// Aula's own routes, such as the dictionary options, are not the module's.
 	var routes []*route.Route
@@ -136,6 +206,7 @@ func TestKitScopesMenusAndAssetsToModule(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	items := app.Kit().MenuRegistry().Items()
 	if len(items) != 1 || items[0].ModuleName != "system" || items[0].ChildItems[0].ModuleName != "system" {
@@ -169,6 +240,7 @@ func TestPageNameMatchingRouteNameSuppliesPermission(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	var checked []string
 	document, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", App: map[string]any{"layout": "single"}}, nil, func(permission string) bool {
@@ -223,6 +295,7 @@ func TestOpenAPIEndpointIncludesTypedAdminRoutes(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/admin/openapi.json", nil)
@@ -267,6 +340,7 @@ func TestOpenAPIDefaultEndpointsExcludeDocumentationRoutes(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	registry := app.Kit().RouteRegistry()
 	response := httptest.NewRecorder()
@@ -318,6 +392,7 @@ func TestRequestUsesFirstSuccessfulHandlerByPriority(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	got, err := aula.Request(context.Background(), app.Kit(), request, 7)
 	if err != nil {
@@ -337,6 +412,7 @@ func TestRequestReportsMissingHandler(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	_, err := aula.Request(context.Background(), app.Kit(), request, "value")
 	if !errors.Is(err, aula.ErrNoHandler) {
@@ -356,6 +432,7 @@ func TestRequestHandlerErrorIsReturned(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	_, err := aula.Request(context.Background(), app.Kit(), request, 1)
 	if !errors.Is(err, wantErr) {
@@ -376,6 +453,7 @@ func TestEmitOnCommitPublishesOnlyAfterCommit(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	transaction := &testCommitRegistrar{}
 	if err := app.Kit().Events().EmitOnCommit(transaction, "order.created", 42); err != nil {
@@ -410,6 +488,7 @@ func TestOpenAPIRouteGroupTagsSecurityAndIsolation(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	fetchDoc := func(path string) map[string]any {
 		t.Helper()
@@ -468,4 +547,9 @@ func TestOpenAPIRouteGroupTagsSecurityAndIsolation(t *testing.T) {
 	if _, ok := apiSchemes["appKey"]; !ok {
 		t.Fatalf("api securitySchemes = %#v, want appKey", apiSchemes)
 	}
+}
+
+func cleanupTestApp(t *testing.T, app *aula.App) {
+	t.Helper()
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
 }

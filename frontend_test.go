@@ -75,6 +75,7 @@ func TestFrontendManifestUsesSharedAuthenticationAndPermissions(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	request := func(method, path, token string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
@@ -156,6 +157,7 @@ func TestManifestRoutesDoNotDependOnTheStoredMenu(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	config := aula.FrontendConfig{ID: "test", Title: "Test", App: map[string]any{"layout": "single"}}
 	manifest := func(nodes []*menu.Node, can func(string) bool) ([]map[string]any, []map[string]any) {
 		t.Helper()
@@ -223,6 +225,7 @@ func TestFrontendServesEmbeddedLumiBase(t *testing.T) {
 			if err := app.Freeze(context.Background()); err != nil {
 				t.Fatal(err)
 			}
+			cleanupTestApp(t, app)
 			prefix := baseURL
 			if prefix == "" {
 				prefix = "/admin/lumi"
@@ -256,6 +259,7 @@ func TestRequestCanBeHandledByJSONListener(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	got, err := aula.Request(context.Background(), app.Kit(), contract, 7)
 	if err != nil || got != "raw-result" {
 		t.Fatalf("raw request = %q, %v", got, err)
@@ -277,6 +281,7 @@ func TestAssetsServeWithoutDefaultAuthenticatorAndDegradeInvalidTokens(t *testin
 	if err := noAuthApp.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, noAuthApp)
 	res := httptest.NewRecorder()
 	noAuthApp.Kit().RouteRegistry().Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/admin/assets/sample/pages/welcome.json", nil))
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"ok"`) {
@@ -307,6 +312,7 @@ func TestAssetsServeWithoutDefaultAuthenticatorAndDegradeInvalidTokens(t *testin
 	if err := transformedApp.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, transformedApp)
 	req := httptest.NewRequest(http.MethodGet, "/admin/assets/sample/pages/home.json", nil)
 	req.Header.Set("Authorization", "Bearer stale")
 	res = httptest.NewRecorder()
@@ -357,6 +363,7 @@ func TestUploadsStreamLargeFilesWithout10MiBLimit(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	disk, err := app.Kit().Storage().Of("public")
 	if err != nil {
 		t.Fatal(err)
@@ -383,6 +390,7 @@ func TestManifestAvoidsParameterizedHomeRedirectAndIframeCollision(t *testing.T)
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	nodes := []*menu.Node{
 		{ID: 0, Kind: menu.Iframe, URL: "https://a.example", Titles: map[string]string{"en-US": "A"}},
 		{ID: 0, Kind: menu.Iframe, URL: "https://b.example", Titles: map[string]string{"en-US": "B"}},
@@ -438,6 +446,7 @@ func TestManifestCustomHomeConfigAndSiteSettingOverride(t *testing.T) {
 		if err := app.Freeze(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		cleanupTestApp(t, app)
 		return app
 	}
 
@@ -534,6 +543,7 @@ func TestPageRouteExplicitPermissionGating(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	denied, err := app.Kit().Manifest(aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(string) bool { return false })
 	if err != nil {
@@ -581,6 +591,7 @@ func TestCapabilityIndexInvalidatesOnDynamicRouteRegistration(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	// Prime the capability cache before the permissioned route exists:
 	// the page has no explicit Permission and no matching route yet, so it is public.
@@ -660,6 +671,7 @@ func TestFrontendHostExtensionsAutoDiscoveryAndConfig(t *testing.T) {
 		if err := app.Freeze(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		cleanupTestApp(t, app)
 		handler := app.Kit().RouteRegistry().Handler()
 
 		// /admin/config.json includes auto-discovered and explicit modules in order without duplicates.
@@ -713,6 +725,7 @@ func TestFrontendHostExtensionsAutoDiscoveryAndConfig(t *testing.T) {
 		if err := app.Freeze(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		cleanupTestApp(t, app)
 		handler := app.Kit().RouteRegistry().Handler()
 
 		cfgRes := httptest.NewRecorder()

@@ -71,6 +71,7 @@ func TestCollectModuleRegistrationFiltersHostRoutesAndListeners(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	reg := wire.Registration{Name: "sample", Assets: map[string][]byte{}}
 	collectModuleRegistration(app, &reg, "sample")
 
@@ -90,4 +91,9 @@ func TestCollectModuleRegistrationFiltersHostRoutesAndListeners(t *testing.T) {
 			t.Fatalf("host internal listener %q was exported", listener.Name)
 		}
 	}
+}
+
+func cleanupTestApp(t *testing.T, app *aula.App) {
+	t.Helper()
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
 }

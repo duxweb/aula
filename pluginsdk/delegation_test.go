@@ -34,6 +34,7 @@ func TestDelegatedSDKEventAndTool(t *testing.T) {
 	if err := app.Freeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	for _, tc := range []struct {
 		name  string
 		perms []string
@@ -81,6 +82,7 @@ func TestDelegatedSDKLegacyHost(t *testing.T) {
 	if err := app.Freeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	for _, tc := range []struct {
 		method  string
 		body    any

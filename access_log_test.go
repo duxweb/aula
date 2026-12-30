@@ -28,7 +28,7 @@ func newAccessLogTestServer(t *testing.T, opts ...Option) (http.Handler, *Kit, *
 	t.Helper()
 	var buf bytes.Buffer
 	out := runalog.Handler(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	app := runa.New()
+	app := runa.New(runa.DataPath(t.TempDir()))
 	app.Install(
 		runalog.Provider(
 			runalog.Register(runalog.DefaultName, out),

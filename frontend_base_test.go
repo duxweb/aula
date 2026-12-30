@@ -32,6 +32,7 @@ func TestFrontendServesCustomBuildAtConfiguredURL(t *testing.T) {
 			if err := app.Freeze(context.Background()); err != nil {
 				t.Fatal(err)
 			}
+			cleanupTestApp(t, app)
 			handler, err := app.Kit().RouteRegistry().Build()
 			if err != nil {
 				t.Fatal(err)
@@ -73,6 +74,7 @@ func TestFrontendLoadsExternalBuildWithoutMountingLocalAssets(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	handler := app.Kit().RouteRegistry().Handler()
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/reports", nil))

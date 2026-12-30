@@ -87,6 +87,7 @@ func TestAPIQueryHelperAndOpenAPI(t *testing.T) {
 	if err := app.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	// Seed rows for owner 42 and owner 99
 	for _, item := range []*apiDemoArticle{

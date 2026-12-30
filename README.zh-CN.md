@@ -128,6 +128,10 @@ func main() {
 
 ---
 
+### 测试数据目录
+
+`go test` 下，`aula.New()` 默认给每个应用使用独立的临时数据目录，不改变配置和静态资源路径。手动调用 `Freeze` 后，请用 `t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })` 在测试结束时关闭应用并清理临时目录。显式传入的 `runa.DataPath(...)` 仍由调用方管理。直接用 `runa.New(...)` 写测试时，可传入 `runa.DataPath(t.TempDir())`。正常构建仍默认使用 `data/`。
+
 ### 单栏导航
 
 在 `FrontendConfig.App` 中设置 `map[string]any{"layout": "single", "subtitle": "运营管理后台"}` 即可启用单栏，Lumi 会记住桌面端的折叠状态。需要固定展开时加入 `"sidebar": map[string]any{"collapsible": false}`。未指定布局时仍使用双栏。

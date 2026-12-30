@@ -83,7 +83,7 @@ func TestSchemaPreviewEntrypoints(t *testing.T) {
 					app := aula.New(runtime.Writer(&out)).Database(db).Module(m).Plugins(plugins)
 					err = app.Execute(ctx, args)
 				default:
-					app := runa.New(runtime.Writer(&out))
+					app := runa.New(runtime.Writer(&out), runa.DataPath(t.TempDir()))
 					app.Install(aula.Provider(aula.WithDatabase(db), aula.WithModules(m), aula.WithPlugins(plugins), aula.WithAutoSync(true)))
 					if entry == "native-run" {
 						old := os.Args

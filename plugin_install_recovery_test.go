@@ -22,6 +22,7 @@ import (
 
 	wire "github.com/duxweb/aula/plugin"
 	"github.com/duxweb/aula/setup"
+	"github.com/duxweb/runa"
 	goplugin "github.com/hashicorp/go-plugin"
 )
 
@@ -118,7 +119,8 @@ func upgradeHost(t *testing.T, root string) *App {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close(context.Background()) })
-	app := New().Database(db).Plugins(PluginConfig{Dir: filepath.Join(root, "plugins"), AllowUnsigned: true, Database: setup.DatabaseConfig{Driver: "postgres"}})
+	// Crash recovery deliberately bypasses cleanup in the child process.
+	app := New(runa.DataPath(filepath.Join(root, "data"))).Database(db).Plugins(PluginConfig{Dir: filepath.Join(root, "plugins"), AllowUnsigned: true, Database: setup.DatabaseConfig{Driver: "postgres"}})
 	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
 	if err := app.Freeze(t.Context()); err != nil {
 		t.Fatal(err)

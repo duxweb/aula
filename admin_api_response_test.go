@@ -59,6 +59,7 @@ func TestDispatchAdminAPITruncatesStreamedResponse(t *testing.T) {
 	if err := app.Freeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	ctx := auth.WithInfo(t.Context(), &auth.Info{Data: map[string]any{"permissions": []string{"test.large"}}})
 	out, err := app.Kit().dispatchAdminAPI(ctx, http.MethodGet, "/api/admin/large", nil, nil)
 	if err != nil {
@@ -84,6 +85,7 @@ func TestDispatchAdminAPIPreservesEscapedPathSegments(t *testing.T) {
 	if err := app.Freeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	ctx := auth.WithInfo(t.Context(), &auth.Info{Data: map[string]any{"permissions": []string{"test.escaped"}}})
 	for _, tt := range []struct{ input, escaped, id string }{
 		{"/api/admin/escaped/report%20Q%3F%23%25?q=old", "/api/admin/escaped/report%20Q%3F%23%25", "report Q?#%"},

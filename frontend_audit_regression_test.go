@@ -26,6 +26,7 @@ func TestManifestNavigationUsesEffectivePagePermission(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatalf("freeze: %v", err)
 	}
+	cleanupTestApp(t, app)
 
 	manifest, err := app.Kit().ManifestContext(context.Background(), aula.FrontendConfig{ID: "test", Title: "Test"}, nil, func(perm string) bool {
 		return perm == "custom.reports.view"

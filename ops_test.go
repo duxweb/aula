@@ -53,6 +53,7 @@ func TestScheduledTaskAndQueueContracts(t *testing.T) {
 	if err := app.Freeze(ctx); err != nil {
 		t.Fatalf("Freeze: %v", err)
 	}
+	cleanupTestApp(t, app)
 
 	tasks, err := kit.CollectScheduledTasks(ctx)
 	if err != nil {
@@ -286,4 +287,9 @@ func TestQueueHostRetainsWorkerAfterStopTimeout(t *testing.T) {
 	if err := h.Start(ctx); err != nil || len(h.units) != 1 || h.units[0] == original || original.Status() != host.Stopped {
 		t.Fatalf("could not restart: old=%s err=%v", original.Status(), err)
 	}
+}
+
+func cleanupTestApp(t *testing.T, app *App) {
+	t.Helper()
+	t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
 }

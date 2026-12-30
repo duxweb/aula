@@ -47,6 +47,7 @@ func TestAssistantMentionsEventCollectionAndManifest(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 
 	// Reader with member.user.list sees both tabs sorted by Sort (tags first, then users).
 	all, err := app.Kit().CollectAssistantMentions(context.Background(), func(perm string) bool {

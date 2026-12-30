@@ -46,6 +46,11 @@ func CheckSchema(t *testing.T, modules func() []aula.Module) {
 			if err := app.Freeze(ctx); err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() {
+				if err := app.Runa().Shutdown(context.Background()); err != nil {
+					t.Error(err)
+				}
+			})
 			if err := app.Sync(ctx); err != nil {
 				t.Fatal(err)
 			}

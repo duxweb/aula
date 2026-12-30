@@ -24,6 +24,7 @@ import (
 	"github.com/duxweb/runa/auth"
 	"github.com/duxweb/runa/core"
 	"github.com/duxweb/runa/event"
+	"github.com/duxweb/runa/runtime"
 	"github.com/duxweb/runa/scope"
 	"github.com/duxweb/runa/storage"
 	goplugin "github.com/hashicorp/go-plugin"
@@ -436,7 +437,8 @@ func TestPluginRemovalSurvivesHostExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = db.Close(context.Background()) })
-		app := New().Database(db).Plugins(PluginConfig{Dir: filepath.Join(root, "plugins")})
+		// The child exits without running cleanup, so the parent owns its data.
+		app := New(runtime.DataPath(filepath.Join(root, "data"))).Database(db).Plugins(PluginConfig{Dir: filepath.Join(root, "plugins")})
 		t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })
 		return app
 	}

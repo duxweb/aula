@@ -50,6 +50,7 @@ func TestSchemaSeedsOnceAndRunsOnlyNewUpgrades(t *testing.T) {
 	if err := first.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, first)
 	if !reflect.DeepEqual(calls, []string{"seed"}) {
 		t.Fatalf("initial callbacks = %v", calls)
 	}
@@ -60,6 +61,7 @@ func TestSchemaSeedsOnceAndRunsOnlyNewUpgrades(t *testing.T) {
 	if err := second.Freeze(ctx); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, second)
 	if !reflect.DeepEqual(calls, []string{"seed", "20261117_backfill"}) {
 		t.Fatalf("callbacks after upgrade = %v", calls)
 	}
@@ -77,6 +79,7 @@ func TestUnconfiguredProjectRegistersOnlyInstaller(t *testing.T) {
 	if err := app.Freeze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	cleanupTestApp(t, app)
 	if !reflect.DeepEqual(registered, []string{"install"}) {
 		t.Fatalf("registered modules = %v", registered)
 	}

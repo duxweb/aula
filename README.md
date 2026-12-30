@@ -128,6 +128,10 @@ func main() {
 
 ---
 
+### Test data
+
+Under `go test`, `aula.New()` uses a separate temporary data directory per application without changing the configuration or public paths. After a manual `Freeze`, register `t.Cleanup(func() { _ = app.Runa().Shutdown(context.Background()) })` to release resources and remove that directory. An explicit `runa.DataPath(...)` remains caller-owned. For a native `runa.New(...)` test, use `runa.DataPath(t.TempDir())`. Normal builds keep the default `data/` path.
+
 ### Single sidebar
 
 Set `FrontendConfig.App` to `map[string]any{"layout": "single", "subtitle": "Operations"}` for a single navigation column. The embedded Lumi shell remembers the desktop fold state. Add `"sidebar": map[string]any{"collapsible": false}` for an always-expanded desktop menu. The default layout remains dual.
