@@ -9,7 +9,7 @@ Follow these rules whenever creating, editing, or reviewing any Aula Admin page 
 
 ## 1. JSON-First Ladder & Page File Naming
 
-- **Never Reinvent**: Always use Lumi's 143 built-in Catalog components and 24 actions first (inspect via `npx -y @duxweb/lumi-check@0.2.1 describe <Component>`).
+- **Never Reinvent**: Always use Lumi's 144 built-in Catalog components and 24 actions first (inspect via `npx -y @duxweb/lumi-check@0.3.0 describe <Component>`).
 - **Authoring order**: Pure JSON Spec (`pages/*.json`) → JS module page (`pages/*.js`, only when custom orchestration cannot be expressed in JSON) → custom React component last.
 - **Custom components & frontend customization (zero base rebuild)**: Never clone/rebuild `dux-js` just to add components. Drop plain ESM JS or a pre-compiled single-React ESM bundle into `<project-root>/public/admin/ext/index.js` (+ optional `index.css`, auto-discovered in `aula-starter` with zero Go edits) or `<module>/ext/index.js` (`kit.Assets`), using `runtime.jsonRender.useBoundProp` for two-way bound editors/inputs. Use `public/admin/assets/<module>/pages/<file>.json` for single-page overrides, and `FrontendConfig.Base` / `AULA_FRONTEND_DIR` only when self-building the full base. Full 4-way matrix & recipes: **`references/patterns.md` §8**.
 - **Page file naming**:
@@ -56,7 +56,8 @@ Prefer a single form for create and edit. If the two pages need distinct roots, 
 
 ### C. List Table Column Scenarios
 
-- **Check the host first.** Aula currently embeds Lumi Admin v0.2.1 (`base/VERSION`) and pins `@duxweb/lumi-check` v0.2.1 (`aulatest/catalog.go`). Verify both the deployed runtime and its Catalog before using the v0.2.2 options below. A newer CLI or sibling checkout does not upgrade the embedded client. Do not emulate missing features with custom CSS.
+- **Check the host first.** Aula embeds Lumi Admin v0.3.0 (`base/VERSION`). Use the matching `@duxweb/lumi-check@0.3.0` Catalog. An explicit `AULA_LUMI_CHECK` or a checker on `PATH` takes precedence over the `aulatest` fallback. Rebuild applications to update embedded assets; a newer CLI does not change the deployed runtime.
+- **Image preview.** On `Table`, `DataGrid` and `ListPage`, enable `imagePreview: true` on an `entity` column with `imageField` to open loaded thumbnails or avatars in the lightbox without activating the row. Preview is off by default.
 - **Lumi v0.2.2 pagination.** JSON `ListPage` starts at 20 rows. `pageSizeOptions` offers `[10, 20, 30, 50, 100]` plus a custom positive integer; `false` hides the chooser. Changing size resets to page one with filters intact. Use `syncWithLocation` to restore page, size and sort from the URL.
 - **Lumi v0.2.2 totals.** On `ListPage`, `DataGrid` or `Table`, use `showSummary` with `columns[].summary` (`sum`, `avg`, `count`, `min`, `max`) for top-level page rows. Use `showGrandSummary` with `grandSummary` or a filtered JSON `ListPage` / React `useTable` `aggregate` request for all matching records. Omit a column's `summary` to skip page calculation but allow a supplied grand total; `summary: "none"` hides both values. Keep `slots.summary` for KPIs.
 - **Aula table weights.** Lumi supports `headerBold` and `columns[].bold` but Aula leaves both off by default. Both total rows are opt-in and Lumi defaults `summaryBold` to `true`. On a supporting runtime, explicitly set `summaryBold: false` whenever showing either row. Use shared component props and semantic tokens, never hard-coded visual values or page-specific overrides.
@@ -162,7 +163,7 @@ Pass `"layout": "single"` via `aula.FrontendConfig.App` or the panel manifest's 
 
 ## 5. Verification Gate
 
-1. `npx -y @duxweb/lumi-check@0.2.1 <changed-json-file> --kind spec --json` (exit 0)
+1. `npx -y @duxweb/lumi-check@0.3.0 <changed-json-file> --kind spec --json` (exit 0)
 2. `node --check <changed-js-files>` (when editing JS pages)
 3. `go test -race -count=1 ./...` (ensuring `TestModulePages` / `aulatest.CheckModule` passes cleanly)
 4. For visual changes, use the actual Admin build and module assets with isolated sample data. Reuse the existing installation and listener; do not start another backend or generate live search logs. Capture and inspect desktop and mobile screenshots, compare them with the approved design at matching widths and correct discrepancies. Share only screenshots you inspected and label fixture data. A mockup, successful build or HTTP 200 does not prove visual parity.
