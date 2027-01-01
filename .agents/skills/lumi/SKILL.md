@@ -5,19 +5,19 @@ description: Author, validate, or review Lumi JSON Spec pages, Admin manifests, 
 
 # Lumi — Native json-render UI & Admin
 
-Lumi renders plain JSON `json-render` Specs against a typed Catalog (zod props, slots, events, and actions). The Catalog is the single source of truth for runtime rendering, documentation, and CLI validation. For the complete 143-component + 24-action inventory and `optionsSourceSchema` fields, read **`references/catalog.md`**.
+Lumi renders plain JSON `json-render` Specs against a typed Catalog (zod props, slots, events, and actions). The Catalog is the single source of truth for runtime rendering, documentation, and CLI validation. For the complete 144-component + 24-action inventory and `optionsSourceSchema` fields, read **`references/catalog.md`**.
 
 ## 1. JSON-First Decision Ladder
 
-- **Never Reinvent**: Use Lumi's 143 built-in Catalog components and 24 actions directly — never hand-roll custom JS/React widgets, filter bars, dialogs, or ad-hoc `fetch` wrappers.
-- **Authoring order**: Pure JSON Specs (`pages/*.json`) → JS module page (`pages/*.js`, only for custom interactive orchestration JSON cannot express) → custom React Catalog/Registry component last (only when neither the 143 built-in components nor a JS page fits).
+- **Never Reinvent**: Use Lumi's 144 built-in Catalog components and 24 actions directly — never hand-roll custom JS/React widgets, filter bars, dialogs, or ad-hoc `fetch` wrappers.
+- **Authoring order**: Pure JSON Specs (`pages/*.json`) → JS module page (`pages/*.js`, only for custom interactive orchestration JSON cannot express) → custom React Catalog/Registry component last (only when neither the 144 built-in components nor a JS page fits).
 - **Extending the prebuilt base (zero Lumi rebuild)**: Load a plain or pre-compiled ESM module via `config.modules` (or `window.LumiAdminSetup` / `LumiAdmin.use(...)`) default-exporting `(runtime, { config, http }) => AdminExtension` (`components`, `actions`, `handlers`, `drawers`, `routes`, `assistant`). Consume `runtime = { React, jsx, lumi, ui, admin, jsonRender, z }` (`window.LumiAdmin.runtime`) — never bundle a second React; bind two-way form controls/editors via `runtime.jsonRender.useBoundProp(props.value, bindings?.value)` + `useFieldValidation`.
 - **Inspect exact props before writing** (never guess `checked` vs `value`, `description` vs `help`, etc.; high-frequency gotchas: `ui.LumiTag` renders `props.label`, NOT React `children` — passing children renders an empty pill; `Switch` binds `value`, NOT `checked`):
 
 ```sh
-npx -y @duxweb/lumi-check catalog [--catalog ./catalog.mjs]
-npx -y @duxweb/lumi-check describe DatePicker [--catalog ./catalog.mjs]
-npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./catalog.mjs]
+npx -y @duxweb/lumi-check@0.3.0 catalog [--catalog ./catalog.mjs]
+npx -y @duxweb/lumi-check@0.3.0 describe DatePicker [--catalog ./catalog.mjs]
+npx -y @duxweb/lumi-check@0.3.0 catalog --kind actions --name invalidate [--catalog ./catalog.mjs]
 ```
 
 ## 2. Spec Authoring & DataProvider Wire Protocol
@@ -36,7 +36,7 @@ npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./
 - **Two `ListPage` layouts only**:
   - Top `filterFields` + `filterLayout` (`"inline"` / `"panel"`, or `toolbar` slot) + `columns`, OR persistent `aside` (`TreeFilter` / workbench) + `columns`.
   - Use `slots.summary` for KPI / `StatStrip` summary bands below the title and above filters/results (never wrap `ListPage` in `Page` with stats above the title).
-  - **Version check**: These table options describe Lumi v0.2.2. Aula still embeds v0.2.1 (`base/VERSION`) and pins its checker in `aulatest/catalog.go`. Match every `lumi-check` command to the deployed runtime (for this Aula base, `npx -y @duxweb/lumi-check@0.2.1`). Do not assume newer props or defaults are available in an older host.
+  - **Version check**: Aula embeds Lumi Admin v0.3.0 (`base/VERSION`) and uses `@duxweb/lumi-check@0.3.0` as its fallback (`aulatest/catalog.go`). Match any explicit `AULA_LUMI_CHECK` or installed checker to the deployed runtime. Do not assume newer props or defaults are available in an older host.
   - **Pagination**: JSON `ListPage` starts at 20 rows. `pageSizeOptions` defaults to `[10, 20, 30, 50, 100]` plus a custom positive integer; `false` hides the chooser. Changing size returns to page one with filters intact. Use `syncWithLocation` to restore page, size and sort from the URL.
   - **Table appearance**: Set `striped` (alternate row shading), `columnDividers` (vertical lines between columns) and `headerBold` (bold column labels) independently beside `columns` in JSON `ListPage`, `DataGrid` or `Table` props. All three are optional booleans, default `false`. Pass them directly to `LumiListPage`, `LumiDataGrid` or `LumiTable` in React. Page props override matching `grid` options, even when `false`. Use `defaultAlign` (`left`, `center`, `right`) unless the column supplies `align`. Do not override table CSS.
   - **Numeric columns**: Use `kind: "percent"` for ratios and `kind: "number"` with `suffix: "%"` for values already scaled by 100. Use `precision` (0–20), `thousands`, `prefix` and `suffix` instead of formatting raw values in the API. Preserve exact decimals as strings.
@@ -46,7 +46,7 @@ npx -y @duxweb/lumi-check catalog --kind actions --name invalidate [--catalog ./
   - When a list includes an `id` column, place it first with header label `"#"` (compact width, `"sortable": true`); default to `id DESC` for standard records/logs/orders/users and ascending (`sort ASC, id ASC` / `id ASC`) for categories, menus, and ordered collections. Proactively set `"sortable": true` on naturally sortable columns (timestamps like `created_at`/`updated_at`, amounts, prices, credits, durations, counts, `id`, `sort`) and handle `?sort=<field>` / `?sort=-<field>` on the backend.
 - **Table Columns (`entity` & `copyable`)**:
   - **Relational columns**: NEVER render bare foreign-key IDs — preload display fields on the backend and render `kind: "entity"` (`avatar: true`, `imageField`, `descriptionField` for people; `descriptionField` + optional `imageField`/`iconField`+`colorField` for entities; return `""` — never `"-"` — for unbound rows so `LumiTable` renders `—`).
-  - **Media + text columns**: ALWAYS use `kind: "entity"` + `imageField` (`imageFit: "cover" | "contain"`, default `"cover"` center-crop fill; `imageRatio: "square" | "landscape" | "portrait"`). Missing/broken images automatically render a uniform placeholder frame so every row aligns.
+  - **Media + text columns**: ALWAYS use `kind: "entity"` + `imageField` (`imageFit: "cover" | "contain"`, default `"cover"` center-crop fill; `imageRatio: "square" | "landscape" | "portrait"`). Missing/broken images automatically render a uniform placeholder frame so every row aligns. Set `imagePreview: true` on the column to open a loaded thumbnail or avatar in the native lightbox without activating the row. It defaults to off.
   - **Copyable keys/tokens/IDs**: Use `kind: "code"` with `copyable: true` (and optional `copyField`).
   - **Paired / multi-metric columns** (e.g. input/output/cache tokens, latency + TTFT): Combine related metrics into one `kind: "metrics"` column using `metrics` (`field`, `icon`, `label`, `tone`, `colorValue`, `row: 1 | 2`, `hideEmpty`) and an optional `metricPopover` (`title`, `items`, `description`) for hover/click breakdown instead of splitting into multiple sparse columns; rows where all metrics are empty/0 automatically render `-`.
   - **Adaptive human-readable units**: Format durations (`ms` → `s` → `m s` → `h m`), byte sizes (`B` → `KB` → `MB` → `GB`), and large capacities (`K` / `M`) with adaptive units rather than raw numbers (e.g. `22.5s`, `3.2 MB`, `128K`); omit fixed unit suffixes like `(ms)` from headers and keep raw numeric values for sorting.
@@ -142,10 +142,10 @@ Use `ui.LumiTable` with a stable `rowKey`, `ui.LumiSelect` for filters and `ui.L
 ## 4. Validate Before Finishing (Mandatory)
 
 ```sh
-npx -y @duxweb/lumi-check <page.json> --kind spec --json
-npx -y @duxweb/lumi-check <manifest.json> --kind manifest --json
-npx -y @duxweb/lumi-check <theme.json> --kind theme --json
-npx -y @duxweb/lumi-check <config.json> --kind config --json
+npx -y @duxweb/lumi-check@0.3.0 <page.json> --kind spec --json
+npx -y @duxweb/lumi-check@0.3.0 <manifest.json> --kind manifest --json
+npx -y @duxweb/lumi-check@0.3.0 <theme.json> --kind theme --json
+npx -y @duxweb/lumi-check@0.3.0 <config.json> --kind config --json
 ```
 
 Exit code `0` = valid, `1` = schema/contract violation, `2` = file/catalog error. Fix every reported JSON path until exit `0`.
